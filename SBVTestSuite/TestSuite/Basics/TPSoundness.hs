@@ -91,7 +91,7 @@ horses oops = lemma "allHorsesAreTheSameColor"
 cacheClash :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
 cacheClash _ = do
    let impostor :: SList Integer -> SBool
-       impostor = smtFunction "allSame" $ \_ -> sTrue
+       impostor = smtFunction "allSame" $ const sTrue
 
    _ <- lemma "harmless"
               (\(Forall @"xs" xs) -> impostor xs)
@@ -163,7 +163,7 @@ falseFrom c f = do
 circularMeasure :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
 circularMeasure using = falseFrom (using cvc5) circ >>= horses
   where circ :: SInteger -> SInteger
-        circ = smtFunctionWithMeasure "circ" (\x -> abs (circ x), [])
+        circ = smtFunctionWithMeasure "circ" (abs . circ, [])
              $ \x -> 1 + abs (circ (x + 1))
 
 -- | A measure helper used to be allowed to be about the function whose termination it helps establish.
@@ -175,7 +175,7 @@ circularHelper using = falseFrom c loopy >>= horses
   where c = using cvc5
 
         loopy :: SInteger -> SInteger
-        loopy = smtFunctionWithMeasure "loopy" (\x -> abs x, [measureLemma (falseFrom c loopy)])
+        loopy = smtFunctionWithMeasure "loopy" (abs, [measureLemma (falseFrom c loopy)])
               $ \x -> 1 + abs (loopy (x + 1))
 
 -- | Same as 'circularHelper', but with the helper proven by a solver of its own choosing. This used to lose track
@@ -185,7 +185,7 @@ circularHelperWith using = falseFrom c loopy >>= horses
   where c = using cvc5
 
         loopy :: SInteger -> SInteger
-        loopy = smtFunctionWithMeasure "loopyWith" (\x -> abs x, [measureLemmaWith c (falseFrom c loopy)])
+        loopy = smtFunctionWithMeasure "loopyWith" (abs, [measureLemmaWith c (falseFrom c loopy)])
               $ \x -> 1 + abs (loopy (x + 1))
 
 -- | Functions that were only used in a measure never had their termination checked. So, the measure
@@ -196,7 +196,7 @@ uncheckedInMeasure using = falseFrom (using cvc5) f >>= horses
   where other, f :: SInteger -> SInteger
         other = smtFunction "other" $ \x -> 1 + abs (other (x + 1))
 
-        f = smtFunctionWithMeasure "leansOnOther" (\x -> abs (other x), [])
+        f = smtFunctionWithMeasure "leansOnOther" (abs . other, [])
           $ \x -> 1 + abs (f (x + 1))
 
 -- | Same as 'uncheckedInMeasure', except the second function is explicitly marked as not checked for
@@ -207,7 +207,7 @@ noTermInMeasure using = falseFrom (using cvc5) f >>= horses
   where other, f :: SInteger -> SInteger
         other = smtFunctionNoTermination "otherNoTerm" $ \x -> 1 + abs (other (x + 1))
 
-        f = smtFunctionWithMeasure "leansOnNoTerm" (\x -> abs (other x), [])
+        f = smtFunctionWithMeasure "leansOnNoTerm" (abs . other, [])
           $ \x -> 1 + abs (f (x + 1))
 
 -- | A measure helper proven by 'sorry' used to be accepted as an axiom for the measure check, and the
@@ -215,7 +215,7 @@ noTermInMeasure using = falseFrom (using cvc5) f >>= horses
 sorryHelper :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
 sorryHelper using = falseFrom (using cvc5) f >>= horses
   where f :: SInteger -> SInteger
-        f = smtFunctionWithMeasure "sorryHelped" (\x -> abs x, [measureLemma cheat])
+        f = smtFunctionWithMeasure "sorryHelped" (abs, [measureLemma cheat])
           $ \x -> 1 + abs (f (x + 1))
 
         cheat :: TP (Proof Falsehood)

@@ -143,7 +143,7 @@ tests = testGroup "Basics.Recursive"
    -- name the failing call, and should not show the measure for the call that isn't made.
    , goldenCapturedIO "recursive29_badMeasureUnreached" $ \rf -> do
         let zigzag :: SInteger -> SInteger
-            zigzag = smtFunctionWithMeasure "zigzag" (\x -> abs x, [])
+            zigzag = smtFunctionWithMeasure "zigzag" (abs, [])
                    $ \x -> ite (x .<= 0) 0 (ite (x .> 10) (zigzag (x - 1)) (zigzag (x + 1)))
         r <- C.try $ satWith z3{redirectVerbose=Just rf} $
                 \x -> zigzag x .>= 0
@@ -154,7 +154,7 @@ tests = testGroup "Basics.Recursive"
    -- Same as above, but with a contract. The contract trivially holds, so the result should not be shown either.
    , goldenCapturedIO "recursive30_badContractUnreached" $ \rf -> do
         let zigzag :: SInteger -> SInteger
-            zigzag = smtFunctionWithContract "zigzagC" (\x -> abs x, \_ _ -> sTrue, [])
+            zigzag = smtFunctionWithContract "zigzagC" (abs, \_ _ -> sTrue, [])
                    $ \x -> ite (x .<= 0) 0 (ite (x .> 10) (zigzag (x - 1)) (zigzag (x + 1)))
         r <- C.try $ satWith z3{redirectVerbose=Just rf} $
                 \x -> zigzag x .>= 0
