@@ -1,0 +1,12 @@
+Lemma: harmless                    Q.E.D.
+
+REJECTED:
+
+*** Data.SBV: Function '|allSame @(SBV [Integer] -> SBV Bool)|' defined with conflicting bodies.
+***
+*** Two calls to smtFunction (or related) used the name '|allSame @(SBV [Integer] -> SBV Bool)|'
+*** but with different definitions. This would generate conflicting
+*** SMTLib define-fun-rec declarations.
+***
+*** Please use a unique name for each distinct function.
+

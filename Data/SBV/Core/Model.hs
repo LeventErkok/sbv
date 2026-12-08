@@ -87,7 +87,6 @@ import GHC.TypeLits hiding(SChar)
 import Data.Array  (Array, Ix, elems, bounds, rangeSize)
 import qualified Data.Array as DA (listArray)
 
-import Data.Bifunctor (first)
 
 import Data.Bits   (Bits(..))
 import Data.Int    (Int8, Int16, Int32, Int64)
@@ -4335,7 +4334,7 @@ retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
     else do userFuncs <- readIORef (rUserFuncs st)
             sn <- hashStableName <$> makeStableName f
             case Map.lookup nm userFuncs of
-              Just (knownHashes, origLevel)
+              Just (knownHashes, origLevel, _)
                 | sn `Set.member` knownHashes
                 -> -- Same closure we've seen before; skip immediately.
                    pure $ UINone True
@@ -4363,12 +4362,26 @@ retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
                                   _ -> pure ()
                                 -- Body matches; memoize this StableName hash so future calls
                                 -- with the same closure skip instantly.
-                                modifyState st rUserFuncs (Map.adjust (first (Set.insert sn)) nm) (pure ())
+                                modifyState st rUserFuncs (Map.adjust (\(hs, l, c) -> (Set.insert sn hs, l, c)) nm) (pure ())
                       pure $ UINone True
               Nothing
                 -> do -- First time seeing this name. Record lambda level for future comparison.
                       ll <- readIORef (rLambdaLevel st)
-                      modifyState st rUserFuncs      (Map.insert nm (Set.singleton sn, ll)) (pure ())
+
+                      -- The text of the body we generate depends on the lambda level we are at, since the level is
+                      -- part of the names of the variables. It also depends on the configuration, as different
+                      -- solvers need different renderings. This makes it impossible to compare the definitions of
+                      -- a function that is first encountered at different levels, or used with different solvers,
+                      -- which happens across different runs. (See 'Data.SBV.TP.Utils.checkDefinitions'.) So, we
+                      -- also keep a way of compiling the body at a fixed level, in an isolated throwaway state, for
+                      -- a configuration of the caller's choice. For a given configuration, the result is the same
+                      -- regardless of where and when the function is used. This is only run on demand.
+                      let canonical cfg = do
+                                         throwaway <- mkNewState (cfg {verbose = False}) (LambdaGen (Just 0))
+                                         modifyIORef' (rCompilingFuncs throwaway) (Set.insert nm)
+                                         f throwaway fk
+
+                      modifyState st rUserFuncs      (Map.insert nm (Set.singleton sn, ll, canonical)) (pure ())
                       modifyState st rCompilingFuncs (Set.insert nm) (pure ())
                       d <- UISMT <$> f st fk
                       modifyState st rCompilingFuncs (Set.delete nm) (pure ())

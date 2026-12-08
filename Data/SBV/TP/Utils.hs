@@ -27,7 +27,7 @@ module Data.SBV.TP.Utils (
        , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, TPState(..), TPStats(..), RootOfTrust(..)
        , TPProofContext(..), message, updStats, rootOfTrust, concludeModulo, printLemmaResult
        , ProofTree(..), TPUnique(..), showProofTree, showProofTreeHTML
-       , addToProofCache, lookupProofCache, returnCachedProof
+       , addToProofCache, lookupProofCache, returnCachedProof, checkDefinitions
        , tpQuiet, tpAsms, tpStats
        , measureLemma, measureLemmaWith
        ) where
@@ -50,15 +50,16 @@ import Data.Typeable (typeOf, TypeRep)
 import Data.Char (isSpace)
 import Data.List (intercalate, isPrefixOf, isSuffixOf, isInfixOf, nub, sort, dropWhileEnd)
 import Data.Int  (Int64)
+import Data.Text (Text)
 
-import Data.SBV.Utils.Lib (unQuote)
+import Data.SBV.Utils.Lib (unQuote, barify)
 
 import System.IO     (hFlush, stdout)
 import System.Random (randomIO)
 
 import Data.SBV.Core.Data      (SBool, sTrue, Forall(..), QuantifiedBool, quantifiedBool, SBV(..), SV(..), NodeId(..), SBVExpr(..), SBVPgm(..), Op(..), CV(..))
 import Data.SBV.Core.Model     (label, MeasureHelper(..))
-import Data.SBV.Core.Symbolic  (SMTConfig, TPOptions(..), State(..), mkNewState, svToSV, SBVRunMode(..), globalSBVContext)
+import Data.SBV.Core.Symbolic  (SMTConfig, TPOptions(..), State(..), mkNewState, svToSV, SBVRunMode(..), globalSBVContext, SMTDef(SMTDef), smtDefEq, conflictError)
 import Data.SBV.Provers.Prover (defaultSMTCfg, SMTConfig(..))
 
 import Data.SBV.Utils.TDiff (showTDiff, timeIf)
@@ -89,6 +90,7 @@ data TPState = TPState { stats               :: IORef TPStats
                        , measuresVerified    :: IORef (Set String)
                        , productiveVerified  :: IORef (Set String)
                        , measuresEncountered :: IORef (Set String)
+                       , definitions         :: IORef (Map.Map String DefRecord) -- ^ Every function definition seen in this run, by name
                        , dryRun              :: IORef Bool    -- ^ If True, collecting ribbon widths (no proving)
                        , maxRibbon           :: IORef Int     -- ^ Session-wide maximum ribbon length
                        }
@@ -131,12 +133,25 @@ zeroContextInOp = everywhere (mkT zeroSV)
 -- | Fingerprint of a proposition's symbolic expression DAG.
 -- Computed by evaluating 'quantifiedBool' in a fresh State and extracting
 -- the expression program (with embedded SV contexts zeroed out via SYB),
--- the constant map (mapping constant values to their SV int IDs), and the final result SV.
+-- the constant map (mapping constant values to their SV int IDs), the final result SV, and
+-- the definitions of all the functions the proposition refers to, directly or indirectly.
 -- Two identical propositions evaluated in identically-initialized States produce
 -- identical fingerprints. Different propositions diverge somewhere in variable creation,
 -- expression construction, or hash-consing, producing different fingerprints.
-newtype PropFingerprint = PropFingerprint ([(CV, Int)], [(Int, Op, [Int])], Int)
+--
+-- The definitions are essential for soundness: The expression program records a call to a
+-- function created by 'Data.SBV.smtFunction' by the name of the function only. Without the
+-- definitions, a proposition would be confused with one that calls a different function that
+-- happens to have the same name.
+newtype PropFingerprint = PropFingerprint ([(CV, Int)], [(Int, Op, [Int])], Int, [DefFingerprint])
   deriving (Eq, Ord)
+
+-- | Fingerprint of a function definition: Its name, result kind, the definitions it refers to, parameters, and body.
+type DefFingerprint = (String, String, [String], Maybe Text, Text)
+
+-- | Fingerprint a definition. This looks at the same parts of the definition as 'smtDefEq' does.
+defFingerprint :: String -> SMTDef -> DefFingerprint
+defFingerprint nm (SMTDef k refs params body) = (nm, show k, refs, params, body 0)
 
 -- | Compute the fingerprint of a proposition by evaluating it in a fresh
 -- lightweight State (no solver connection needed). The State is created via
@@ -148,11 +163,67 @@ propFingerprint prop = do
   sv  <- svToSV st (unSBV (quantifiedBool prop))
   pgm <- readIORef (spgm st)
   cm  <- readIORef (rconstMap st)
+  ds  <- readIORef (rDefns st)
   let entries = [ (svIntId target, zeroContextInOp op, map svIntId args)
                 | (target, SBVApp op args) <- toList (pgmAssignments pgm)
                 ]
       consts  = [(c, svIntId s) | (c, s) <- Map.toAscList cm]
-  pure $ PropFingerprint (consts, entries, svIntId sv)
+      defs    = [defFingerprint nm d | (nm, (d, _)) <- Map.toAscList ds]
+  pure $ PropFingerprint (consts, entries, svIntId sv, defs)
+
+-- | Make sure the functions defined in a proof session agree with those of the same name we have
+-- seen in the earlier sessions of this run, and record the new ones. SBV identifies a function
+-- created by 'Data.SBV.smtFunction' by its name, and it already rejects two differing definitions that
+-- share a name if they meet in the same solver session. But each proof runs in its own session,
+-- and what we remember from one proof to the next (which functions are known to terminate, which
+-- propositions are already proven) is remembered by name. So the name has to determine the
+-- function throughout the run.
+--
+-- Comparing definitions needs care: The text SBV generates for the body of a function depends
+-- on the lambda level at which the function is first encountered in a session, since the level is
+-- part of the variable names. The very same function can thus have different renderings in different
+-- sessions. If the rendering we have matches one that we have already accepted, at the same level, we are
+-- done. Otherwise we compile both the function we have recorded and the one at hand at a fixed
+-- level, and compare those. If they agree, we add the new rendering to the accepted ones.
+-- The rendering also depends on the solver, as each proof can pick its own. So the comparison
+-- is always done for the default configuration.
+checkDefinitions :: TPState -> State -> IO ()
+checkDefinitions TPState{definitions} st = do
+   cur <- readIORef (rDefns st)
+   ufs <- readIORef (rUserFuncs st)
+
+   -- rDefns is keyed by the barified name, rUserFuncs is not.
+   let compilers = Map.fromList [(barify nm, (l, c defaultSMTCfg)) | (nm, (_, l, c)) <- Map.toList ufs]
+
+       check (nm, (d, _)) = do
+          seen <- readIORef definitions
+          let (lvl, mbCanon) = case Map.lookup nm compilers of
+                                 Just (l, c) -> (Just l,  Just c)
+                                 Nothing     -> (Nothing, Nothing)   -- Not user defined; SBV generates these with a fixed text
+          case Map.lookup nm seen of
+            Nothing -> modifyIORef' definitions $ Map.insert nm DefRecord { defRenderings = [(lvl, d)]
+                                                                         , defCanonical  = maybe (Right Nothing) Left mbCanon
+                                                                         }
+            Just r@DefRecord{defRenderings, defCanonical}
+              | any (\(l, d') -> l == lvl && smtDefEq d d') defRenderings
+              -> pure ()
+              | True
+              -> do old <- either (fmap Just) pure defCanonical
+                    new <- sequenceA mbCanon
+                    case (old, new) of
+                      (Just o, Just n) | smtDefEq o n -> modifyIORef' definitions $ Map.insert nm r { defRenderings = (lvl, d) : defRenderings
+                                                                                                    , defCanonical  = Right old
+                                                                                                    }
+                      _                               -> conflictError nm
+
+   mapM_ check (Map.toAscList cur)
+
+-- | What we know about a function definition in a TP run.
+data DefRecord = DefRecord { defRenderings :: [(Maybe (Maybe Int), SMTDef)]       -- ^ Accepted renderings, with the lambda level they were generated at.
+                                                                                   --   The level is missing for definitions SBV itself generates.
+                           , defCanonical  :: Either (IO SMTDef) (Maybe SMTDef)   -- ^ Rendering at a fixed level: How to compute it, or the result if we did.
+                                                                                   --   The result is missing for definitions SBV itself generates.
+                           }
 
 -- | After proving a proposition, add the proof to the cache for future recall lookups.
 addToProofCache :: forall a. (Typeable a, QuantifiedBool a) => a -> ProofObj -> TP ()
@@ -213,6 +284,7 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
          rMeasures    <- newIORef Set.empty
          rProductive  <- newIORef Set.empty
          rEncountered <- newIORef Set.empty
+         rDefinitions <- newIORef Map.empty
          let st = TPState { config               = rCfg
                            , stats               = rStats
                            , proofCache          = rCache
@@ -220,6 +292,7 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
                            , measuresVerified    = rMeasures
                            , productiveVerified  = rProductive
                            , measuresEncountered = rEncountered
+                           , definitions         = rDefinitions
                            , dryRun              = rDryRun
                            , maxRibbon           = rMaxRibbon
                            }

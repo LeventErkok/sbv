@@ -1275,7 +1275,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rconstMap             :: IORef CnstMap
                     , rexprMap              :: IORef ExprMap
                     , rUIMap                :: IORef UIMap
-                    , rUserFuncs            :: IORef (Map.Map String (Set.Set Int, Maybe Int)) -- Functions with explicit code generation; maps name to (verified StableName hashes, lambda level at first compilation)
+                    , rUserFuncs            :: IORef (Map.Map String (Set.Set Int, Maybe Int, SMTConfig -> IO SMTDef)) -- Functions with explicit code generation; maps name to (verified StableName hashes, lambda level at first compilation, canonical compilation)
                     , rCompilingFuncs       :: IORef (Set.Set String)     -- Functions currently being compiled (used to detect recursive self-calls vs. genuine conflicts)
                     , rCgMap                :: IORef CgMap
                     , rDefns                :: IORef (Map.Map String (SMTDef, SBVType))

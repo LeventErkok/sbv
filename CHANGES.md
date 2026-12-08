@@ -8,6 +8,15 @@
     wording, you might need to update them. Note that the programmatic API remains the same,
     this is purely pretty-printing.
 
+  * [SOUNDNESS] Fix two soundness bugs in TP, both caused by two different functions
+    created by `smtFunction` (or its variants) sharing a name in the same `runTP` call.
+    Such functions were only flagged if they were used in the same lemma. If they were used
+    in different lemmas, `recall` could return the proof of a proposition about one as a
+    proof of the same proposition about the other, and the second function was not checked for
+    termination if the first one was. Both could be exploited to prove false statements. SBV now
+    reports conflicting definitions throughout a `runTP` call. If you get this error, give your
+    functions unique names.
+
   * Add `Documentation/SBV/Examples/TP/AES.hs`, proving that decrypting an
     encrypted plaintext returns the original for every AES-128 plaintext and key
     in the existing AES implementation. The proof covers ordinary AES-128

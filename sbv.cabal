@@ -434,6 +434,7 @@ Test-Suite SBVTest
                   , TestSuite.Basics.Quantifiers
                   , TestSuite.Basics.Recursive
                   , TestSuite.Basics.TPCaching
+                  , TestSuite.Basics.TPSoundness
                   , TestSuite.Basics.Set
                   , TestSuite.Basics.SmtFunctionUnique
                   , TestSuite.Basics.SmallShifts

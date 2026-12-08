@@ -49,6 +49,7 @@ import qualified TestSuite.Basics.QRem
 import qualified TestSuite.Basics.Quantifiers
 import qualified TestSuite.Basics.Recursive
 import qualified TestSuite.Basics.TPCaching
+import qualified TestSuite.Basics.TPSoundness
 import qualified TestSuite.Basics.Set
 import qualified TestSuite.Basics.SmtFunctionUnique
 import qualified TestSuite.Basics.SmallShifts
@@ -186,6 +187,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Basics.Quantifiers.tests
                       , TestSuite.Basics.Recursive.tests
                       , TestSuite.Basics.TPCaching.tests
+                      , TestSuite.Basics.TPSoundness.tests
                       , TestSuite.Basics.Set.tests
                       , TestSuite.Basics.SmtFunctionUnique.tests
                       , TestSuite.Basics.SmallShifts.tests

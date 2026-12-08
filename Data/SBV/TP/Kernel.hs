@@ -257,12 +257,16 @@ inductiveLemmaWith cfg nm f by = lemmaWith cfg nm f (inductionSchema f : by)
 
 -- | Check any newly encountered recursive function measures. This reads deferred checks
 -- from 'rMeasureChecks', runs those not yet verified, and records them as verified.
+-- Since we remember the verified functions by name, we first make sure that the functions
+-- of this session agree with all the earlier ones that have the same name.
 -- Skips functions in 'measuresBeingVerified' to prevent infinite recursion when a
 -- measureLemma proof uses the function whose measure is currently being checked.
 checkNewMeasures :: SMTConfig -> State -> TPState -> IO ()
 checkNewMeasures cfg@SMTConfig{tpOptions = TPOptions{measuresBeingVerified}} st tpSt = do
    isDry <- readIORef (dryRun tpSt)
    unless isDry $ do
+     checkDefinitions tpSt st
+
      checks     <- readIORef (rMeasureChecks st)
      verified   <- readIORef (measuresVerified tpSt)
      productive <- readIORef (productiveVerified tpSt)
