@@ -1,0 +1,21 @@
+
+REJECTED:
+
+*** Data.SBV: Measure+contract verification failed.
+***
+***   Function: falseContract :: SBV Integer -> SBV Integer
+***
+***   Falsifiable. Counterexample:
+***     arg    = 0 :: Integer
+***     before = 0 :: Integer
+***     then   = 0 :: Integer
+***     result = 2 :: Integer
+***
+***   The measure does not decrease at the recursive call.
+***   The contract does not hold for the result.
+***
+*** The measure must strictly decrease at every recursive call,
+*** and the contract must hold for the function's output.
+*** The inductive hypothesis provides the contract on recursive call
+*** results for inputs with strictly smaller measure.
+

@@ -61,7 +61,7 @@
 [GOOD] (define-fun s2 () Int 11)
 [GOOD] (define-fun s3 () Int 100)
 [GOOD] (define-fun s24 () Int 0)
-[GOOD] (define-fun s27 () Int 101)
+[GOOD] (define-fun s25 () Int 101)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
 [GOOD] (declare-fun s7 () Int) ; tracks user variable "__internal_sbv_s7"
@@ -89,46 +89,60 @@
 [GOOD] (define-fun s19 () Int (+ s2 s7))
 [GOOD] (define-fun s22 () Int (ite s17 s18 s21))
 [GOOD] (define-fun s23 () Bool (= s8 s22))
-[GOOD] (define-fun s25 () Bool (= s7 s24))
-[GOOD] (define-fun s26 () Bool (= s8 s24))
-[GOOD] (define-fun s28 () Int (- s27 s0))
-[GOOD] (define-fun s29 () Bool (<= s24 s28))
-[GOOD] (define-fun s30 () Int (ite s29 s28 s24))
-[GOOD] (define-fun s31 () Int (- s27 s6))
-[GOOD] (define-fun s32 () Bool (<= s24 s31))
-[GOOD] (define-fun s33 () Int (ite s32 s31 s24))
-[GOOD] (define-fun s34 () Int (- s27 s7))
-[GOOD] (define-fun s35 () Bool (<= s24 s34))
-[GOOD] (define-fun s36 () Int (ite s35 s34 s24))
-[GOOD] (define-fun s37 () Bool (not s4))
-[GOOD] (define-fun s38 () Bool (> s30 s33))
-[GOOD] (define-fun s39 () Bool (=> s37 s38))
-[GOOD] (define-fun s40 () Bool (> s30 s36))
-[GOOD] (define-fun s41 () Bool (=> s37 s40))
-[GOOD] (define-fun s42 () Bool (and s39 s41))
-[GOOD] (define-fun s43 () Bool (= s9 s24))
-[GOOD] (define-fun s44 () Bool (and s42 s43))
+[GOOD] (define-fun s26 () Int (- s25 s0))
+[GOOD] (define-fun s27 () Bool (<= s24 s26))
+[GOOD] (define-fun s28 () Int (ite s27 s26 s24))
+[GOOD] (define-fun s29 () Int (- s25 s6))
+[GOOD] (define-fun s30 () Bool (<= s24 s29))
+[GOOD] (define-fun s31 () Int (ite s30 s29 s24))
+[GOOD] (define-fun s32 () Bool (> s28 s31))
+[GOOD] (define-fun s33 () Bool (= s7 s24))
+[GOOD] (define-fun s34 () Bool (=> s32 s33))
+[GOOD] (define-fun s35 () Int (- s25 s7))
+[GOOD] (define-fun s36 () Bool (<= s24 s35))
+[GOOD] (define-fun s37 () Int (ite s36 s35 s24))
+[GOOD] (define-fun s38 () Bool (> s28 s37))
+[GOOD] (define-fun s39 () Bool (= s8 s24))
+[GOOD] (define-fun s40 () Bool (=> s38 s39))
+[GOOD] (define-fun s41 () Bool (not s4))
+[GOOD] (define-fun s42 () Bool (= s9 s24))
+[GOOD] (define-fun s43 () Bool (=> s41 s32))
+[GOOD] (define-fun s44 () Bool (=> s41 s38))
+[GOOD] (define-fun s45 () Bool (and s43 s44))
+[GOOD] (define-fun s46 () Bool (and s42 s45))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
 [GOOD] (assert s16)
 [GOOD] (assert s23)
-[GOOD] (assert s25)
-[GOOD] (assert s26)
-[GOOD] (assert (not s44))
+[GOOD] (assert s34)
+[GOOD] (assert s40)
+[GOOD] (assert (not s46))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s30))
-[RECV] ((s30 92))
-[SEND] (get-value (s33))
-[RECV] ((s33 81))
-[SEND] (get-value (s36))
-[RECV] ((s36 101))
+[SEND] (get-value (s28))
+[RECV] ((s28 0))
+[SEND] (get-value (s31))
+[RECV] ((s31 0))
+[SEND] (get-value (s41))
+[RECV] ((s41 false))
+[SEND] (get-value (s32))
+[RECV] ((s32 false))
+[SEND] (get-value (s37))
+[RECV] ((s37 0))
+[SEND] (get-value (s41))
+[RECV] ((s41 false))
+[SEND] (get-value (s38))
+[RECV] ((s38 false))
+[SEND] (get-value (s9))
+[RECV] ((s9 92))
+[SEND] (get-value (s42))
+[RECV] ((s42 false))
 [SEND] (get-value (s0))
-[RECV] ((s0 9))
+[RECV] ((s0 102))
 [SEND] (get-value (s7))
-[RECV] ((s7 0))
+[RECV] ((s7 103))
 [SEND] (get-value (s8))
-[RECV] ((s8 0))
+[RECV] ((s8 93))
 [SEND] (get-value (s13))
 [RECV] ((s13 0))
 [SEND] (get-value (s14))
@@ -136,7 +150,7 @@
 [SEND] (get-value (s20))
 [RECV] ((s20 0))
 [SEND] (get-value (s21))
-[RECV] ((s21 0))
+[RECV] ((s21 94))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 
@@ -147,10 +161,10 @@ EXCEPTION:
 ***   Function: mc91bad :: SBV Integer -> SBV Integer
 ***
 ***   Falsifiable. Counterexample:
-***     arg     =   9 :: Integer
-***     before  =  92 :: Integer
-***     then[1] =  81 :: Integer
-***     then[2] = 101 :: Integer
+***     arg    = 102 :: Integer
+***     result =  92 :: Integer
+***
+***   The contract does not hold for the result.
 ***
 *** The measure must strictly decrease at every recursive call,
 *** and the contract must hold for the function's output.

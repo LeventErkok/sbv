@@ -59,7 +59,7 @@ module Data.SBV.Core.Symbolic
   , OptimizeStyle(..), Objective(..), Penalty(..), objectiveName, addSValOptGoal
   , MonadQuery(..), QueryT(..), Query, QueryState(..), QueryContext(..)
   , SMTScript(..), Solver(..), SMTSolver(..), SMTResult(..), SMTModel(..), SMTConfig(..), TPOptions(..), SMTEngine
-  , validationRequested, outputSVal, ProgInfo(..), mustIgnoreVar, getRootState
+  , validationRequested, outputSVal, ProgInfo(..), mustIgnoreVar, getRootState, checkMeasureContext
   , LambdaInfo(..), showNROp
   ) where
 
@@ -94,8 +94,8 @@ import qualified Data.IORef                  as R    (modifyIORef')
 import qualified Data.Generics               as G    (Data(..))
 import qualified Data.Generics.Uniplate.Data as G
 import qualified Data.IntMap.Strict          as IMap (IntMap, empty, lookup, insertWith)
-import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet)
-import qualified Data.Set                    as Set  (Set, empty, toList, insert, member, notMember)
+import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet, member)
+import qualified Data.Set                    as Set  (Set, empty, toList, toAscList, insert, member, notMember, null)
 import qualified Data.Foldable               as F    (toList)
 import qualified Data.Sequence               as S    (Seq, empty, (|>), lookup, elemIndexL)
 import qualified Data.Text                   as T
@@ -2342,9 +2342,55 @@ data TPOptions = TPOptions {
        , quiet                 :: Bool           -- ^ No messages what-so-ever for successful steps. (Will print if something fails)
        , printAsms             :: Bool           -- ^ Print assumptions as they are proven as separate steps.
        , printStats            :: Bool           -- ^ Print time/statistics. If quiet is True, then measureTime is ignored.
-       , measuresBeingVerified :: Set.Set String -- ^ Functions whose measures are currently being verified. Used to prevent infinite
-                                                 -- recursion when a measureLemma proof uses the function whose measure is being checked.
+       , measuresBeingVerified :: Set.Set String -- ^ Functions whose termination is currently being established. Nothing that takes
+                                                 -- part in that argument (measure, contract, measure helpers) may refer to them.
        }
+
+-- | Make sure a termination argument stands on its own feet. While we are establishing the termination of a
+-- function (i.e., 'measuresBeingVerified' is not empty), the session at hand is part of that argument: It is
+-- either the measure check itself, or the proof of a measure helper. Such a session must not refer to the
+-- function whose termination is being established, as that would be assuming what we are trying to prove.
+-- For the very same reason, it can't refer to functions whose termination was never checked.
+checkMeasureContext :: SMTConfig -> State -> IO ()
+checkMeasureContext SMTConfig{tpOptions = TPOptions{measuresBeingVerified}} st
+  | Set.null measuresBeingVerified
+  = pure ()
+  | True
+  = do defns  <- readIORef (rDefns st)
+       noTerm <- readIORef (rNoTermCheckFunctions st)
+
+       let being    = Set.toAscList measuresBeingVerified
+           circular = [f | f <- being, barify f `Map.member` defns]
+           pretty m = case break (== '@') m of
+                        (nm, '@':'(':tp) | not (null tp) -> reverse (dropWhile (== ' ') (reverse nm)) ++ " :: " ++ init tp
+                        _                                -> m
+           fnLines tag fs = ["***   " ++ tag ++ pretty f | f <- fs]
+
+       unless (null circular) $
+          error $ unlines $  [ ""
+                             , "*** Data.SBV: Circular termination argument."
+                             , "***"
+                             ]
+                          ++ fnLines "Function: " circular
+                          ++ [ "***"
+                             , "*** The measure, contract, or a measure helper of this function refers to the function"
+                             , "*** itself. The termination of a function cannot be established by assuming it."
+                             , "***"
+                             , "*** If the termination argument depends on the results of recursive calls,"
+                             , "*** use 'smtFunctionWithContract' to prove the needed property along with termination."
+                             ]
+
+       unless (Set.null noTerm) $
+          error $ unlines $  [ ""
+                             , "*** Data.SBV: Termination argument uses a function that is not known to terminate."
+                             , "***"
+                             ]
+                          ++ fnLines "Function         : " being
+                          ++ fnLines "Uses (unverified): " (Set.toAscList noTerm)
+                          ++ [ "***"
+                             , "*** Functions defined via 'smtFunctionNoTermination' cannot be used in the"
+                             , "*** measure, contract, or measure helpers of another function."
+                             ]
 
 -- | Ignore internal names and those the user told us to
 mustIgnoreVar :: SMTConfig -> T.Text -> Bool

@@ -44,10 +44,17 @@ import qualified Documentation.SBV.Examples.TP.Lists as TP
 -- | This definition of reverse uses no helper functions, other than the usual
 -- head, tail, and cons to reverse a given list. Note that efficiency
 -- is not our concern here, we call 'rev' itself three times in the body.
+--
+-- The recursion is nested: Two of the recursive calls are on lists built out of the results
+-- of other recursive calls. So, to see that these calls are on shorter lists, we need to know
+-- that 'rev' preserves length. We cannot prove that fact separately and use it as a measure
+-- helper, since that proof would be about 'rev' itself, whose termination is what we are trying
+-- to establish. Instead, we state it as a contract, which SBV proves together with termination.
 rev :: forall a. SymVal a => SList a -> SList a
-rev = smtFunctionWithMeasure "rev"
+rev = smtFunctionWithContract "rev"
         ( length @a
-        , [measureLemma (revPreservesLen @a)]
+        , \xs r -> length r .== length xs
+        , []
         )
     $ \xs -> [sCase| xs of
                 []     -> xs
@@ -56,7 +63,8 @@ rev = smtFunctionWithMeasure "rev"
                             hras : tas -> hras .: rev (x .: rev tas)
              |]
 
--- | Reversing preserves length. Needed as a measure helper for 'rev'.
+-- | Reversing preserves length. This is the contract we used in establishing the termination of 'rev',
+-- proven here as a regular theorem.
 --
 -- >>> runTP $ revPreservesLen @Integer
 -- Inductive lemma (strong): revPreservesLen

@@ -91,7 +91,7 @@ import qualified Data.Array as DA (listArray)
 import Data.Bits   (Bits(..))
 import Data.Int    (Int8, Int16, Int32, Int64)
 import Data.Kind   (Type, Constraint)
-import Data.List   (genericLength, genericIndex, genericTake, unzip4, unzip5, unzip6, unzip7
+import Data.List   (stripPrefix, genericLength, genericIndex, genericTake, unzip4, unzip5, unzip6, unzip7
                    , intercalate, dropWhileEnd, isPrefixOf, partition, nubBy
 #if !MIN_VERSION_base(4,20,0)
                    , foldl'
@@ -1517,17 +1517,22 @@ data Measure f where
 -- Use the 'Data.SBV.TP.measureLemma' smart constructor to create these from TP proofs.
 newtype MeasureHelper = MeasureHelper { runMeasureHelper :: SMTConfig -> IO SBool }
 
+-- | Mark the given functions as having their termination being established. Any session run with
+-- the resulting configuration is part of that termination argument, and thus can't refer to them.
+verifyingTermination :: [String] -> SMTConfig -> SMTConfig
+verifyingTermination fs cfg = cfg{tpOptions = opts{measuresBeingVerified = foldr Set.insert (measuresBeingVerified opts) fs}}
+  where opts = tpOptions cfg
+
 -- | Verify that a measure decreases at each recursive call site.
 -- Walks the expression DAG to find recursive calls, computes reaching conditions
 -- via ITE analysis, and verifies the measure property in a separate solver session.
 -- Throws an error with a detailed message if verification fails.
 verifyMeasure :: SMTConfig -> String -> LambdaInfo -> MeasureEval -> [MeasureHelper] -> IO ()
 verifyMeasure cfg funcNm info meval helpers = do
-   -- Run each helper with funcNm added to measuresBeingVerified, preventing re-entrant verification.
-   -- This is needed when a measureLemma proof uses the function whose measure is being checked
-   -- (e.g., revPreservesLen proves length(rev xs) == length xs, using rev itself).
+   -- Run each helper with funcNm added to measuresBeingVerified. A helper is part of the termination
+   -- argument for funcNm, so its proof must not refer to funcNm itself; see 'checkMeasureContext'.
    let curVerifying = measuresBeingVerified (tpOptions cfg)
-       cfg'         = cfg{tpOptions = (tpOptions cfg){measuresBeingVerified = Set.insert funcNm curVerifying}}
+       cfg'         = verifyingTermination [funcNm] cfg
 
    debug cfg ["[MEASURE] " <> T.pack funcNm <> ": verifying with " <> showText (length helpers) <> " helper(s)"
               <> if Set.null curVerifying then "" else ", already verifying: " <> showText (Set.toList curVerifying)]
@@ -1577,8 +1582,9 @@ checkMeasure :: SMTConfig -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBo
 checkMeasure cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) axioms = do
    let -- Use a separate transcript for the measure check, so it doesn't clobber the main one
        addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
-       cfgNonNeg      = cfgIn{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
-       cfgDecrease    = cfgIn{transcript = addSuffix "decrease"  <$> transcript cfgIn}
+       cfgChk         = verifyingTermination [funcNm] cfgIn
+       cfgNonNeg      = cfgChk{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
+       cfgDecrease    = cfgChk{transcript = addSuffix "decrease"  <$> transcript cfgIn}
        barFuncNm      = barify funcNm
        recCalls  = [(sv, args) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments, nm == T.pack barFuncNm]
 
@@ -1595,7 +1601,6 @@ checkMeasure cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutpu
            -- so that replayDAG knows which functions are available in this session.
            mkProveEnv = do
               st <- symbolicEnv
-              liftIO $ writeIORef (rSkipMeasureChecks st) True
 
               let singleParam = length paramSVs == 1
               freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (if singleParam then "arg" else "arg" ++ show i)) st
@@ -1641,29 +1646,6 @@ checkMeasure cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutpu
            decResult <- proveWith cfgDecrease (do
               (svMap, mFormal) <- mkProveEnv
 
-              -- When we have axioms from measure helpers that reference the function being
-              -- verified (e.g., revPreservesLen references rev), the axioms register the
-              -- function definition in this session via the SVal cache mechanism. We then
-              -- connect the fresh variables (created by replayDAG for recursive calls) to
-              -- actual function calls, so the axioms can reason about them.
-              -- For example, the axiom len(rev(xs)) = len(xs) needs to know that fresh_1
-              -- is actually rev(as) in order to derive len(fresh_1) = len(as).
-              st <- symbolicEnv
-              defns <- liftIO $ readIORef (rDefns st)
-              let funcRegistered = Map.member barFuncNm defns
-              when funcRegistered $
-                liftIO $ mapM_ (\(rcSV, callArgSVs) -> do
-                    let freshSV    = Map.findWithDefault rcSV rcSV svMap
-                        mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
-                        k          = kindOf rcSV
-                    -- Create the actual function call: f(mapped_args)
-                    actualSV <- newExpr st k (SBVApp (Uninterpreted (T.pack barFuncNm)) mappedArgs)
-                    -- Assert fresh_var == f(mapped_args)
-                    let freshSVal  = SVal k (Right (cache (const (pure freshSV))))
-                        actualSVal = SVal k (Right (cache (const (pure actualSV))))
-                    internalConstraint st False [] (svEqual freshSVal actualSVal)
-                  ) recCalls
-
               let singleCall = length recCalls == 1
                   mkObligation (i, (rcSV, callArgSVs)) = do
                     let mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
@@ -1702,8 +1684,7 @@ checkMeasure cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutpu
 verifyMeasureWithContract :: SMTConfig -> String -> LambdaInfo -> MeasureEval -> ContractEval -> [MeasureHelper] -> IO ()
 verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
    -- Run helpers with funcNm added to measuresBeingVerified, same as verifyMeasure
-   let curVerifying = measuresBeingVerified (tpOptions cfg)
-       cfg'         = cfg{tpOptions = (tpOptions cfg){measuresBeingVerified = Set.insert funcNm curVerifying}}
+   let cfg' = verifyingTermination [funcNm] cfg
 
    debug cfg ["[MEASURE] " <> T.pack funcNm <> " (contract): verifying with " <> showText (length helpers) <> " helper(s)"]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
@@ -1731,7 +1712,7 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
         , "***   Function: " ++ prettyNm
         , "***"
         ]
-        ++ ["***   " ++ l | l <- lines (show r)]
+        ++ [if null l then "***" else "***   " ++ l | l <- explainContractFailure r]
         ++
         [ "***"
         , "*** The measure must strictly decrease at every recursive call,"
@@ -1740,6 +1721,43 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
         , "*** results for inputs with strictly smaller measure."
         ]
 
+-- | Explain a failed measure+contract check. The check has two kinds of obligations: The measure must
+-- decrease at each recursive call that is reached, and the contract must hold for the result. A counterexample
+-- violates at least one of these, and we say which. We also keep the display relevant: The measure at a
+-- recursive call is only shown if that call is reached, and the result is only shown if the contract fails.
+-- (Showing the measure of a call that isn't made is confusing: It needn't decrease.) The check leaves
+-- the observables @reached@, @decreases@, and @contract@ in the model for this purpose.
+explainContractFailure :: ThmResult -> [String]
+explainContractFailure res = case res of
+    ThmResult (Satisfiable cfg m) -> lines (show (ThmResult (Satisfiable cfg m{modelAssocs = relevant (modelAssocs m)})))
+                                  ++ ("" : reasons (modelAssocs m))
+    _                             -> lines (show res)
+  where -- Recursive calls are tagged with "[i]", unless there's only one, in which case there's no tag.
+        calls assocs = [tag | (nm, _) <- assocs, Just tag <- [stripPrefix "reached" nm]]
+
+        flag assocs nm = maybe True cvToBool (nm `lookup` assocs)
+
+        reached   assocs tag = flag assocs ("reached"   ++ tag)
+        decreases assocs tag = flag assocs ("decreases" ++ tag)
+        contract  assocs     = flag assocs "contract"
+
+        relevant assocs = uncurry (++) $ partition ((/= "result") . fst) $ filter (keep . fst) assocs
+          where reachedCalls = filter (reached assocs) (calls assocs)
+                keep nm | nm == "contract"                     = False
+                        | Just _   <- stripPrefix "reached"   nm = False
+                        | Just _   <- stripPrefix "decreases" nm = False
+                        | Just tag <- stripPrefix "then"      nm = tag `elem` reachedCalls
+                        | nm == "before"                       = not (null reachedCalls)
+                        | nm == "result"                       = not (contract assocs)
+                        | True                                 = True
+
+        reasons assocs =  [ "The measure does not decrease at " ++ which tag ++ "."
+                          | tag <- calls assocs, reached assocs tag, not (decreases assocs tag)
+                          ]
+                       ++ [ "The contract does not hold for the result." | not (contract assocs) ]
+          where which ""  = "the recursive call"
+                which tag = "recursive call " ++ filter (`notElem` ("[]" :: String)) tag
+
 -- | Check a measure with contract: non-negative, strictly decreasing, and contract holds.
 -- Uses one-step unfolding at each recursive call site to give the solver base-case behavior,
 -- and assumes the inductive hypothesis (contract on recursive call results) to handle
@@ -1747,8 +1765,9 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
 checkMeasureWithContract :: SMTConfig -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO MeasureCheckResult
 checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
    let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
-       cfgNonNeg      = cfgIn{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
-       cfgDecrease    = cfgIn{transcript = addSuffix "decrease"  <$> transcript cfgIn}
+       cfgChk         = verifyingTermination [funcNm] cfgIn
+       cfgNonNeg      = cfgChk{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
+       cfgDecrease    = cfgChk{transcript = addSuffix "decrease"  <$> transcript cfgIn}
        barFuncNm      = barify funcNm
        recCalls  = [(sv, args) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments, nm == T.pack barFuncNm]
 
@@ -1760,7 +1779,6 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
                    then pure (Right ())
                    else do nonNegResult <- proveWith cfgNonNeg (do
                               st <- symbolicEnv
-                              liftIO $ writeIORef (rSkipMeasureChecks st) True
 
                               let singleParam = length paramSVs == 1
                               freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (if singleParam then "arg" else "arg" ++ show i)) st
@@ -1794,7 +1812,6 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
            -- Decrease + contract check
            decResult <- proveWith cfgDecrease (do
               st <- symbolicEnv
-              liftIO $ writeIORef (rSkipMeasureChecks st) True
 
               let singleParam = length paramSVs == 1
               freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (if singleParam then "arg" else "arg" ++ show i)) st
@@ -1842,15 +1859,18 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
                     unfoldedSVal = SVal (kindOf rcSV) (Right (cache (const (pure unfoldedOutputSV))))
                 internalConstraint st False [] (svEqual freshSVal unfoldedSVal)
 
-              -- IH contract: for each recursive call, assume the contract holds on its result.
-              -- This is sound because we also prove measure decrease at each call site.
+              -- IH contract: for each recursive call, assume the contract holds on its result, provided
+              -- the call is at a strictly smaller measure. The guard is essential: The inductive hypothesis
+              -- only speaks about inputs with a smaller measure. Assuming the contract unconditionally would
+              -- let an unsatisfiable contract (or a non-decreasing call) make the whole check vacuous.
               liftIO $ F.for_ recCalls $ \(rcSV, callArgSVs) -> do
                 let mappedArgs    = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
                     argSVals      = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
                     freshCallSV   = Map.findWithDefault rcSV rcSV svMap
                     freshResult   = SVal (kindOf rcSV) (Right (cache (const (pure freshCallSV))))
                     contractHolds = applyC argSVals freshResult
-                internalConstraint st False [] (unSBV contractHolds)
+                    smaller       = mFormal .> applyM argSVals
+                internalConstraint st False [] (unSBV (smaller .=> contractHolds))
 
               -- Proof obligations:
               -- 1. Measure strictly decreases at each reachable recursive call site
@@ -1872,7 +1892,10 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
                         tag nm | singleCall = nm
                                | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
 
-                    sObserve (tag "then")   (unSBV mCall)
+                    -- The last two are for our own use, in explaining a failure. See 'explainContractFailure'.
+                    sObserve (tag "then")      (unSBV mCall)
+                    sObserve (tag "reached")   (unSBV reachSVal)
+                    sObserve (tag "decreases") (unSBV (mFormal .> mCall))
                     pure $ reachSVal .=> mFormal .> mCall
 
               sObserve "before" (unSBV mFormal)
@@ -1882,6 +1905,9 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
               let mappedOutput  = Map.findWithDefault liOutput liOutput svMap
                   resultSVal   = SVal (kindOf liOutput) (Right (cache (const (pure mappedOutput))))
                   contractObl  = applyC formalSVals resultSVal
+
+              sObserve "result"   resultSVal
+              sObserve "contract" (unSBV contractObl)
 
               pure $ sAnd decreaseObligations .&& contractObl :: Symbolic SBool)
 
@@ -2409,14 +2435,14 @@ checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
          then go rest  -- No calls to group members, no decrease needed
          else do
            let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
-               cfgDecrease    = cfgIn{transcript = addSuffix "mutual_decrease" <$> transcript cfgIn}
-               cfgNonNeg      = cfgIn{transcript = addSuffix "mutual_nonNeg"   <$> transcript cfgIn}
+               cfgChk         = verifyingTermination (map fst members) cfgIn
+               cfgDecrease    = cfgChk{transcript = addSuffix "mutual_decrease" <$> transcript cfgIn}
+               cfgNonNeg      = cfgChk{transcript = addSuffix "mutual_nonNeg"   <$> transcript cfgIn}
                paramSVs       = map snd liParams
                reachConds     = computeReachingConditions liAssignments liOutput
 
                mkProveEnv = do
                   st <- symbolicEnv
-                  liftIO $ writeIORef (rSkipMeasureChecks st) True
                   let singleParam = length paramSVs == 1
                   freshParams <- liftIO $ sequence
                     [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv)
@@ -4260,6 +4286,12 @@ smtFunction nm = smtFunctionDef nm AutoMeasure
 -- t'MeasureHelper' properties needed to verify the measure. Each helper is first proven
 -- (by running its TP proof), then asserted as an axiom in the measure verification session.
 -- Use 'Data.SBV.TP.measureLemma' to create helpers from TP proofs. Pass @[]@ when no helpers are needed.
+--
+-- Neither the measure nor the helpers can refer to the function being defined: The termination of a
+-- function cannot be established by assuming it. If the termination argument needs a property of the
+-- results of the recursive calls, use 'smtFunctionWithContract' instead. Other recursive functions
+-- used in the measure are checked for termination themselves, and functions defined via
+-- 'smtFunctionNoTermination' cannot be used there at all.
 smtFunctionWithMeasure :: forall f r. (SMTDefinable f, Typeable f, Lambda Symbolic f, Zero r, OrdSymbolic (SBV r), SymVal r, ApplyMeasure f r)
                        => String -> (MeasureOf f r, [MeasureHelper]) -> f -> f
 smtFunctionWithMeasure nm (mf, helpers) = smtFunctionDef nm (HasMeasure (MeasureEval (applyMeasure @f @r mf)) helpers)

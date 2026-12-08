@@ -95,15 +95,15 @@
 [GOOD] (define-fun s29 () Int (- s25 s6))
 [GOOD] (define-fun s30 () Bool (<= s24 s29))
 [GOOD] (define-fun s31 () Int (ite s30 s29 s24))
-[GOOD] (define-fun s32 () Int (- s25 s7))
-[GOOD] (define-fun s33 () Bool (<= s24 s32))
-[GOOD] (define-fun s34 () Int (ite s33 s32 s24))
-[GOOD] (define-fun s35 () Bool (not s4))
-[GOOD] (define-fun s36 () Bool (> s28 s31))
-[GOOD] (define-fun s37 () Bool (=> s35 s36))
-[GOOD] (define-fun s38 () Bool (> s28 s34))
-[GOOD] (define-fun s39 () Bool (=> s35 s38))
-[GOOD] (define-fun s40 () Bool (and s37 s39))
+[GOOD] (define-fun s32 () Bool (not s4))
+[GOOD] (define-fun s33 () Bool (> s28 s31))
+[GOOD] (define-fun s34 () Int (- s25 s7))
+[GOOD] (define-fun s35 () Bool (<= s24 s34))
+[GOOD] (define-fun s36 () Int (ite s35 s34 s24))
+[GOOD] (define-fun s37 () Bool (> s28 s36))
+[GOOD] (define-fun s38 () Bool (=> s32 s33))
+[GOOD] (define-fun s39 () Bool (=> s32 s37))
+[GOOD] (define-fun s40 () Bool (and s38 s39))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
 [GOOD] (assert s16)
@@ -115,8 +115,18 @@
 [RECV] ((s28 101))
 [SEND] (get-value (s31))
 [RECV] ((s31 90))
-[SEND] (get-value (s34))
-[RECV] ((s34 101))
+[SEND] (get-value (s32))
+[RECV] ((s32 true))
+[SEND] (get-value (s33))
+[RECV] ((s33 true))
+[SEND] (get-value (s36))
+[RECV] ((s36 101))
+[SEND] (get-value (s32))
+[RECV] ((s32 true))
+[SEND] (get-value (s37))
+[RECV] ((s37 false))
+[SEND] (get-value (s9))
+[RECV] ((s9 0))
 [SEND] (get-value (s0))
 [RECV] ((s0 0))
 [SEND] (get-value (s7))
@@ -145,6 +155,8 @@ EXCEPTION:
 ***     before  = 101 :: Integer
 ***     then[1] =  90 :: Integer
 ***     then[2] = 101 :: Integer
+***
+***   The measure does not decrease at recursive call 2.
 ***
 *** The measure must strictly decrease at every recursive call,
 *** and the contract must hold for the function's output.

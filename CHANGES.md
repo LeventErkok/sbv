@@ -17,6 +17,27 @@
     reports conflicting definitions throughout a `runTP` call. If you get this error, give your
     functions unique names.
 
+  * [SOUNDNESS] Fix several soundness bugs in termination checking, each of which could be
+    exploited to have a non-terminating function accepted as terminating, and hence to prove
+    false statements. SBV now rejects the following:
+
+      - A measure, a contract, or a measure helper (`measureLemma`) that refers to the very
+        function whose termination it is used to establish. If your termination argument
+        needs a property of the results of the recursive calls (i.e., nested recursion), state
+        that property as a contract using `smtFunctionWithContract`. See
+        `Documentation/SBV/Examples/TP/Reverse.hs` for an example, which had to change this way.
+      - A measure, a contract, or a measure helper that uses a function defined via
+        `smtFunctionNoTermination`. Other recursive functions used in these positions are
+        now checked for termination themselves; previously they were not.
+      - A measure helper whose proof relies on `sorry`, quick-check, or functions that are
+        not checked for termination.
+      - In `smtFunctionWithContract`, the contract is now assumed for the result of a recursive
+        call only if that call is on an input with a smaller measure. Previously it was assumed
+        unconditionally, so a contract that cannot be satisfied was accepted.
+
+    When a measure and contract check fails, the error message now says whether it was the
+    measure or the contract that failed, and only shows the values relevant to that failure.
+
   * Add `Documentation/SBV/Examples/TP/AES.hs`, proving that decrypting an
     encrypted plaintext returns the original for every AES-128 plaintext and key
     in the existing AES implementation. The proof covers ordinary AES-128

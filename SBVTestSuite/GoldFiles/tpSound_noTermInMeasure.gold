@@ -1,0 +1,11 @@
+
+REJECTED:
+
+*** Data.SBV: Termination argument uses a function that is not known to terminate.
+***
+***   Function         : leansOnNoTerm :: SBV Integer -> SBV Integer
+***   Uses (unverified): otherNoTerm
+***
+*** Functions defined via 'smtFunctionNoTermination' cannot be used in the
+*** measure, contract, or measure helpers of another function.
+

@@ -1,0 +1,13 @@
+
+REJECTED:
+
+*** Data.SBV: Circular termination argument.
+***
+***   Function: circ :: SBV Integer -> SBV Integer
+***
+*** The measure, contract, or a measure helper of this function refers to the function
+*** itself. The termination of a function cannot be established by assuming it.
+***
+*** If the termination argument depends on the results of recursive calls,
+*** use 'smtFunctionWithContract' to prove the needed property along with termination.
+

@@ -38,7 +38,7 @@ import Data.Maybe (catMaybes)
 
 import Data.SBV.Core.Data     hiding (None)
 import Data.SBV.Trans.Control hiding (getProof)
-import Data.SBV.Core.Symbolic (MonadSymbolic(..), rSkipMeasureChecks, rMeasureChecks, rNoTermCheckFunctions)
+import Data.SBV.Core.Symbolic (MonadSymbolic(..), rSkipMeasureChecks, rMeasureChecks, rNoTermCheckFunctions, checkMeasureContext)
 
 import Data.SBV.SMT.SMT
 import Data.SBV.Core.Model
@@ -258,22 +258,22 @@ inductiveLemmaWith cfg nm f by = lemmaWith cfg nm f (inductionSchema f : by)
 -- | Check any newly encountered recursive function measures. This reads deferred checks
 -- from 'rMeasureChecks', runs those not yet verified, and records them as verified.
 -- Since we remember the verified functions by name, we first make sure that the functions
--- of this session agree with all the earlier ones that have the same name.
--- Skips functions in 'measuresBeingVerified' to prevent infinite recursion when a
--- measureLemma proof uses the function whose measure is currently being checked.
+-- of this session agree with all the earlier ones that have the same name. Also, if this
+-- proof is itself part of a termination argument (i.e., it's a measure helper), we make
+-- sure it doesn't refer to the function whose termination is being established.
 checkNewMeasures :: SMTConfig -> State -> TPState -> IO ()
-checkNewMeasures cfg@SMTConfig{tpOptions = TPOptions{measuresBeingVerified}} st tpSt = do
+checkNewMeasures cfg st tpSt = do
    isDry <- readIORef (dryRun tpSt)
    unless isDry $ do
      checkDefinitions tpSt st
+     checkMeasureContext cfg st
 
      checks     <- readIORef (rMeasureChecks st)
      verified   <- readIORef (measuresVerified tpSt)
      productive <- readIORef (productiveVerified tpSt)
      let allVerified = verified `Set.union` productive
          allNames    = Set.fromList (map (\(n, _, _) -> n) checks)
-         new         = [(n, p, c) | (n, p, c) <- checks, n `Set.notMember` allVerified, n `Set.notMember` measuresBeingVerified]
-         skipped     = [n | (n, _, _) <- checks, n `Set.notMember` allVerified, n `Set.member` measuresBeingVerified]
+         new         = [(n, p, c) | (n, p, c) <- checks, n `Set.notMember` allVerified]
 
          msg s | not (verbose cfg)
                = pure ()
@@ -282,9 +282,8 @@ checkNewMeasures cfg@SMTConfig{tpOptions = TPOptions{measuresBeingVerified}} st 
                | True
                = putStrLn s
 
-     unless (null new && null skipped) $
+     unless (null new) $
         msg $ "[MEASURE] checkNewMeasures: " ++ show (length new) ++ " to verify"
-              ++ (if null skipped then "" else ", " ++ show (length skipped) ++ " skipped (being verified): " ++ show skipped)
 
      modifyIORef' (measuresEncountered tpSt) (Set.union allNames)
      let verify (n, isProductive, c) = do

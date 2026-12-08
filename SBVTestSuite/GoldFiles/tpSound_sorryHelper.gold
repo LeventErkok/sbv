@@ -1,0 +1,11 @@
+
+REJECTED:
+
+*** Data.SBV.measureLemma: Measure helper is not fully proven.
+***
+***   Helper   : cheat
+***   Relies on: sorry
+***
+*** A measure helper is used as an axiom while establishing termination,
+*** hence its proof cannot depend on unproven assumptions.
+

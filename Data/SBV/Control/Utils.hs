@@ -77,7 +77,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
 
 import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV, symbolicEnv, SymbolicT
                               , MonadQuery(..), QueryContext(..), VarContext(..)
-                              , registerLabel, svMkSymVar, validationRequested
+                              , registerLabel, svMkSymVar, validationRequested, checkMeasureContext
                               , isSafetyCheckingIStage, isSetupIStage, isRunIStage, IStage(..), QueryT(..)
                               , extractSymbolicSimulationState, MonadSymbolic(..)
                               , UserInputs, getSV, NamedSymVar(..), lookupInput, getUserName, getUserName'
@@ -197,6 +197,9 @@ syncUpSolver st progInfo rGlobalConsts is = do
 -- | Run deferred termination and productivity checks before sending newly encountered definitions.
 verifyMeasureChecks :: SMTConfig -> State -> [(String, Bool, SMTConfig -> IO ())] -> IO ()
 verifyMeasureChecks cfg st checks = do
+        -- If this session is part of a termination argument, make sure it isn't circular
+        checkMeasureContext cfg st
+
         skip <- readIORef (rSkipMeasureChecks st)
         unless (skip || null checks) $ do
           let nms = map (\(n, _, _) -> n) checks

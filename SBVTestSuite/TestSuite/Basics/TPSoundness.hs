@@ -42,8 +42,15 @@ exploit nm prf = goldenCapturedIO nm $ \rf -> do
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.TPSoundness"
-   [ exploit "tpSound_cacheClash"       cacheClash
-   , exploit "tpSound_terminationClash" terminationClash
+   [ exploit "tpSound_cacheClash"          cacheClash
+   , exploit "tpSound_terminationClash"    terminationClash
+   , exploit "tpSound_circularMeasure"     circularMeasure
+   , exploit "tpSound_circularHelper"      circularHelper
+   , exploit "tpSound_circularHelperWith"  circularHelperWith
+   , exploit "tpSound_uncheckedInMeasure"  uncheckedInMeasure
+   , exploit "tpSound_noTermInMeasure"     noTermInMeasure
+   , exploit "tpSound_sorryHelper"         sorryHelper
+   , exploit "tpSound_falseContract"       falseContract
    ]
 
 -- | Are all the elements of the list the same?
@@ -83,9 +90,8 @@ cacheClash _ = do
 
 -- | Once a function is proven terminating, SBV remembers this by the name of the function, for the rest
 -- of the run. A later lemma that used a different function with the same name used to skip the termination check.
--- So we first use a terminating function named @f@, and then a non-terminating one with the same name. The
--- definition of the latter is inconsistent: It says @f@ is always positive, and goes down by one each time
--- we go up by one. So, going up by @f b@ gets us to zero.
+-- So we first use a terminating function named @f@, and then a non-terminating one with the same name, whose
+-- definition is inconsistent. See 'falseFrom'.
 terminationClash :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
 terminationClash using = do
    let good, evil :: SInteger -> SInteger
@@ -98,31 +104,115 @@ terminationClash using = do
                   (\(Forall @"x" x) -> good x .>= 0 .|| good x .< 0)
                   []
 
-   pos <- lemmaWith c "evilPos"
-                    (\(Forall @"x" x) -> evil x .>= 1)
-                    []
-
-   stp <- lemmaWith c "evilStep"
-                    (\(Forall @"x" x) -> evil (x + 1) .== evil x - 1)
-                    [proofOf pos]
-
-   lin <- inductWith c "evilLin"
-                     (\(Forall @"n" n) (Forall @"b" b) -> n .>= 0 .=> evil (b + n) .== evil b - n) $
-                     \ih n b -> [n .>= 0] |- evil (b + (n + 1))
-                                          =: evil ((b + n) + 1)
-                                          ?? stp `at` Inst @"x" (b + n)
-                                          =: evil (b + n) - 1
-                                          ?? ih `at` Inst @"b" b
-                                          =: evil b - (n + 1)
-                                          =: qed
-
-   oops <- calcWith c "false"
-                    (\(Forall @"b" (_ :: SInteger)) -> sFalse) $
-                    \b -> [] |- sTrue
-                             ?? pos `at` Inst @"x" b
-                             ?? pos `at` Inst @"x" (b + evil b)
-                             ?? lin `at` (Inst @"n" (evil b), Inst @"b" b)
-                             =: sFalse
-                             =: qed
+   oops <- falseFrom c evil
 
    horses oops
+
+-- | The type of falsehood.
+type Falsehood = Forall "b" Integer -> SBool
+
+-- | Derive falsehood from a function that satisfies the equation @f x = 1 + abs (f (x + 1))@. No such function
+-- exists: The equation says @f@ is always positive, and goes down by one each time we go up by one. So, going up
+-- by @f b@ gets us to zero. Most of the exploits below are different ways of sneaking such a definition past
+-- the termination checker.
+falseFrom :: SMTConfig -> (SInteger -> SInteger) -> TP (Proof Falsehood)
+falseFrom c f = do
+   pos <- lemmaWith c "pos"
+                    (\(Forall @"x" x) -> f x .>= 1)
+                    []
+
+   stp <- lemmaWith c "step"
+                    (\(Forall @"x" x) -> f (x + 1) .== f x - 1)
+                    [proofOf pos]
+
+   lin <- inductWith c "lin"
+                     (\(Forall @"n" n) (Forall @"b" b) -> n .>= 0 .=> f (b + n) .== f b - n) $
+                     \ih n b -> [n .>= 0] |- f (b + (n + 1))
+                                          =: f ((b + n) + 1)
+                                          ?? stp `at` Inst @"x" (b + n)
+                                          =: f (b + n) - 1
+                                          ?? ih `at` Inst @"b" b
+                                          =: f b - (n + 1)
+                                          =: qed
+
+   calcWith c "false"
+            (\(Forall @"b" (_ :: SInteger)) -> sFalse) $
+            \b -> [] |- sTrue
+                     ?? pos `at` Inst @"x" b
+                     ?? pos `at` Inst @"x" (b + f b)
+                     ?? lin `at` (Inst @"n" (f b), Inst @"b" b)
+                     =: sFalse
+                     =: qed
+
+-- | The measure of a function used to be allowed to refer to the function itself. During the measure check,
+-- the recursive call in the body was then linked to the very function mentioned in the measure, whose defining
+-- equation made the check go through: The function was used to establish its own termination.
+circularMeasure :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+circularMeasure using = falseFrom (using cvc5) circ >>= horses
+  where circ :: SInteger -> SInteger
+        circ = smtFunctionWithMeasure "circ" (\x -> abs (circ x), [])
+             $ \x -> 1 + abs (circ (x + 1))
+
+-- | A measure helper used to be allowed to be about the function whose termination it helps establish.
+-- While the helper was being proven, the termination check of the function was suspended, and the function
+-- was available with its defining equation. So the helper could prove anything about a non-terminating
+-- function, including falsehood, which then made the measure check go through.
+circularHelper :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+circularHelper using = falseFrom c loopy >>= horses
+  where c = using cvc5
+
+        loopy :: SInteger -> SInteger
+        loopy = smtFunctionWithMeasure "loopy" (\x -> abs x, [measureLemma (falseFrom c loopy)])
+              $ \x -> 1 + abs (loopy (x + 1))
+
+-- | Same as 'circularHelper', but with the helper proven by a solver of its own choosing. This used to lose track
+-- of the fact that we were in the middle of a termination check, and loop forever. Make sure it's rejected.
+circularHelperWith :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+circularHelperWith using = falseFrom c loopy >>= horses
+  where c = using cvc5
+
+        loopy :: SInteger -> SInteger
+        loopy = smtFunctionWithMeasure "loopyWith" (\x -> abs x, [measureLemmaWith c (falseFrom c loopy)])
+              $ \x -> 1 + abs (loopy (x + 1))
+
+-- | Functions that were only used in a measure never had their termination checked. So, the measure
+-- could be defined in terms of a second non-terminating function, whose inconsistent definition
+-- made the measure check go through.
+uncheckedInMeasure :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+uncheckedInMeasure using = falseFrom (using cvc5) f >>= horses
+  where other, f :: SInteger -> SInteger
+        other = smtFunction "other" $ \x -> 1 + abs (other (x + 1))
+
+        f = smtFunctionWithMeasure "leansOnOther" (\x -> abs (other x), [])
+          $ \x -> 1 + abs (f (x + 1))
+
+-- | Same as 'uncheckedInMeasure', except the second function is explicitly marked as not checked for
+-- termination. Using such a function in a proof makes the result conditional, but using it in a measure
+-- used to leave no trace.
+noTermInMeasure :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+noTermInMeasure using = falseFrom (using cvc5) f >>= horses
+  where other, f :: SInteger -> SInteger
+        other = smtFunctionNoTermination "otherNoTerm" $ \x -> 1 + abs (other (x + 1))
+
+        f = smtFunctionWithMeasure "leansOnNoTerm" (\x -> abs (other x), [])
+          $ \x -> 1 + abs (f (x + 1))
+
+-- | A measure helper proven by 'sorry' used to be accepted as an axiom for the measure check, and the
+-- function was then reported as terminating, with no trace of the 'sorry'.
+sorryHelper :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+sorryHelper using = falseFrom (using cvc5) f >>= horses
+  where f :: SInteger -> SInteger
+        f = smtFunctionWithMeasure "sorryHelped" (\x -> abs x, [measureLemma cheat])
+          $ \x -> 1 + abs (f (x + 1))
+
+        cheat :: TP (Proof Falsehood)
+        cheat = lemma "cheat" (\(Forall @"b" (_ :: SInteger)) -> sFalse) [sorry]
+
+-- | The contract of a function used to be assumed for the results of all recursive calls, regardless of
+-- whether the call was on a smaller input. So, a contract that no function can satisfy made
+-- the whole check vacuous.
+falseContract :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+falseContract using = falseFrom (using cvc5) f >>= horses
+  where f :: SInteger -> SInteger
+        f = smtFunctionWithContract "falseContract" (\_ -> 0 :: SInteger, \_ _ -> sFalse, [])
+          $ \x -> 1 + abs (f (x + 1))
