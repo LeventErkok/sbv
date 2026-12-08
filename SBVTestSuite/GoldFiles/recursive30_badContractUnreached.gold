@@ -1,0 +1,19 @@
+
+EXCEPTION:
+
+*** Data.SBV: Measure+contract verification failed.
+***
+***   Function: zigzagC :: SBV Integer -> SBV Integer
+***
+***   Falsifiable. Counterexample:
+***     arg     = 2 :: Integer
+***     before  = 2 :: Integer
+***     then[2] = 3 :: Integer
+***
+***   The measure does not decrease at recursive call 2.
+***
+*** The measure must strictly decrease at every recursive call,
+*** and the contract must hold for the function's output.
+*** The inductive hypothesis provides the contract on recursive call
+*** results for inputs with strictly smaller measure.
+

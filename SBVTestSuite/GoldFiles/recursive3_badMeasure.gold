@@ -90,5 +90,7 @@ EXCEPTION:
 ***     before = 1 :: Integer
 ***     then   = 1 :: Integer
 ***
+***   The measure does not decrease at the recursive call.
+***
 *** The measure must strictly decrease at every recursive call.
 

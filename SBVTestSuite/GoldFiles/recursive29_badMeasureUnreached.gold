@@ -1,0 +1,16 @@
+
+EXCEPTION:
+
+*** Data.SBV: Termination measure does not strictly decrease at a recursive call site.
+***
+***   Function: zigzag :: SBV Integer -> SBV Integer
+***
+***   Falsifiable. Counterexample:
+***     arg     = 2 :: Integer
+***     before  = 2 :: Integer
+***     then[2] = 3 :: Integer
+***
+***   The measure does not decrease at recursive call 2.
+***
+*** The measure must strictly decrease at every recursive call.
+

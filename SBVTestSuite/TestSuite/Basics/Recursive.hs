@@ -138,6 +138,30 @@ tests = testGroup "Basics.Recursive"
           Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
           Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
 
+   -- Test that a failed measure check only reports on the recursive calls that are reached. There are two calls
+   -- here, on different branches. The measure decreases for one and not for the other. The counterexample should
+   -- name the failing call, and should not show the measure for the call that isn't made.
+   , goldenCapturedIO "recursive29_badMeasureUnreached" $ \rf -> do
+        let zigzag :: SInteger -> SInteger
+            zigzag = smtFunctionWithMeasure "zigzag" (\x -> abs x, [])
+                   $ \x -> ite (x .<= 0) 0 (ite (x .> 10) (zigzag (x - 1)) (zigzag (x + 1)))
+        r <- C.try $ satWith z3{redirectVerbose=Just rf} $
+                \x -> zigzag x .>= 0
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
+   -- Same as above, but with a contract. The contract trivially holds, so the result should not be shown either.
+   , goldenCapturedIO "recursive30_badContractUnreached" $ \rf -> do
+        let zigzag :: SInteger -> SInteger
+            zigzag = smtFunctionWithContract "zigzagC" (\x -> abs x, \_ _ -> sTrue, [])
+                   $ \x -> ite (x .<= 0) 0 (ite (x .> 10) (zigzag (x - 1)) (zigzag (x + 1)))
+        r <- C.try $ satWith z3{redirectVerbose=Just rf} $
+                \x -> zigzag x .>= 0
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
    -- Test that lexicographic measure auto-guess works for Ackermann (nested recursion)
    , goldenCapturedIO "recursive1_ack" $ \rf -> do
         m <- satWith z3{verbose=True, redirectVerbose=Just rf} $

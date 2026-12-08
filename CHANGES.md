@@ -35,8 +35,9 @@
         call only if that call is on an input with a smaller measure. Previously it was assumed
         unconditionally, so a contract that cannot be satisfied was accepted.
 
-    When a measure and contract check fails, the error message now says whether it was the
-    measure or the contract that failed, and only shows the values relevant to that failure.
+    When the check of a user given measure or contract fails, the error message now says which
+    recursive call failed to decrease the measure, or that the contract failed, and only shows
+    the values relevant to that failure.
 
   * Add `Documentation/SBV/Examples/TP/AES.hs`, proving that decrypting an
     encrypted plaintext returns the original for every AES-128 plaintext and key

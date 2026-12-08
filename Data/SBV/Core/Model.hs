@@ -1538,7 +1538,7 @@ verifyMeasure cfg funcNm info meval helpers = do
               <> if Set.null curVerifying then "" else ", already verifying: " <> showText (Set.toList curVerifying)]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
    debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> showText (length axioms) <> " helper axiom(s) collected, checking measure"]
-   result <- checkMeasure cfg funcNm False info meval axioms
+   result <- explainingFailure cfg $ \c explain -> checkMeasure c explain funcNm False info meval axioms
    let prettyNm = prettyFuncNm funcNm
    case result of
      MeasureOK              -> pure ()
@@ -1561,7 +1561,7 @@ verifyMeasure cfg funcNm info meval helpers = do
         , "***   Function: " ++ prettyNm
         , "***"
         ]
-        ++ ["***   " ++ l | l <- lines (show r)]
+        ++ [if null l then "***" else "***   " ++ l | l <- explainMeasureFailure r]
         ++
         [ "***"
         , "*** The measure must strictly decrease at every recursive call."
@@ -1578,8 +1578,8 @@ data MeasureCheckResult = MeasureOK                         -- ^ Measure is vali
 -- where non-negativity is guaranteed by construction).
 -- The @axioms@ list contains additional properties to assert in the verification session
 -- (used for user-provided measures that depend on inductively-proven helper properties).
-checkMeasure :: SMTConfig -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBool] -> IO MeasureCheckResult
-checkMeasure cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) axioms = do
+checkMeasure :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBool] -> IO MeasureCheckResult
+checkMeasure cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) axioms = do
    let -- Use a separate transcript for the measure check, so it doesn't clobber the main one
        addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
        cfgChk         = verifyingTermination [funcNm] cfgIn
@@ -1663,7 +1663,12 @@ checkMeasure cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutpu
                         tag nm | singleCall = nm
                                | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
 
-                    sObserve (tag "then")   (unSBV mCall)
+                    sObserve (tag "then") (unSBV mCall)
+
+                    -- If we're explaining a failure, note what happens at this call. See 'explainMeasureFailure'.
+                    when explain $ do sObserve (tag "reached")   (unSBV reachSVal)
+                                      sObserve (tag "decreases") (unSBV (mFormal .> mCall))
+
                     pure $ reachSVal .=> mFormal .> mCall
 
               sObserve "before" (unSBV mFormal)
@@ -1689,7 +1694,7 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
    debug cfg ["[MEASURE] " <> T.pack funcNm <> " (contract): verifying with " <> showText (length helpers) <> " helper(s)"]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
    debug cfg ["[MEASURE] " <> T.pack funcNm <> " (contract): " <> showText (length axioms) <> " helper axiom(s) collected, checking measure+contract"]
-   result <- checkMeasureWithContract cfg funcNm False info meval ceval axioms
+   result <- explainingFailure cfg $ \c explain -> checkMeasureWithContract c explain funcNm False info meval ceval axioms
    let prettyNm = prettyFuncNm funcNm
    case result of
      MeasureOK              -> pure ()
@@ -1712,7 +1717,7 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
         , "***   Function: " ++ prettyNm
         , "***"
         ]
-        ++ [if null l then "***" else "***   " ++ l | l <- explainContractFailure r]
+        ++ [if null l then "***" else "***   " ++ l | l <- explainMeasureFailure r]
         ++
         [ "***"
         , "*** The measure must strictly decrease at every recursive call,"
@@ -1721,49 +1726,89 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
         , "*** results for inputs with strictly smaller measure."
         ]
 
--- | Explain a failed measure+contract check. The check has two kinds of obligations: The measure must
--- decrease at each recursive call that is reached, and the contract must hold for the result. A counterexample
--- violates at least one of these, and we say which. We also keep the display relevant: The measure at a
--- recursive call is only shown if that call is reached, and the result is only shown if the contract fails.
--- (Showing the measure of a call that isn't made is confusing: It needn't decrease.) The check leaves
--- the observables @reached@, @decreases@, and @contract@ in the model for this purpose.
-explainContractFailure :: ThmResult -> [String]
-explainContractFailure res = case res of
-    ThmResult (Satisfiable cfg m) -> lines (show (ThmResult (Satisfiable cfg m{modelAssocs = relevant (modelAssocs m)})))
-                                  ++ ("" : reasons (modelAssocs m))
-    _                             -> lines (show res)
-  where -- Recursive calls are tagged with "[i]", unless there's only one, in which case there's no tag.
-        calls assocs = [tag | (nm, _) <- assocs, Just tag <- [stripPrefix "reached" nm]]
+-- | Run a measure check. If the measure fails to decrease (or the contract fails to hold), run it once more, this
+-- time asking it to leave the observables needed to explain the failure in the counterexample. We don't ask for these
+-- the first time around, since the vast majority of checks succeed, and there's no reason to burden them. The second
+-- run is quiet: It repeats what was already shown.
+explainingFailure :: SMTConfig -> (SMTConfig -> Bool -> IO MeasureCheckResult) -> IO MeasureCheckResult
+explainingFailure cfg check = do
+   result <- check cfg False
+   case result of
+     MeasureNotDecreasing{} -> do explained <- check cfg{verbose = False, transcript = Nothing} True
+                                  pure $ case explained of
+                                           MeasureNotDecreasing{} -> explained
+                                           _                      -> result
+     _                      -> pure result
 
-        flag assocs nm = maybe True cvToBool (nm `lookup` assocs)
+-- | Explain a failed measure check, with or without a contract. There are two kinds of obligations: The measure
+-- must decrease at each recursive call that is reached, and the contract (if there is one) must hold for the result.
+-- A counterexample violates at least one of these, and we say which. We also keep the display relevant: The
+-- measure at a recursive call is only shown if that call is reached, and the result is only shown if the contract
+-- fails. (Showing the measure of a call that isn't made is confusing: It needn't decrease.) This relies on the
+-- observables @reached@, @decreases@, and @contract@ in the model, see 'explainingFailure'. If they aren't
+-- there, we show the counterexample as is.
+explainMeasureFailure :: ThmResult -> [String]
+explainMeasureFailure res = lines (show (relevantMeasureModel res)) ++ why
+  where why = case measureFailureReasons res of
+                [] -> []
+                rs -> "" : rs
 
-        reached   assocs tag = flag assocs ("reached"   ++ tag)
-        decreases assocs tag = flag assocs ("decreases" ++ tag)
-        contract  assocs     = flag assocs "contract"
+-- | The observables of a failed measure check, as left in the model by the check. Recursive calls
+-- are tagged with @[i]@, unless there's only one, in which case there's no tag.
+data MeasureFailure = MeasureFailure { mfCalls     :: [String]         -- ^ Tags of all recursive calls
+                                     , mfReached   :: String -> Bool   -- ^ Is the call with this tag reached?
+                                     , mfDecreases :: String -> Bool   -- ^ Does the measure decrease at the call with this tag?
+                                     , mfContract  :: Bool             -- ^ Does the contract hold? (True if there's no contract.)
+                                     }
 
-        relevant assocs = uncurry (++) $ partition ((/= "result") . fst) $ filter (keep . fst) assocs
-          where reachedCalls = filter (reached assocs) (calls assocs)
-                keep nm | nm == "contract"                     = False
-                        | Just _   <- stripPrefix "reached"   nm = False
-                        | Just _   <- stripPrefix "decreases" nm = False
-                        | Just tag <- stripPrefix "then"      nm = tag `elem` reachedCalls
-                        | nm == "before"                       = not (null reachedCalls)
-                        | nm == "result"                       = not (contract assocs)
-                        | True                                 = True
+-- | Extract the observables regarding failure from the model.
+measureFailure :: [(String, CV)] -> MeasureFailure
+measureFailure assocs = MeasureFailure { mfCalls     = [tag | (nm, _) <- assocs, Just tag <- [stripPrefix "reached" nm]]
+                                       , mfReached   = \tag -> flag ("reached"   ++ tag)
+                                       , mfDecreases = \tag -> flag ("decreases" ++ tag)
+                                       , mfContract  = flag "contract"
+                                       }
+  where flag nm = maybe True cvToBool (nm `lookup` assocs)
 
-        reasons assocs =  [ "The measure does not decrease at " ++ which tag ++ "."
-                          | tag <- calls assocs, reached assocs tag, not (decreases assocs tag)
-                          ]
-                       ++ [ "The contract does not hold for the result." | not (contract assocs) ]
-          where which ""  = "the recursive call"
-                which tag = "recursive call " ++ filter (`notElem` ("[]" :: String)) tag
+-- | Reduce the counterexample of a failed measure check to the relevant values, removing our own observables.
+relevantMeasureModel :: ThmResult -> ThmResult
+relevantMeasureModel (ThmResult (Satisfiable cfg m)) = ThmResult (Satisfiable cfg m{modelAssocs = relevant})
+  where assocs = modelAssocs m
+        mf     = measureFailure assocs
+
+        reachedCalls = filter (mfReached mf) (mfCalls mf)
+
+        -- Put the result last, it reads better that way
+        relevant = uncurry (++) $ partition ((/= "result") . fst) $ filter (keep . fst) assocs
+
+        keep nm | null (mfCalls mf)                      = True
+                | nm == "contract"                       = False
+                | Just _   <- stripPrefix "reached"   nm = False
+                | Just _   <- stripPrefix "decreases" nm = False
+                | Just tag <- stripPrefix "then"      nm = tag `elem` reachedCalls
+                | nm == "before"                         = not (null reachedCalls)
+                | nm == "result"                         = not (mfContract mf)
+                | True                                   = True
+relevantMeasureModel res = res
+
+-- | Which obligations does the counterexample of a failed measure check violate?
+measureFailureReasons :: ThmResult -> [String]
+measureFailureReasons (ThmResult (Satisfiable _ m)) =  [ "The measure does not decrease at " ++ which tag ++ "."
+                                                       | tag <- mfCalls mf, mfReached mf tag, not (mfDecreases mf tag)
+                                                       ]
+                                                    ++ [ "The contract does not hold for the result." | not (mfContract mf) ]
+  where mf = measureFailure (modelAssocs m)
+
+        which ""  = "the recursive call"
+        which tag = "recursive call " ++ filter (`notElem` ("[]" :: String)) tag
+measureFailureReasons _ = []
 
 -- | Check a measure with contract: non-negative, strictly decreasing, and contract holds.
 -- Uses one-step unfolding at each recursive call site to give the solver base-case behavior,
 -- and assumes the inductive hypothesis (contract on recursive call results) to handle
 -- nested recursion where a call's argument depends on another call's result.
-checkMeasureWithContract :: SMTConfig -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO MeasureCheckResult
-checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
+checkMeasureWithContract :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO MeasureCheckResult
+checkMeasureWithContract cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
    let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
        cfgChk         = verifyingTermination [funcNm] cfgIn
        cfgNonNeg      = cfgChk{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
@@ -1892,10 +1937,12 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
                         tag nm | singleCall = nm
                                | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
 
-                    -- The last two are for our own use, in explaining a failure. See 'explainContractFailure'.
-                    sObserve (tag "then")      (unSBV mCall)
-                    sObserve (tag "reached")   (unSBV reachSVal)
-                    sObserve (tag "decreases") (unSBV (mFormal .> mCall))
+                    sObserve (tag "then") (unSBV mCall)
+
+                    -- If we're explaining a failure, note what happens at this call. See 'explainMeasureFailure'.
+                    when explain $ do sObserve (tag "reached")   (unSBV reachSVal)
+                                      sObserve (tag "decreases") (unSBV (mFormal .> mCall))
+
                     pure $ reachSVal .=> mFormal .> mCall
 
               sObserve "before" (unSBV mFormal)
@@ -1906,8 +1953,9 @@ checkMeasureWithContract cfgIn funcNm skipNonNeg LambdaInfo{liAssignments, liPar
                   resultSVal   = SVal (kindOf liOutput) (Right (cache (const (pure mappedOutput))))
                   contractObl  = applyC formalSVals resultSVal
 
-              sObserve "result"   resultSVal
-              sObserve "contract" (unSBV contractObl)
+              -- If we're explaining a failure, note how the contract fares. See 'explainMeasureFailure'.
+              when explain $ do sObserve "result"   resultSVal
+                                sObserve "contract" (unSBV contractObl)
 
               pure $ sAnd decreaseObligations .&& contractObl :: Symbolic SBool)
 
@@ -2181,7 +2229,7 @@ autoGuess cfg funcNm info = do
                                               Just idx | isStructurallyDecreasing funcNm info idx -> do
                                                  debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> T.pack desc <> " -> OK (structural recursion)"]
                                                  pure MeasureOK
-                                              _ -> checkMeasure cfg funcNm skipNonNeg info m []
+                                              _ -> checkMeasure cfg False funcNm skipNonNeg info m []
                                   case result of
                                     MeasureOK              -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> T.pack desc <> " -> OK"]
                                                                  pure (Just m)

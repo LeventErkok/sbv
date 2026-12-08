@@ -110,12 +110,12 @@
 [GOOD] (define-fun s44 () Bool (=> s42 s43))
 [GOOD] (define-fun s45 () Bool (=> s41 s44))
 [GOOD] (define-fun s46 () Bool (not s4))
-[GOOD] (define-fun s47 () Bool (<= s0 s3))
-[GOOD] (define-fun s48 () Bool (= s9 s34))
-[GOOD] (define-fun s49 () Bool (=> s47 s48))
-[GOOD] (define-fun s50 () Bool (=> s46 s32))
-[GOOD] (define-fun s51 () Bool (=> s46 s41))
-[GOOD] (define-fun s52 () Bool (and s50 s51))
+[GOOD] (define-fun s47 () Bool (=> s46 s32))
+[GOOD] (define-fun s48 () Bool (=> s46 s41))
+[GOOD] (define-fun s49 () Bool (and s47 s48))
+[GOOD] (define-fun s50 () Bool (<= s0 s3))
+[GOOD] (define-fun s51 () Bool (= s9 s34))
+[GOOD] (define-fun s52 () Bool (=> s50 s51))
 [GOOD] (define-fun s53 () Bool (and s49 s52))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
