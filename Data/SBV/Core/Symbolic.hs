@@ -59,7 +59,7 @@ module Data.SBV.Core.Symbolic
   , OptimizeStyle(..), Objective(..), Penalty(..), objectiveName, addSValOptGoal
   , MonadQuery(..), QueryT(..), Query, QueryState(..), QueryContext(..)
   , SMTScript(..), Solver(..), SMTSolver(..), SMTResult(..), SMTModel(..), SMTConfig(..), TPOptions(..), SMTEngine
-  , validationRequested, outputSVal, ProgInfo(..), mustIgnoreVar, getRootState, checkMeasureContext
+  , validationRequested, outputSVal, ProgInfo(..), mustIgnoreVar, getRootState, checkMeasureContext, Unchecked(..), uncheckedFunctions
   , LambdaInfo(..), showNROp
   ) where
 
@@ -94,8 +94,8 @@ import qualified Data.IORef                  as R    (modifyIORef')
 import qualified Data.Generics               as G    (Data(..))
 import qualified Data.Generics.Uniplate.Data as G
 import qualified Data.IntMap.Strict          as IMap (IntMap, empty, lookup, insertWith)
-import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet, member)
-import qualified Data.Set                    as Set  (Set, empty, toList, toAscList, insert, member, notMember, null)
+import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet, member, null, keys, elems)
+import qualified Data.Set                    as Set  (Set, empty, toList, toAscList, insert, member, notMember, null, fromList)
 import qualified Data.Foldable               as F    (toList)
 import qualified Data.Sequence               as S    (Seq, empty, (|>), lookup, elemIndexL)
 import qualified Data.Text                   as T
@@ -1282,7 +1282,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rMeasureChecks        :: IORef [(String, Bool, SMTConfig -> IO ())]  -- Measure checks for recursive functions. Bool is True for productive (guarded), False for terminating.
                     , rFuncLambdaInfos      :: IORef (Map.Map String LambdaInfo)            -- LambdaInfo for all smtFunction definitions, used for mutual recursion checking
                     , rSkipMeasureChecks    :: IORef Bool                                   -- If True, skip measure checking (used by TP and checker itself)
-                    , rNoTermCheckFunctions :: IORef (Set.Set String)                      -- Functions defined with smtFunctionNoTermination (no termination check)
+                    , rNoTermCheckFunctions :: IORef (Map.Map String Unchecked)            -- Functions that we take on faith: Those defined with smtFunctionNoTermination, and productive ones
                     , rSMTOptions           :: IORef [SMTOption]
                     , rOptGoals             :: IORef [Objective (SV, SV)]
                     , rAsserts              :: IORef [(String, Maybe CallStack, SV)]
@@ -1923,7 +1923,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      measureChecks      <- newIORef []
      funcLambdaInfos    <- newIORef Map.empty
      skipMeasureChecks  <- newIORef False
-     noTermCheckFuncs   <- newIORef Set.empty
+     noTermCheckFuncs   <- newIORef Map.empty
      swCache            <- newIORef IMap.empty
      usedKinds          <- newIORef Set.empty
      usedLbls           <- newIORef Set.empty
@@ -2346,6 +2346,28 @@ data TPOptions = TPOptions {
                                                  -- part in that argument (measure, contract, measure helpers) may refer to them.
        }
 
+-- | A function that SBV takes on faith: We do not know that there is a function satisfying its defining equation.
+data Unchecked = UncheckedTermination               -- ^ Defined via @smtFunctionNoTermination@: It may or may not terminate.
+               | UncheckedProductive String [String] -- ^ Defined via @smtProductiveFunction@. We keep its SMTLib name, and the SMTLib
+                                                    -- names of the functions it calls unconditionally, i.e., regardless of its input.
+
+-- | Classify the functions we take on faith. The boolean is 'True' if the function is certainly infinite, i.e., if it
+-- produces an infinite value for all inputs. This is the case for a productive function that unconditionally calls
+-- a function that is itself certainly infinite. (Most commonly itself, as in @nats n = n .: nats (n+1)@.) Since the values
+-- we work with are all finite (sequences, algebraic data types), no function can satisfy the defining equation of such a
+-- function. Other productive functions have a base case, hence they might very well be terminating on the inputs of interest.
+uncheckedFunctions :: Map.Map String Unchecked -> [(String, Bool)]
+uncheckedFunctions m = [(nm, certainlyInfinite u) | (nm, u) <- Map.toList m]
+  where certainlyInfinite UncheckedTermination       = False
+        certainlyInfinite (UncheckedProductive me _) = me `Set.member` infinite
+
+        -- Greatest fixed-point: Start with all productive functions, and keep removing those that
+        -- do not unconditionally call a function that remains.
+        infinite = go (Set.fromList [me | UncheckedProductive me _ <- Map.elems m])
+          where go cur | nxt == cur = cur
+                       | True        = go nxt
+                  where nxt = Set.fromList [me | UncheckedProductive me calls <- Map.elems m, me `Set.member` cur, any (`Set.member` cur) calls]
+
 -- | Make sure a termination argument stands on its own feet. While we are establishing the termination of a
 -- function (i.e., 'measuresBeingVerified' is not empty), the session at hand is part of that argument: It is
 -- either the measure check itself, or the proof of a measure helper. Such a session must not refer to the
@@ -2380,16 +2402,16 @@ checkMeasureContext SMTConfig{tpOptions = TPOptions{measuresBeingVerified}} st
                              , "*** use 'smtFunctionWithContract' to prove the needed property along with termination."
                              ]
 
-       unless (Set.null noTerm) $
+       unless (Map.null noTerm) $
           error $ unlines $  [ ""
                              , "*** Data.SBV: Termination argument uses a function that is not known to terminate."
                              , "***"
                              ]
                           ++ fnLines "Function         : " being
-                          ++ fnLines "Uses (unverified): " (Set.toAscList noTerm)
+                          ++ fnLines "Uses (unverified): " (Map.keys noTerm)
                           ++ [ "***"
-                             , "*** Functions defined via 'smtFunctionNoTermination' cannot be used in the"
-                             , "*** measure, contract, or measure helpers of another function."
+                             , "*** Functions defined via 'smtFunctionNoTermination' or 'smtProductiveFunction'"
+                             , "*** cannot be used in the measure, contract, or measure helpers of another function."
                              ]
 
 -- | Ignore internal names and those the user told us to

@@ -4308,13 +4308,21 @@ class SMTDefinable a where
                               pure def
 
                             Productive -> do
+                              -- Productivity is not something we can vouch for: Note the function down, along with
+                              -- the functions it calls regardless of its input. See 'uncheckedFunctions'.
+                              let reach      = computeReachingConditions (liAssignments info) (liOutput info)
+                                  uncondCalls = [T.unpack n | (sv, SBVApp (Uninterpreted n) _) <- F.toList (liAssignments info)
+                                                            , Just [] <- [sv `Map.lookup` reach]
+                                                            ]
+                              modifyIORef' (rNoTermCheckFunctions st) (Map.insert nm (UncheckedProductive barFuncNm uncondCalls))
+
                               when isSelfRec $
                                 addMeasureCheck (funcNm, True, \cfg -> verifyGuardedness cfg funcNm info)
                               when hasCrossRefs $
                                 addMeasureCheck (funcNm, True, \cfg -> checkMutualProductiveFromState cfg funcNm st)
                               pure def
 
-                            Unverified -> do modifyIORef' (rNoTermCheckFunctions st) (Set.insert nm)
+                            Unverified -> do modifyIORef' (rNoTermCheckFunctions st) (Map.insert nm UncheckedTermination)
                                              debug (stCfg st) ["[MEASURE] " <> T.pack funcNm <> ": no termination check (smtFunctionNoTermination)"]
                                              pure def)
 
@@ -4378,8 +4386,20 @@ smtFunctionWithContract nm (mf, cf, helpers) = smtFunctionDef nm (HasContract (M
 
 -- | Define a productive (corecursive) SMT function. Use this for functions that intentionally
 -- don't terminate but produce output incrementally, such as infinite list generators.
--- SBV verifies that every recursive call is guarded by a data constructor (list cons, ADT
--- constructor, etc.), ensuring the function is productive.
+-- SBV checks that every recursive call is guarded by a data constructor (list cons, ADT
+-- constructor, etc.), which is the usual criterion for productivity.
+--
+-- __IMPORTANT NOTE__ SBV takes productive functions on faith. The values SBV works with (sequences,
+-- algebraic data types) are all finite, hence a productive function stands for an ideal infinite value that
+-- SBV can only approximate. Properties that concern finite parts of such a value (its head, its @k@th element,
+-- a finite prefix) can be established by unfolding the definition, and are true of the ideal value. But a proof
+-- can also rely on finiteness, e.g., on the fact that a list has a length that is an integer, and thus reach
+-- conclusions that are not true: In the example below, the length of @go start delta@ must be one more than the
+-- length of @go (start + delta) delta@ for all arguments, which no integer satisfies. SBV cannot tell these two
+-- kinds of proofs apart. Hence, when used in "Data.SBV.TP", proofs
+-- that depend on a productive function are not reported as @Proven@: They are marked as
+-- @Modulo: f is infinite@ if the function recurses regardless of its input, and @Modulo: f termination@ if
+-- it has a base case. Productive functions cannot be used in measures, contracts, or measure helpers.
 --
 -- @
 -- go = smtProductiveFunction \"go\" $ \\start delta -> start .: go (start + delta) delta

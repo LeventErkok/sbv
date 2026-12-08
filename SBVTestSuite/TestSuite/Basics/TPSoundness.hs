@@ -9,10 +9,12 @@
 -- Attempts at fooling TP into proving a false theorem: All horses are the same
 -- color, i.e., all the elements of any list of integers are equal. Each test here
 -- is an exploit that used to get a @[Proven]@ out of SBV for this claim, without
--- using sorry, axioms, quick-check, or unchecked termination. They must all be rejected.
+-- using sorry, axioms, quick-check, or unchecked termination. They must all be
+-- either rejected, or come out as not trusted, i.e., modulo an assumption.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE DataKinds           #-}
+{-# LANGUAGE OverloadedLists     #-}
 {-# LANGUAGE QuasiQuotes         #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeAbstractions    #-}
@@ -26,18 +28,25 @@ import Utils.SBVTestFramework
 
 import Data.SBV.TP
 
+import Prelude hiding (length, null, enumFrom)
+
+import Data.SBV.List (length, null)
+
 import Control.Exception (try, ErrorCall(..))
+import Data.List         (isPrefixOf)
 import Data.Typeable     (Typeable)
 
--- | Run an exploit. The gold file should show SBV rejecting it. The exploit receives a function
--- to prepare the solvers it wants to use, so that all the output lands in the gold file.
+-- | Run an exploit. The gold file should show SBV rejecting it, or at least not trusting the result. The exploit
+-- receives a function to prepare the solvers it wants to use, so that all the output lands in the gold file.
 exploit :: Typeable a => TestName -> ((SMTConfig -> SMTConfig) -> TP (Proof a)) -> TestTree
 exploit nm prf = goldenCapturedIO nm $ \rf -> do
    let using cfg = cfg { redirectVerbose = Just rf }
    res <- try $ runTPWith (using z3) (prf using)
    appendFile rf $ case res of
                      Left (ErrorCall msg) -> "\nREJECTED:\n" ++ msg ++ "\n"
-                     Right p              -> "\nSBV WAS FOOLED: " ++ show p ++ "\n"
+                     Right p
+                       | "[Proven]" `isPrefixOf` show p -> "\nSBV WAS FOOLED: " ++ show p ++ "\n"
+                       | True                           -> "\nNOT TRUSTED:\n"    ++ show p ++ "\n"
 
 -- Test suite
 tests :: TestTree
@@ -51,6 +60,10 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_noTermInMeasure"     noTermInMeasure
    , exploit "tpSound_sorryHelper"         sorryHelper
    , exploit "tpSound_falseContract"       falseContract
+   , exploit "tpSound_infiniteList"        infiniteList
+   , exploit "tpSound_infiniteViaRecall"   infiniteViaRecall
+   , exploit "tpSound_unguarded"           unguarded
+   , exploit "tpSound_infiniteInMeasure"   infiniteInMeasure
    ]
 
 -- | Are all the elements of the list the same?
@@ -215,4 +228,67 @@ falseContract :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
 falseContract using = falseFrom (using cvc5) f >>= horses
   where f :: SInteger -> SInteger
         f = smtFunctionWithContract "falseContract" (\_ -> 0 :: SInteger, \_ _ -> sFalse, [])
+          $ \x -> 1 + abs (f (x + 1))
+
+-- | Productive (corecursive) definitions denote infinite lists, but the lists SBV works with are finite: The
+-- length of a list is an integer. So the defining equation of the library function @[n ..]@ cannot be satisfied.
+-- We prove that @[n ..]@ is at least as long as any integer, in particular it is longer than itself.
+-- Such functions used to be reported as proven productive, with nothing to indicate that the results that
+-- depend on them cannot be trusted.
+infiniteList :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+infiniteList using = do
+   let from :: SInteger -> SList Integer
+       from = enumFrom
+
+   fromLen <- inductWith (using cvc5) "fromLen"
+                 (\(Forall @"m" m) (Forall @"n" n) -> length (from n) .>= m) $
+                 \ih m n -> [] |- length (from n) .>= m + 1
+                               =: length (n .: from (n + 1)) .>= m + 1
+                               ?? ih `at` Inst @"n" (n + 1)
+                               =: sTrue
+                               =: qed
+
+   oops <- calc "false"
+                (\(Forall @"n" (_ :: SInteger)) -> sFalse) $
+                \n -> [] |- sTrue
+                         ?? fromLen `at` (Inst @"m" (length (from n) + 1), Inst @"n" n)
+                         =: sFalse
+                         =: qed
+
+   horses oops
+
+-- | Same as 'infiniteList', but we go through the proof cache. The result must still not be trusted.
+infiniteViaRecall :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+infiniteViaRecall using = do
+   oops <- recall (infiniteList using)
+
+   lemma "again"
+         (\(Forall @"xs" xs) -> allSame xs)
+         [proofOf oops]
+
+-- | A function that is not productive under any reading: The recursive call is at the same argument, and
+-- its result is inspected to decide what to return. It says: I am empty exactly when I am not empty. The
+-- guardedness check accepts it, because it only requires that some consumer of the recursive call is a
+-- constructor, and the otherwise irrelevant @n .: r@ fits the bill.
+unguarded :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+unguarded using = do
+   let liar :: SInteger -> SList Integer
+       liar = smtProductiveFunction "liar"
+            $ \n -> let r = liar n
+                    in ite (null r .&& length (n .: r) .> 0) [1] []
+
+   oops <- calcWith (using cvc5) "false"
+                (\(Forall @"n" (_ :: SInteger)) -> sFalse) $
+                \n -> [] |- null (liar n)
+                         =: null (ite (null (liar n) .&& length (n .: liar n) .> 0) [1] ([] :: SList Integer))
+                         =: sNot (null (liar n))
+                         =: qed
+
+   horses oops
+
+-- | A productive function in a measure. Nothing that we take on faith can be used in a termination argument.
+infiniteInMeasure :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+infiniteInMeasure using = falseFrom (using cvc5) f >>= horses
+  where f :: SInteger -> SInteger
+        f = smtFunctionWithMeasure "leansOnInfinite" (\x -> length (enumFrom x :: SList Integer), [])
           $ \x -> 1 + abs (f (x + 1))

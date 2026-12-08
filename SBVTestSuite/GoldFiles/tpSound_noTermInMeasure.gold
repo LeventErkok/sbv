@@ -6,6 +6,6 @@ REJECTED:
 ***   Function         : leansOnNoTerm :: SBV Integer -> SBV Integer
 ***   Uses (unverified): otherNoTerm
 ***
-*** Functions defined via 'smtFunctionNoTermination' cannot be used in the
-*** measure, contract, or measure helpers of another function.
+*** Functions defined via 'smtFunctionNoTermination' or 'smtProductiveFunction'
+*** cannot be used in the measure, contract, or measure helpers of another function.
 

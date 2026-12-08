@@ -23,7 +23,7 @@
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.TP.Utils (
-         TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), ProofObj(..), assumptionFromProof, sorry, quickCheckProof, noTermCheckProof
+         TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), ProofObj(..), assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
        , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, TPState(..), TPStats(..), RootOfTrust(..)
        , TPProofContext(..), message, updStats, rootOfTrust, concludeModulo, printLemmaResult
        , ProofTree(..), TPUnique(..), showProofTree, showProofTreeHTML
@@ -48,7 +48,8 @@ import Data.Proxy
 import Data.Typeable (typeOf, TypeRep)
 
 import Data.Char (isSpace)
-import Data.List (intercalate, isPrefixOf, isSuffixOf, isInfixOf, nub, sort, dropWhileEnd)
+import Data.List  (intercalate, isPrefixOf, isSuffixOf, isInfixOf, nub, sort, dropWhileEnd, partition, stripPrefix)
+import Data.Maybe (isJust, mapMaybe)
 import Data.Int  (Int64)
 import Data.Text (Text)
 
@@ -59,7 +60,7 @@ import System.Random (randomIO)
 
 import Data.SBV.Core.Data      (SBool, sTrue, Forall(..), QuantifiedBool, quantifiedBool, SBV(..), SV(..), NodeId(..), SBVExpr(..), SBVPgm(..), Op(..), CV(..))
 import Data.SBV.Core.Model     (label, MeasureHelper(..))
-import Data.SBV.Core.Symbolic  (SMTConfig, TPOptions(..), State(..), mkNewState, svToSV, SBVRunMode(..), globalSBVContext, SMTDef(SMTDef), smtDefEq, conflictError)
+import Data.SBV.Core.Symbolic  (SMTConfig, TPOptions(..), State(..), mkNewState, svToSV, SBVRunMode(..), globalSBVContext, SMTDef(SMTDef), smtDefEq, conflictError, uncheckedFunctions)
 import Data.SBV.Provers.Prover (defaultSMTCfg, SMTConfig(..))
 
 import Data.SBV.Utils.TDiff (showTDiff, timeIf)
@@ -89,6 +90,7 @@ data TPState = TPState { stats               :: IORef TPStats
                        , inRecallContext     :: IORef Int
                        , measuresVerified    :: IORef (Set String)
                        , productiveVerified  :: IORef (Set String)
+                       , infiniteFunctions   :: IORef (Set String)               -- ^ Productive functions used in this run that are certainly infinite
                        , measuresEncountered :: IORef (Set String)
                        , definitions         :: IORef (Map.Map String DefRecord) -- ^ Every function definition seen in this run, by name
                        , dryRun              :: IORef Bool    -- ^ If True, collecting ribbon widths (no proving)
@@ -283,6 +285,7 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
          rRecall      <- newIORef (0 :: Int)
          rMeasures    <- newIORef Set.empty
          rProductive  <- newIORef Set.empty
+         rInfinite    <- newIORef Set.empty
          rEncountered <- newIORef Set.empty
          rDefinitions <- newIORef Map.empty
          let st = TPState { config               = rCfg
@@ -291,6 +294,7 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
                            , inRecallContext     = rRecall
                            , measuresVerified    = rMeasures
                            , productiveVerified  = rProductive
+                           , infiniteFunctions   = rInfinite
                            , measuresEncountered = rEncountered
                            , definitions         = rDefinitions
                            , dryRun              = rDryRun
@@ -307,7 +311,7 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
    ribbon <- readIORef rMaxRibbon
    let cfg' = cfg{tpOptions = (tpOptions cfg) { ribbonLength = max 20 (ribbon + 4) }}
 
-   (mbT, (r, TPState{stats = rStats, measuresVerified = rMeasures, productiveVerified = rProductive, measuresEncountered = rEncountered}))
+   (mbT, (r, TPState{stats = rStats, measuresVerified = rMeasures, productiveVerified = rProductive, infiniteFunctions = rInfinite, measuresEncountered = rEncountered}))
        <- timeIf printStats $ runPass cfg'
 
    -- Print verified measures and productive functions
@@ -315,8 +319,10 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
    productive  <- readIORef rProductive
    encountered <- readIORef rEncountered
 
-   unless (Set.null verified)   $ printMeasures   cfg' (Set.toAscList verified)
-   unless (Set.null productive) $ printProductive cfg' (Set.toAscList productive)
+   infinite    <- readIORef rInfinite
+
+   unless (Set.null verified) $ printMeasures cfg' (Set.toAscList verified)
+   unless (Set.null infinite) $ printInfinite cfg' (Set.toAscList infinite)
 
    -- Belt-and-suspenders: make sure all encountered measures have been verified.
    let missed = encountered `Set.difference` verified `Set.difference` productive
@@ -375,9 +381,15 @@ message SMTConfig{tpOptions = TPOptions{quiet}, redirectVerbose} s
 printMeasures :: SMTConfig -> [String] -> IO ()
 printMeasures = printFunctions "Functions proven terminating"
 
--- | Print the list of functions whose productivity (guardedness) has been verified.
-printProductive :: SMTConfig -> [String] -> IO ()
-printProductive = printFunctions "Functions proven productive"
+-- | Print the list of productive functions that are certainly infinite, with a word of caution. The values SBV works
+-- with (sequences, algebraic data types) are all finite, so such functions stand for ideal infinite values: Results
+-- about them can be trusted only so long as their proofs do not rely on finiteness, which we cannot check.
+printInfinite :: SMTConfig -> [String] -> IO ()
+printInfinite cfg names = do
+   printFunctions "Functions that are infinite" cfg names
+   message cfg $ unlines [ "  These describe infinite lists, which SBV can only approximate."
+                         , "  Read results that depend on them with care."
+                         ]
 
 -- | Print a list of function names under a header, wrapping lines to avoid excessively long output.
 -- If the list fits on one line, it follows the header directly. Otherwise, it starts on a new line.
@@ -433,7 +445,7 @@ finishTP cfg@SMTConfig{tpOptions = TPOptions{ribbonLength}} what (skip, mbT) ext
 data TPUnique = TPInternal        -- IH's
               | TPSorry           -- sorry
               | TPQC              -- qc (quick-check)
-              | TPNoTermCheck     -- no termination check (smtFunctionNoTermination)
+              | TPNoTermCheck String -- a function we take on faith (smtFunctionNoTermination, smtProductiveFunction)
               | TPUser Int64      -- user given
               deriving (NFData, Generic, Eq, Ord)
 
@@ -479,12 +491,26 @@ nubByUniqId = go Set.empty
 -- | Nicely format a bunch of proof-names, shortened and uniquified. Note that if we get a dependency
 -- via multiple routes, they can get different uniqid's; so we do a bit of compression here.
 shortProofNames :: [ProofObj] -> String
-shortProofNames = intercalate ", " . map merge . compress . sort . map shortProofName . nubByUniqId
+shortProofNames ps = intercalate ", " $ map merge (compress (sort (map shortProofName others))) ++ infiniteNote
  where compress []     = []
        compress (a:as) = case span (a ==) as of
                            (same, other) -> (a, length same + 1) : compress other
        merge (n, 1) = n
        merge (n, x) = n ++ " (x" ++ show x ++ ")"
+
+       -- Functions that are infinite are reported together: "f is infinite", "f and g are infinite", "f, g, and h are infinite"
+       (infinites, others) = partition (isJust . infiniteFunction) (nubByUniqId ps)
+
+       infiniteFunction ProofObj{uniqId = TPNoTermCheck what} = stripSuffix " is infinite" what
+       infiniteFunction _                                     = Nothing
+
+       stripSuffix suf str = reverse <$> stripPrefix (reverse suf) (reverse str)
+
+       infiniteNote = case nub (sort (mapMaybe infiniteFunction infinites)) of
+                        []     -> []
+                        [f]    -> [f ++ " is infinite"]
+                        [f, g] -> [f ++ " and " ++ g ++ " are infinite"]
+                        fs     -> [intercalate ", " (init fs) ++ ", and " ++ last fs ++ " are infinite"]
 
 -- | Keeping track of where the sorry originates from. Used in displaying dependencies.
 newtype RootOfTrust = RootOfTrust (Maybe [ProofObj])
@@ -541,7 +567,7 @@ depsToTree shouldCompress visited xform (cnt, ProofTree top ds) = (nVisited, Nod
                                         TPInternal    -> False
                                         TPSorry       -> True
                                         TPQC          -> True
-                                        TPNoTermCheck -> True
+                                        TPNoTermCheck{} -> True
                                         TPUser{}      -> True
 
         -- If a proof is used twice in the same proof, compress it
@@ -669,20 +695,31 @@ quickCheckProof = ProofObj { dependencies = []
         -- solver to determine as false, we avoid the constant folding.
         p (Forall @"__sbvTP_quickCheck" (x :: SBool)) = label "QUICKCHECK: TP, proof uses \"qc\"" x
 
--- | A proof object representing a function whose termination was not checked.
--- When a function is defined with 'Data.SBV.smtFunctionNoTermination', its termination
--- is assumed but not proven. Any proof that depends on such a function will be
--- marked as modulo this assumption in its root of trust.
-noTermCheckProof :: String -> ProofObj
-noTermCheckProof nm = ProofObj { dependencies = []
-                               , isUserAxiom  = False
-                               , getObjProof  = sTrue
-                               , getProp      = toDyn True
-                               , proofName    = nm ++ " termination"
-                               , uniqId       = TPNoTermCheck
-                               , aliases      = []
-                               , wasCached    = False
-                               }
+-- | A proof object representing a function that we take on faith. When a function is defined with
+-- 'Data.SBV.smtFunctionNoTermination', its termination is assumed but not proven. When it is defined
+-- with 'Data.SBV.smtProductiveFunction', it may not terminate at all, and if it is certainly infinite then
+-- there is nothing that satisfies its definition. Any proof that depends on such a function is marked
+-- as modulo this assumption in its root of trust. The boolean is 'True' if the function is certainly infinite.
+noTermCheckProof :: (String, Bool) -> ProofObj
+noTermCheckProof (nm, infinite) = ProofObj { dependencies = []
+                                             , isUserAxiom  = False
+                                             , getObjProof  = sTrue
+                                             , getProp      = toDyn True
+                                             , proofName    = what
+                                             , uniqId       = TPNoTermCheck what
+                                             , aliases      = []
+                                             , wasCached    = False
+                                             }
+  where what | infinite = nm ++ " is infinite"
+             | True       = nm ++ " termination"
+
+-- | Proof objects for the functions that the given session takes on faith. We also note down the
+-- ones that are certainly infinite, so we can warn about them at the end of the run.
+uncheckedProofs :: TPState -> State -> IO [ProofObj]
+uncheckedProofs tpSt st = do
+   fns <- uncheckedFunctions <$> readIORef (rNoTermCheckFunctions st)
+   modifyIORef' (infiniteFunctions tpSt) (Set.union (Set.fromList [nm | (nm, True) <- fns]))
+   pure $ map noTermCheckProof fns
 
 -- | Calculate the root of trust. The returned list of proofs, if any, will need to be sorry and quickcheck free to
 -- have the given proof to be sorry-free.
@@ -693,7 +730,7 @@ rootOfTrust = rot True . proofOf
                         TPInternal    -> RootOfTrust Nothing
                         TPQC          -> RootOfTrust $ Just [quickCheckProof]
                         TPSorry       -> RootOfTrust $ Just [sorry]
-                        TPNoTermCheck -> RootOfTrust $ Just [p]
+                        TPNoTermCheck{} -> RootOfTrust $ Just [p]
                         TPUser {}     -> self <> foldMap (rot False) dependencies
 
                 -- if sorry or quickcheck is one of our direct dependencies, then we trust this proof.

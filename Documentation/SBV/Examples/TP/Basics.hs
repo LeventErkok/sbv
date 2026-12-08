@@ -281,6 +281,8 @@ badTermination = do
 -- ***     before = 0 :: Integer
 -- ***     then   = 0 :: Integer
 -- ***
+-- ***   The measure does not decrease at the recursive call.
+-- ***
 -- *** The measure must strictly decrease at every recursive call.
 badMeasure :: IO ()
 badMeasure = do

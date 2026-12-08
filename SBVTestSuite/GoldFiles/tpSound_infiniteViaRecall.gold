@@ -1,0 +1,9 @@
+Lemma: allHorsesAreTheSameColor    Q.E.D. [Modulo: EnumSymbolic.Integer.enumFromThen is infinite]
+Lemma: again                       Q.E.D. [Modulo: EnumSymbolic.Integer.enumFromThen is infinite]
+Functions proven terminating: allSame
+Functions that are infinite: EnumSymbolic.Integer.enumFromThen
+  These describe infinite lists, which SBV can only approximate.
+  Read results that depend on them with care.
+
+NOT TRUSTED:
+[Modulo: EnumSymbolic.Integer.enumFromThen is infinite] again :: Ɐxs ∷ [Integer] → Bool

@@ -39,6 +39,21 @@
     recursive call failed to decrease the measure, or that the contract failed, and only shows
     the values relevant to that failure.
 
+  * [SOUNDNESS] Proofs in TP that use a productive function (`smtProductiveFunction`) are no
+    longer reported as `[Proven]`. The values SBV works with are finite, hence a function that
+    produces an infinite list (such as `nats n = n .: nats (n+1)`) stands for an ideal value
+    that SBV can only approximate. Properties of the finite parts of such a list (its head, its
+    elements) are fine, but a proof could also mix it with the finiteness of lists to prove false
+    statements: Such a list is longer than any integer, in particular longer than itself. SBV now
+    takes productive functions on faith, similar to `smtFunctionNoTermination`: Proofs that depend
+    on them are marked as `[Modulo: f is infinite]` (or `[Modulo: f termination]` if the function
+    has a base case), and a note is printed at the end of the run. They can no longer be used in
+    measures, contracts, or measure helpers. Note that this applies to the infinite enumerations
+    `[n ..]` and `[n, m ..]` over integers, reals, and floats as well. It also applies to
+    `[n, m .. k]` over floats, which might not terminate, and over integers and reals unless
+    the step is a known constant, since this enumeration is infinite when the step is zero.
+    The line `Functions proven productive` is no longer printed.
+
   * Add `Documentation/SBV/Examples/TP/AES.hs`, proving that decrypting an
     encrypted plaintext returns the original for every AES-128 plaintext and key
     in the existing AES implementation. The proof covers ordinary AES-128

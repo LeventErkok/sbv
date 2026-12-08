@@ -38,7 +38,7 @@ import Data.Maybe (catMaybes)
 
 import Data.SBV.Core.Data     hiding (None)
 import Data.SBV.Trans.Control hiding (getProof)
-import Data.SBV.Core.Symbolic (MonadSymbolic(..), rSkipMeasureChecks, rMeasureChecks, rNoTermCheckFunctions, checkMeasureContext)
+import Data.SBV.Core.Symbolic (MonadSymbolic(..), rSkipMeasureChecks, rMeasureChecks, checkMeasureContext)
 
 import Data.SBV.SMT.SMT
 import Data.SBV.Core.Model
@@ -225,15 +225,15 @@ lemmaWith cfgIn nm inputProp by = do
                                        -- Run measure checks for any newly encountered recursive functions
                                        liftIO $ checkNewMeasures cfg st tpSt
 
-                                       -- Read no-term-check functions from this proof's State (not TPState, which accumulates)
-                                       noTermFns <- liftIO $ readIORef (rNoTermCheckFunctions st)
+                                       -- Functions this proof takes on faith. Read from this proof's State (not TPState, which accumulates)
+                                       noTermFns <- liftIO $ uncheckedProofs tpSt st
 
                                        query $ smtProofStep cfg tpSt "Lemma" 0 (TPProofOneShot nm by) Nothing inputProp [] (good noTermFns cfg mbStartTime u)
 
         -- What to do if all goes well
         good noTermFns cfg mbStart u d = do
                                        mbElapsed <- getElapsedTime mbStart
-                                       let ntcDeps = map noTermCheckProof (Set.toList noTermFns)
+                                       let ntcDeps = noTermFns
                                            allBy   = by ++ ntcDeps
                                        liftIO $ finishTP cfg ("Q.E.D." ++ concludeModulo allBy) d $ catMaybes [mbElapsed]
                                        pure $ Proof $ ProofObj { dependencies = allBy

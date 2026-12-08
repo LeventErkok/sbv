@@ -1188,16 +1188,21 @@ class EnumSymbolic a where
    -- | @`fromEnum`@, same as in the @Enum@ class, except it returns an 'SInteger'
    fromEnum :: SBV a -> SInteger
 
-   -- | @`enumFrom` m@. Symbolic version of @[m ..]@
+   -- | @`enumFrom` m@. Symbolic version of @[m ..]@. For unbounded types (integers, reals, floats) this
+   -- is an infinite list, which SBV takes on faith: See 'Data.SBV.smtProductiveFunction' for the consequences.
    enumFrom :: SBV a -> SList a
 
-   -- | @`enumFromThen` m@. Symbolic version of @[m, m' ..]@
+   -- | @`enumFromThen` m@. Symbolic version of @[m, m' ..]@. For unbounded types (integers, reals, floats) this
+   -- is an infinite list, which SBV takes on faith: See 'Data.SBV.smtProductiveFunction' for the consequences.
    enumFromThen :: SBV a -> SBV a -> SList a
 
    -- | @`enumFromTo` m n@. Symbolic version of @[m .. n]@
    enumFromTo :: SymVal a => SBV a -> SBV a -> SList a
 
-   -- | @`enumFromThenTo` m n@. Symbolic version of @[m, m' .. n]@
+   -- | @`enumFromThenTo` m n@. Symbolic version of @[m, m' .. n]@. Note that for unbounded types (integers,
+   -- reals, floats), this is an infinite list of @m@s if the step is zero and @m <= n@, following Haskell. So,
+   -- unless the step is a known constant, the definition refers to the infinite list of 'enumFromThen', and
+   -- the same caveat applies: See 'Data.SBV.smtProductiveFunction'.
    enumFromThenTo :: SymVal a => SBV a -> SBV a -> SBV a -> SList a
 
    -- | @`enumFromThenTo`@ with an optionally statically-known integer step. The sEnum quasiquoter

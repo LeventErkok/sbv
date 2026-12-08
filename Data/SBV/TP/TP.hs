@@ -48,7 +48,7 @@ import qualified Data.SBV.Core.Symbolic as S (sObserve)
 
 import qualified Data.Text as T
 
-import Data.SBV.Core.Symbolic (rSkipMeasureChecks, rNoTermCheckFunctions)
+import Data.SBV.Core.Symbolic (rSkipMeasureChecks)
 import Data.SBV.Core.Operations (svEqual)
 import Data.SBV.Control hiding (getProof, (|->))
 
@@ -62,7 +62,6 @@ import Control.Monad (when)
 import Control.Monad.Trans (liftIO)
 import Data.IORef (readIORef, writeIORef, modifyIORef')
 
-import qualified Data.Set as Set
 
 import Data.Char  (isSpace)
 import Data.List  (intercalate, isPrefixOf, isSuffixOf)
@@ -246,8 +245,7 @@ proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses calcProofTree 
 
     mbStartTime <- getTimeStampIf printStats
     st <- symbolicEnv
-    noTermFns <- liftIO $ readIORef (rNoTermCheckFunctions st)
-    let ntcDeps = map noTermCheckProof (Set.toList noTermFns)
+    ntcDeps <- liftIO $ uncheckedProofs tpSt st
     smtProofStep cfg tpSt "Result" 1
                  (TPProofStep False nm [] [""])
                  (Just (initialHypotheses .=> sAnd results))

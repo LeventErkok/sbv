@@ -1,0 +1,11 @@
+
+REJECTED:
+
+*** Data.SBV: Termination argument uses a function that is not known to terminate.
+***
+***   Function         : leansOnInfinite :: SBV Integer -> SBV Integer
+***   Uses (unverified): EnumSymbolic.Integer.enumFromThen
+***
+*** Functions defined via 'smtFunctionNoTermination' or 'smtProductiveFunction'
+*** cannot be used in the measure, contract, or measure helpers of another function.
+

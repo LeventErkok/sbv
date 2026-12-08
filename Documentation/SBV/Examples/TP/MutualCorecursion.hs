@@ -18,6 +18,13 @@
 -- Together they produce the natural number stream starting from @n@:
 -- @ping 0 = [0, 1, 2, 3, ...]@. We prove that the @k@-th element
 -- of @ping n@ is @n + k@.
+--
+-- __A word of caution__ All the values SBV works with are finite: A symbolic list has
+-- a length, and that length is an integer. So the streams @ping@ and @pong@ are ideal objects
+-- that SBV can only approximate, and it takes such definitions on faith. Consequently, none of the
+-- results below are reported as @Proven@: They are all marked as modulo these streams being infinite,
+-- and SBV prints a note at the end of each run. See "Documentation.SBV.Examples.TP.NatStream" for
+-- further discussion.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE CPP                 #-}
@@ -64,9 +71,11 @@ pong = smtProductiveFunction "pong"
 --   Step: Base                Q.E.D.
 --   Step: 1                   Q.E.D.
 --   Step: 2                   Q.E.D.
---   Result:                   Q.E.D.
--- Functions proven productive: ping, pong
--- [Proven] pingLen :: Ɐm ∷ Integer → Ɐn ∷ Integer → Bool
+--   Result:                   Q.E.D. [Modulo: ping and pong are infinite]
+-- Functions that are infinite: ping, pong
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: ping and pong are infinite] pingLen :: Ɐm ∷ Integer → Ɐn ∷ Integer → Bool
 pingLen :: TP (Proof (Forall "m" Integer -> Forall "n" Integer -> SBool))
 pingLen = inductWith cvc5 "pingLen"
                      (\(Forall @"m" (m :: SInteger)) (Forall @"n" n) -> length (ping n) .>= m) $
@@ -84,9 +93,11 @@ pingLen = inductWith cvc5 "pingLen"
 --   Step: Base                Q.E.D.
 --   Step: 1                   Q.E.D.
 --   Step: 2                   Q.E.D.
---   Result:                   Q.E.D.
--- Functions proven productive: ping, pong
--- [Proven] pongLen :: Ɐm ∷ Integer → Ɐn ∷ Integer → Bool
+--   Result:                   Q.E.D. [Modulo: ping and pong are infinite]
+-- Functions that are infinite: ping, pong
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: ping and pong are infinite] pongLen :: Ɐm ∷ Integer → Ɐn ∷ Integer → Bool
 pongLen :: TP (Proof (Forall "m" Integer -> Forall "n" Integer -> SBool))
 pongLen = inductWith cvc5 "pongLen"
                      (\(Forall @"m" (m :: SInteger)) (Forall @"n" n) -> length (pong n) .>= m) $
@@ -114,19 +125,21 @@ consIndex = lemma "consIndex"
 -- elements are the same, by induction on @k@.
 --
 -- >>> runTP pingEqPong
--- Lemma: pingLen                 Q.E.D.
--- Lemma: pongLen                 Q.E.D.
+-- Lemma: pingLen                 Q.E.D. [Modulo: ping and pong are infinite]
+-- Lemma: pongLen                 Q.E.D. [Modulo: ping and pong are infinite]
 -- Lemma: consIndex               Q.E.D.
 -- Inductive lemma: pingEqPong
 --   Step: Base                   Q.E.D.
 --   Step: 1                      Q.E.D.
---   Step: 2                      Q.E.D.
+--   Step: 2                      Q.E.D. [Modulo: ping and pong are infinite]
 --   Step: 3                      Q.E.D.
---   Step: 4                      Q.E.D.
+--   Step: 4                      Q.E.D. [Modulo: ping and pong are infinite]
 --   Step: 5                      Q.E.D.
---   Result:                      Q.E.D.
--- Functions proven productive: ping, pong
--- [Proven] pingEqPong :: Ɐk ∷ Integer → Ɐn ∷ Integer → Bool
+--   Result:                      Q.E.D. [Modulo: ping and pong are infinite]
+-- Functions that are infinite: ping, pong
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: ping and pong are infinite] pingEqPong :: Ɐk ∷ Integer → Ɐn ∷ Integer → Bool
 pingEqPong :: TP (Proof (Forall "k" Integer -> Forall "n" Integer -> SBool))
 pingEqPong = do
    piLen <- recall pingLen
@@ -152,19 +165,21 @@ pingEqPong = do
 -- | The @k@-th element of @ping n@ is @n + k@.
 --
 -- >>> runTP pingElem
--- Lemma: pingEqPong              Q.E.D.
+-- Lemma: pingEqPong              Q.E.D. [Modulo: ping and pong are infinite]
 -- Lemma: consIndex               Q.E.D. [Cached]
--- Lemma: pongLen                 Q.E.D. [Cached]
+-- Lemma: pongLen                 Q.E.D. [Modulo: ping and pong are infinite] [Cached]
 -- Inductive lemma: pingElem
 --   Step: Base                   Q.E.D.
 --   Step: 1                      Q.E.D.
---   Step: 2                      Q.E.D.
---   Step: 3                      Q.E.D.
+--   Step: 2                      Q.E.D. [Modulo: ping and pong are infinite]
+--   Step: 3                      Q.E.D. [Modulo: ping and pong are infinite]
 --   Step: 4                      Q.E.D.
 --   Step: 5                      Q.E.D.
---   Result:                      Q.E.D.
--- Functions proven productive: ping, pong
--- [Proven] pingElem :: Ɐk ∷ Integer → Ɐn ∷ Integer → Bool
+--   Result:                      Q.E.D. [Modulo: ping and pong are infinite]
+-- Functions that are infinite: ping, pong
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: ping and pong are infinite] pingElem :: Ɐk ∷ Integer → Ɐn ∷ Integer → Bool
 pingElem :: TP (Proof (Forall "k" Integer -> Forall "n" Integer -> SBool))
 pingElem = do
    eq    <- recall pingEqPong

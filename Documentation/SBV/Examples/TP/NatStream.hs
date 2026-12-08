@@ -11,6 +11,16 @@
 -- the function always makes progress by producing output. Unlike terminating
 -- functions, productive functions need not have a base case and may produce
 -- infinite output.
+--
+-- __A word of caution__ All the values SBV works with are finite: A symbolic list has
+-- a length, and that length is an integer. So an infinite stream is an ideal object that SBV
+-- can only approximate, and it takes such definitions on faith. Consequently, none of the results
+-- below are reported as @Proven@: They are all marked as modulo the stream being infinite, and SBV
+-- prints a note at the end of each run. Of the proofs below, the ones regarding the head and the
+-- elements of the stream only unfold the definition: They are true of the ideal infinite stream, and
+-- can be read as such. The one regarding the length shows where care is needed: It says the length
+-- is larger than every integer, which is the right thing to say about an infinite stream, but is
+-- not true of any list. Mixing such a fact with the finiteness of lists leads to contradictions.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE CPP                 #-}
@@ -50,9 +60,11 @@ nats = smtProductiveFunction "nats"
 -- NB. As of Mar 2026, z3 can't handle this but cvc5 can.
 --
 -- >>> runTP natsHead
--- Lemma: natsHead     Q.E.D.
--- Functions proven productive: nats
--- [Proven] natsHead :: Ɐn ∷ Integer → Bool
+-- Lemma: natsHead     Q.E.D. [Modulo: nats is infinite]
+-- Functions that are infinite: nats
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: nats is infinite] natsHead :: Ɐn ∷ Integer → Bool
 natsHead :: TP (Proof (Forall "n" Integer -> SBool))
 natsHead = lemmaWith cvc5 "natsHead"
                  (\(Forall @"n" n) -> head (nats n) .== n)
@@ -68,9 +80,11 @@ natsHead = lemmaWith cvc5 "natsHead"
 --   Step: Base                Q.E.D.
 --   Step: 1                   Q.E.D.
 --   Step: 2                   Q.E.D.
---   Result:                   Q.E.D.
--- Functions proven productive: nats
--- [Proven] natsLen :: Ɐm ∷ Integer → Ɐn ∷ Integer → Bool
+--   Result:                   Q.E.D. [Modulo: nats is infinite]
+-- Functions that are infinite: nats
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: nats is infinite] natsLen :: Ɐm ∷ Integer → Ɐn ∷ Integer → Bool
 natsLen :: TP (Proof (Forall "m" Integer -> Forall "n" Integer -> SBool))
 natsLen =
    inductWith cvc5 "natsLen"
@@ -87,17 +101,19 @@ natsLen =
 -- NB. As of Mar 2026, z3 can't handle this but cvc5 can.
 --
 -- >>> runTP natsElem
--- Lemma: natsLen               Q.E.D.
+-- Lemma: natsLen               Q.E.D. [Modulo: nats is infinite]
 -- Lemma: elemOne               Q.E.D.
 -- Inductive lemma: natsElem
 --   Step: Base                 Q.E.D.
 --   Step: 1                    Q.E.D.
---   Step: 2                    Q.E.D.
+--   Step: 2                    Q.E.D. [Modulo: nats is infinite]
 --   Step: 3                    Q.E.D.
 --   Step: 4                    Q.E.D.
---   Result:                    Q.E.D.
--- Functions proven productive: nats
--- [Proven] natsElem :: Ɐk ∷ Integer → Ɐn ∷ Integer → Bool
+--   Result:                    Q.E.D. [Modulo: nats is infinite]
+-- Functions that are infinite: nats
+--   These describe infinite lists, which SBV can only approximate.
+--   Read results that depend on them with care.
+-- [Modulo: nats is infinite] natsElem :: Ɐk ∷ Integer → Ɐn ∷ Integer → Bool
 natsElem :: TP (Proof (Forall "k" Integer -> Forall "n" Integer -> SBool))
 natsElem = do
    nLen <- recall natsLen

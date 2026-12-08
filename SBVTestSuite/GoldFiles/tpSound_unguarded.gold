@@ -1,0 +1,9 @@
+Lemma: false
+  Step: 1                          Q.E.D.
+  Step: 2                          Q.E.D.
+  Result:                          Q.E.D. [Modulo: liar termination]
+Lemma: allHorsesAreTheSameColor    Q.E.D. [Modulo: liar termination]
+Functions proven terminating: allSame
+
+NOT TRUSTED:
+[Modulo: liar termination] allHorsesAreTheSameColor :: Ɐxs ∷ [Integer] → Bool
