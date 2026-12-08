@@ -54,6 +54,10 @@
     the step is a known constant, since this enumeration is infinite when the step is zero.
     The line `Functions proven productive` is no longer printed.
 
+  * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
+    rejects the classic false proof that all horses are the same color. The inductive
+    argument fails with a counterexample of exactly two horses, which is where it goes wrong.
+
   * Add `Documentation/SBV/Examples/TP/AES.hs`, proving that decrypting an
     encrypted plaintext returns the original for every AES-128 plaintext and key
     in the existing AES implementation. The proof covers ordinary AES-128

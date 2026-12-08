@@ -254,6 +254,7 @@ Library
                     , Documentation.SBV.Examples.TP.Ackermann
                     , Documentation.SBV.Examples.TP.Adder
                     , Documentation.SBV.Examples.TP.AES
+                    , Documentation.SBV.Examples.TP.AllHorsesAreNotTheSameColor
                     , Documentation.SBV.Examples.TP.Basics
                     , Documentation.SBV.Examples.TP.BinarySearch
                     , Documentation.SBV.Examples.TP.CaseSplit
