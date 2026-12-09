@@ -62,4 +62,17 @@ tests = testGroup "Basics.NameCapture"
      -- Names of the other bound variables SBV generates
    , capture "nameCapture_args"           $ \(x :: SInteger) -> x .== x .|| c "args0" .== 0
    , capture "nameCapture_top"            $ \(x :: SInteger) -> x .== x .|| c "s0"    .== 0
+
+     -- The constant picked by some is named after the name given and its type. An uninterpreted constant
+     -- with that name is the very same constant; so we can claim a property of it, while it should be arbitrary.
+   , capture "nameCapture_some"           $ some "c" (.== (1 :: SInteger)) .== 1 .=> c "c @Integer" .== 1
+   , capture "nameCapture_someFlipped"    $ c "c @Integer" .== 1 .|| some "c" (.== (1 :: SInteger)) ./= 1
+
+     -- Similarly, a defined function is named after its name and type. An uninterpreted function with that
+     -- name is the very same function; so we can claim a property of it, while it should be arbitrary.
+   , capture "nameCapture_defined"        $ \x -> one x .== 1 .=> oneAlias x .== 1
+   , capture "nameCapture_definedFlipped" $ \x -> oneAlias x .== 1 .|| one x ./= 1
    ]
+  where one, oneAlias :: SInteger -> SInteger
+        one      = smtFunction "nameCaptureOne" (const 1)
+        oneAlias = uninterpret "nameCaptureOne @(SBV Integer -> SBV Integer)"

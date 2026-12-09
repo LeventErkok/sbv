@@ -1,0 +1,10 @@
+
+REJECTED:
+
+*** Data.SBV: The name "c @Integer" is used in two different roles:
+***
+***   First : As a value picked by a call to some
+***   Then  : As an uninterpreted constant or function
+***
+*** These would be the same symbol for the solver. Please use a different name.
+

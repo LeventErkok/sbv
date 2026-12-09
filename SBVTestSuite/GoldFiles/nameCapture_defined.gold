@@ -1,0 +1,9 @@
+REJECTED:
+
+*** Data.SBV: The name "nameCaptureOne @(SBV Integer -> SBV Integer)" is used in two different roles:
+***
+***   First : As a function with a definition
+***   Then  : As an uninterpreted constant or function
+***
+*** These would be the same symbol for the solver. Please use a different name.
+

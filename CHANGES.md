@@ -72,6 +72,15 @@
     used to prove `quantifiedBool (\(Forall x) -> x .== uninterpret "l1_s0")`, i.e., that every
     integer equals a constant. Such names are now rejected with an error; pick a different name.
 
+  * [SOUNDNESS] A name can no longer be used in two different roles in the same problem: as an
+    uninterpreted constant or function (`uninterpret`), as a function with a definition
+    (`smtFunction` and friends), or as a value picked by `some`. SBV decorates the names of the
+    latter two with their types, e.g., `some "c"` at type integer is named `c @Integer`, and
+    `uninterpret "c @Integer"` used to be the very same symbol for the solver. This allowed
+    properties of a defined function, or of a value picked by `some`, to be proven for an
+    uninterpreted value, which is supposed to be arbitrary. Such uses are now rejected with an
+    error; pick a different name.
+
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive
     argument fails with a counterexample of exactly two horses, which is where it goes wrong.

@@ -4143,6 +4143,7 @@ some inpName cond = mk f
                   let pre = atProxy (Proxy @a) inpName
                       nm  | ctr == 0 = pre
                           | True     = pre ++ "_" ++ show ctr
+                  claimName st ChosenName nm
                   op <- newUninterpreted st (UIGiven nm) Nothing (SBVType [k]) (UINone False)
                   chosen <- newExpr st k $ SBVApp op []
                   let ifExists  = quantifiedBool $ \(Exists ex) -> cond ex
@@ -4430,9 +4431,11 @@ data UIKind a = UIFree  Bool                            -- ^ completely uninterp
 
 -- Get the code associated with the UI, unless we've already did this once. (To support recursive defs.)
 retrieveUICode :: UIName -> State -> Kind -> UIKind a -> IO UICodeKind
-retrieveUICode _            _  _  (UIFree  c)      = pure $ UINone c
+retrieveUICode (UIGiven nm) st _  (UIFree  c)      = claimName st FreeName nm >> pure (UINone c)
+retrieveUICode (UIADT   _)  _  _  (UIFree  c)      = pure $ UINone c
 retrieveUICode (UIADT   _)  _  _  _                = pure $ UINone True
 retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
+  claimName st DefinedName nm
   compilingFuncs <- readIORef (rCompilingFuncs st)
   if nm `Set.member` compilingFuncs
     then -- This name is currently being compiled, so this is a recursive (or mutually recursive) self-call.
@@ -4493,7 +4496,7 @@ retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
                       d <- UISMT <$> f st fk
                       modifyState st rCompilingFuncs (Set.delete nm) (pure ())
                       pure d
-retrieveUICode _            _  _  (UICodeC (_, c)) = pure $ UICgC c
+retrieveUICode (UIGiven nm) st _  (UICodeC (_, c)) = claimName st FreeName nm >> pure (UICgC c)
 
 -- Get the constant value associated with the UI
 retrieveConstCode :: UIKind a -> Maybe a

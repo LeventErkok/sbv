@@ -66,6 +66,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_infiniteInMeasure"   infiniteInMeasure
    , exploit "tpSound_sharedCall"          sharedCall
    , exploit "tpSound_binderCapture"       binderCapture
+   , exploit "tpSound_someNameClash"       someNameClash
    ]
 
 -- | Are all the elements of the list the same?
@@ -321,5 +322,21 @@ binderCapture _ = do
    oops <- lemma "oops"
                  sFalse
                  [proofOf (allEqC `at` Inst @"x" (0 :: SInteger)), proofOf (allEqC `at` Inst @"x" (1 :: SInteger))]
+
+   horses oops
+
+-- | The constant picked by 'some' is named after the name given and its type, as in @c \@Integer@. An uninterpreted
+-- constant with that name used to be the very same constant. So we can prove that this constant is 1, by picking
+-- it so; and then that it is 2, likewise. Note that the two calls to 'some' are fine on their own: They get different
+-- names when they meet in the same proof. It is the uninterpreted constant that ties them together.
+someNameClash :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+someNameClash _ = do
+   let c :: SInteger
+       c = uninterpret "c @Integer"
+
+   cIs1 <- lemma "cIs1" (some "c" (.== (1 :: SInteger)) .== 1 .=> c .== 1) []
+   cIs2 <- lemma "cIs2" (some "c" (.== (2 :: SInteger)) .== 2 .=> c .== 2) []
+
+   oops <- lemma "oops" sFalse [proofOf cIs1, proofOf cIs2]
 
    horses oops

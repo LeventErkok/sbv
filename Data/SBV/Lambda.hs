@@ -105,6 +105,7 @@ inSubState scope inState comp = do
                    , rUsedLbls             = share rUsedLbls
                    , rUIMap                = share rUIMap
                    , rUserFuncs            = share rUserFuncs
+                   , rNameRoles            = share rNameRoles
                    , rCompilingFuncs       = share rCompilingFuncs
                    , rCgMap                = share rCgMap
                    , rDefns                = share rDefns

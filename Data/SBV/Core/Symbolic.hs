@@ -49,7 +49,7 @@ module Data.SBV.Core.Symbolic
   , getUserName', getUserName
   , lookupInput , getSValPathCondition, extendSValPathCondition
   , getTableIndex, sObserve
-  , SBVPgm(..), MonadSymbolic(..), SymbolicT, Symbolic, runSymbolic, mkNewState, runSymbolicInState, State(..), SMTDef(SMTDef), smtDefWithInfo, smtDefInfo, smtDefEq, conflictError, withNewIncState, IncState(..), incrementInternalCounter, incrementFreshNameCounter
+  , SBVPgm(..), MonadSymbolic(..), SymbolicT, Symbolic, runSymbolic, mkNewState, runSymbolicInState, State(..), SMTDef(SMTDef), smtDefWithInfo, smtDefInfo, smtDefEq, conflictError, NameRole(..), claimName, withNewIncState, IncState(..), incrementInternalCounter, incrementFreshNameCounter
   , inSMTMode, SBVRunMode(..), IStage(..), Result(..), ResultInp(..), UICodeKind(..), UIName(..)
   , registerKind, registerLabel, recordObservable
   , addAssertion, addNewSMTOption, imposeConstraint, internalConstraint, newInternalVariable, lambdaVar, quantVar
@@ -1235,6 +1235,38 @@ conflictError nm = error $ unlines [ ""
                                    , "*** Please use a unique name for each distinct function."
                                    ]
 
+-- | What does a user given name stand for? The names of all of the following end up in the same namespace
+-- in SMTLib, i.e., two of them that have the same name are the very same symbol for the solver.
+data NameRole = FreeName     -- ^ An uninterpreted constant or function
+              | DefinedName  -- ^ A function with a definition, via @smtFunction@ and friends
+              | ChosenName   -- ^ A value picked by @some@
+              deriving Eq
+
+-- | Note down what a name stands for, making sure that it isn't already used in a different role. If we
+-- allowed this, a property of a defined function, or of a value picked by @some@, would turn into a property of an
+-- uninterpreted value that happens to have the same name; which is supposed to be arbitrary. The name
+-- should be the one that is used in SMTLib, i.e., including any decorations we add.
+claimName :: State -> NameRole -> String -> IO ()
+claimName st role nm = do
+   roles <- readIORef (rNameRoles st)
+   case key `Map.lookup` roles of
+     Nothing           -> modifyState st rNameRoles (Map.insert key role) (pure ())
+     Just old
+       | old == role   -> pure ()
+       | True          -> error $ unlines [ ""
+                                          , "*** Data.SBV: The name " ++ show nm ++ " is used in two different roles:"
+                                          , "***"
+                                          , "***   First : " ++ sh old
+                                          , "***   Then  : " ++ sh role
+                                          , "***"
+                                          , "*** These would be the same symbol for the solver. Please use a different name."
+                                          ]
+  where key = barify nm
+
+        sh FreeName    = "As an uninterpreted constant or function"
+        sh DefinedName = "As a function with a definition"
+        sh ChosenName  = "As a value picked by a call to some"
+
 -- | Structured information about a compiled lambda body, used for measure
 -- verification and by backends that should not parse its SMT-Lib rendering.
 data LambdaInfo = LambdaInfo
@@ -1276,6 +1308,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rexprMap              :: IORef ExprMap
                     , rUIMap                :: IORef UIMap
                     , rUserFuncs            :: IORef (Map.Map String (Set.Set Int, Maybe Int, SMTConfig -> IO SMTDef)) -- Functions with explicit code generation; maps name to (verified StableName hashes, lambda level at first compilation, canonical compilation)
+                    , rNameRoles            :: IORef (Map.Map String NameRole) -- What each user given name stands for. See 'claimName'.
                     , rCompilingFuncs       :: IORef (Set.Set String)     -- Functions currently being compiled (used to detect recursive self-calls vs. genuine conflicts)
                     , rCgMap                :: IORef CgMap
                     , rDefns                :: IORef (Map.Map String (SMTDef, SBVType))
@@ -1926,6 +1959,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      tables             <- newIORef Map.empty
      userFuncs          <- newIORef Map.empty
      compilingFuncs     <- newIORef Set.empty
+     nameRoles          <- newIORef Map.empty
      uis                <- newIORef Map.empty
      cgs                <- newIORef Map.empty
      defns              <- newIORef Map.empty
@@ -1967,6 +2001,7 @@ mkNewState cfg currentRunMode = liftIO $ do
                   , rconstMap             = cmap
                   , rexprMap              = emap
                   , rUserFuncs            = userFuncs
+                  , rNameRoles            = nameRoles
                   , rCompilingFuncs       = compilingFuncs
                   , rUIMap                = uis
                   , rCgMap                = cgs
