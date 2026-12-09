@@ -57,6 +57,14 @@
     the step is a known constant, since this enumeration is infinite when the step is zero.
     The line `Functions proven productive` is no longer printed.
 
+  * [SOUNDNESS] Fix a soundness bug in the weakest-precondition tool (`Data.SBV.Tools.WeakestPreconditions`).
+    A loop measure with several components is compared lexicographically, but only the measure
+    as a whole was required to be non-negative. A measure such as `[1, -i]` was thus accepted for
+    a loop that increments `i` forever, and the program was reported as totally correct. Each
+    component of the measure is now required to be non-negative whenever the loop iterates. If you
+    have a measure with a component that can go negative, you will get a failure saying that the
+    measure is negative, and will need to adjust it. Measures with a single component are not affected.
+
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive
     argument fails with a counterexample of exactly two horses, which is where it goes wrong.

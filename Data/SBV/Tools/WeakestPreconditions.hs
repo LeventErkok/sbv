@@ -92,7 +92,8 @@ type Stable st = [st -> st -> (String, SBool)]
 type Invariant st = st -> SBool
 
 -- | A measure takes the state and returns a sequence of integers. The ordering
--- will be done lexicographically over the elements.
+-- will be done lexicographically over the elements. Each element must be non-negative
+-- whenever the loop iterates, and the number of elements must be the same in every state.
 type WPMeasure st = st -> [SInteger]
 
 -- | A statement in our imperative program, parameterized over the state.
@@ -306,7 +307,6 @@ wpProveWith cfg@WPConfig{wpVerbose} Program{setup, precondition, program, postco
                 let noMeasure = isNothing mm
                     m         = fromJust mm
                     curM      = m st'
-                    zeroM     = map (const 0) curM
 
                     iterates   = inv st' .&&       cond st'
                     terminates = inv st' .&& sNot (cond st')
@@ -321,15 +321,18 @@ wpProveWith cfg@WPConfig{wpVerbose} Program{setup, precondition, program, postco
                 -- Condition 3: If we terminate, invariant must be strong enough to establish the post condition
                 invEstablish <- wp st' body (const [(terminates .=> b, v) | (b, v) <- post st'])
 
-                -- Condition 4: If we iterate, measure must always be non-negative
+                -- Condition 4: If we iterate, measure must always be non-negative. Note that we require
+                -- each component to be non-negative: The lexicographic ordering is well-founded only if
+                -- every component is bounded below. (Otherwise [1, -i] would keep decreasing as i grows.)
                 measureNonNegative <- if noMeasure
                                       then pure  (const [])
-                                      else wp st' Skip (const [(iterates .=> curM .>= zeroM, MeasureBound nm (st', curM))])
+                                      else wp st' Skip (const [(iterates .=> sAll (.>= 0) curM, MeasureBound nm (st', curM))])
 
-                -- Condition 5: If we iterate, the measure must decrease
+                -- Condition 5: If we iterate, the measure must decrease. The measure must have the same
+                -- number of components before and after: The ordering is not well-founded otherwise.
                 measureDecreases <- if noMeasure
                                     then pure  (const [])
-                                    else wp st' body (\st -> let prevM = m st in [(iterates .=> prevM .< curM, MeasureDecrease nm (st', curM) (st, prevM))])
+                                    else wp st' body (\st -> let prevM = sameLength nm curM (m st) in [(iterates .=> prevM .< curM, MeasureDecrease nm (st', curM) (st, prevM))])
 
                 -- Simply concatenate the VCs from all our conditions:
                 pure $ \st ->    invHoldsPrior      st
@@ -337,6 +340,23 @@ wpProveWith cfg@WPConfig{wpVerbose} Program{setup, precondition, program, postco
                               ++ invEstablish       st'
                               ++ measureNonNegative st'
                               ++ measureDecreases   st'
+
+-- | Make sure the measure of a loop has the same number of components before and after an iteration. The
+-- first argument is the name of the loop, the second is the measure before, and the third is the measure
+-- after, which is returned.
+sameLength :: String -> [a] -> [a] -> [a]
+sameLength nm before after
+  | lb == la = after
+  | True     = error $ unlines [ ""
+                               , "*** Data.SBV.WeakestPreconditions: Measure for loop " ++ show nm ++ " changes its number of components."
+                               , "***"
+                               , "***   Before the iteration: " ++ show lb
+                               , "***   After  the iteration: " ++ show la
+                               , "***"
+                               , "*** The measure must have the same number of components in every state."
+                               ]
+  where lb = length before
+        la = length after
 
 -- | Check correctness using the default solver. Equivalent to @'wpProveWith' 'defaultWPCfg'@.
 wpProve :: (Show res, Mergeable st, Queriable IO st, res ~ QueryResult st) => Program st -> IO (ProofResult res)
@@ -476,14 +496,13 @@ traceExecution Program{precondition, program, postcondition, stability} start = 
                            = step loc is $ tag "condition fails, terminating"
                            | not (currentInvariant is)
                            = stop loc (InvariantMaintain loopName prevST is) $ tag "invariant fails to hold in iteration " ++ show c
-                           | hasMeasure && mCur < zeroM
+                           | hasMeasure && any (< 0) mCur
                            = stop loc (MeasureBound loopName (is, mCur)) $ tag "measure must be non-negative, evaluated to: " ++ show mCur
-                           | hasMeasure, Just mPrev <- mbPrev, mCur >= mPrev
+                           | hasMeasure, Just mPrev <- mbPrev, sameLength loopName mPrev mCur >= mPrev
                            = stop loc (MeasureDecrease loopName (prevST, mPrev) (is, mCur)) $ tag $ "measure failed to decrease, prev = " ++ show mPrev ++ ", current = " ++ show mCur
                            | True
                            = do nextState <- go (Iteration c : loc) body =<< step loc is (tag "condition holds, executing the body")
                                 while (c+1) is (Just mCur) nextState
                            where mCur  = currentMeasure is
-                                 zeroM = map (const 0) mCur
 
 {- HLint ignore traceExecution "Use fromMaybe" -}

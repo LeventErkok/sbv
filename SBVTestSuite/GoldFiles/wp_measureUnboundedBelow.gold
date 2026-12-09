@@ -1,0 +1,4 @@
+Proof failure. Failing verification condition:
+  Measure for loop "loop" is negative:
+    State  : S {i = 1, j = 0}
+    Measure: [1,-1]
