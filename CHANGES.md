@@ -88,6 +88,12 @@
     closures of two different relations were equal, if they were given the same name. This is
     now rejected with an error. Using the same name for the same relation remains fine.
 
+  * [SOUNDNESS] Fix a soundness bug in `recall` in TP: The cache of proven propositions did not
+    distinguish between two propositions that only differ in the types of the uninterpreted
+    values they mention. For instance, after proving a property of `uninterpret "c" :: SInteger`,
+    recalling the same property of `uninterpret "c" :: SWord8` was reported as proven, without
+    ever being checked.
+
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive
     argument fails with a counterexample of exactly two horses, which is where it goes wrong.

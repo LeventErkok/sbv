@@ -67,6 +67,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_sharedCall"          sharedCall
    , exploit "tpSound_binderCapture"       binderCapture
    , exploit "tpSound_someNameClash"       someNameClash
+   , exploit "tpSound_cacheKindClash"      cacheKindClash
    ]
 
 -- | Are all the elements of the list the same?
@@ -340,3 +341,20 @@ someNameClash _ = do
    oops <- lemma "oops" sFalse [proofOf cIs1, proofOf cIs2]
 
    horses oops
+
+-- | The proof cache used by 'recall' used to fingerprint a proposition without the types of the values in it.
+-- So a claim about an uninterpreted integer was confused with the same claim about an uninterpreted 8-bit word
+-- of the same name. The square of an integer is at least itself, but this is not true for words, as the
+-- multiplication can overflow: Consider 16. This one does not go all the way to the false theorem, the
+-- false claim about words coming out as proven is bad enough.
+cacheKindClash :: (SMTConfig -> SMTConfig) -> TP (Proof SBool)
+cacheKindClash _ = do
+   let cI :: SInteger
+       cI = uninterpret "c"
+
+       cW :: SWord8
+       cW = uninterpret "c"
+
+   _ <- lemma "squareInteger" (cI * cI .>= cI) []
+
+   recall $ lemma "squareWord" (cW * cW .>= cW) []

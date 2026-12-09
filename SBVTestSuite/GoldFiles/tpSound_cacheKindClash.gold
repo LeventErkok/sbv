@@ -1,0 +1,8 @@
+Lemma: squareInteger    Q.E.D.
+Lemma: squareWord
+*** Failed to prove squareWord.
+Falsifiable. Counterexample:
+  c = 110 :: Word8
+
+REJECTED:
+Failed

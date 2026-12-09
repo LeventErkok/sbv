@@ -58,7 +58,7 @@ import Data.SBV.Utils.Lib (unQuote, barify)
 import System.IO     (hFlush, stdout)
 import System.Random (randomIO)
 
-import Data.SBV.Core.Data      (SBool, sTrue, Forall(..), QuantifiedBool, quantifiedBool, SBV(..), SV(..), NodeId(..), SBVExpr(..), SBVPgm(..), Op(..), CV(..))
+import Data.SBV.Core.Data      (SBool, sTrue, Forall(..), QuantifiedBool, quantifiedBool, SBV(..), SV(..), NodeId(..), SBVExpr(..), SBVPgm(..), Op(..), CV(..), Kind, kindOf)
 import Data.SBV.Core.Model     (label, MeasureHelper(..))
 import Data.SBV.Core.Symbolic  (SMTConfig, TPOptions(..), State(..), mkNewState, svToSV, SBVRunMode(..), globalSBVContext, SMTDef(SMTDef), smtDefEq, conflictError, uncheckedFunctions)
 import Data.SBV.Provers.Prover (defaultSMTCfg, SMTConfig(..))
@@ -145,7 +145,11 @@ zeroContextInOp = everywhere (mkT zeroSV)
 -- function created by 'Data.SBV.smtFunction' by the name of the function only. Without the
 -- definitions, a proposition would be confused with one that calls a different function that
 -- happens to have the same name.
-newtype PropFingerprint = PropFingerprint ([(CV, Int)], [(Int, Op, [Int])], Int, [DefFingerprint])
+--
+-- So are the kinds: Each node is recorded with its kind, and each uninterpreted name with its type.
+-- Otherwise a proposition about, say, an uninterpreted integer would be confused with the same
+-- proposition about an uninterpreted word of the same name; and what holds for one need not hold for the other.
+newtype PropFingerprint = PropFingerprint ([(CV, Int)], [(Int, Kind, Op, [Int])], Int, [DefFingerprint], [(String, String)])
   deriving (Eq, Ord)
 
 -- | Fingerprint of a function definition: Its name, result kind, the definitions it refers to, parameters, and body.
@@ -166,12 +170,14 @@ propFingerprint prop = do
   pgm <- readIORef (spgm st)
   cm  <- readIORef (rconstMap st)
   ds  <- readIORef (rDefns st)
-  let entries = [ (svIntId target, zeroContextInOp op, map svIntId args)
+  uis <- readIORef (rUIMap st)
+  let entries = [ (svIntId target, kindOf target, zeroContextInOp op, map svIntId args)
                 | (target, SBVApp op args) <- toList (pgmAssignments pgm)
                 ]
       consts  = [(c, svIntId s) | (c, s) <- Map.toAscList cm]
       defs    = [defFingerprint nm d | (nm, (d, _)) <- Map.toAscList ds]
-  pure $ PropFingerprint (consts, entries, svIntId sv, defs)
+      unints  = [(nm, show t) | (nm, (_, _, t)) <- Map.toAscList uis]
+  pure $ PropFingerprint (consts, entries, svIntId sv, defs, unints)
 
 -- | Make sure the functions defined in a proof session agree with those of the same name we have
 -- seen in the earlier sessions of this run, and record the new ones. SBV identifies a function
