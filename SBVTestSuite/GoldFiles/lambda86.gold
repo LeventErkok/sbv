@@ -108,11 +108,13 @@
 [GOOD] (define-fun s23 () Bool (not s9))
 [GOOD] (define-fun s24 () Bool (not s6))
 [GOOD] (define-fun s25 () Bool (and s23 s24))
-[GOOD] (define-fun s26 () Bool (> s5 s22))
-[GOOD] (define-fun s27 () Bool (=> s25 s26))
+[GOOD] (define-fun s26 () Bool (and s9 s24))
+[GOOD] (define-fun s27 () Bool (or s25 s26))
+[GOOD] (define-fun s28 () Bool (> s5 s22))
+[GOOD] (define-fun s29 () Bool (=> s27 s28))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s27))
+[GOOD] (assert (not s29))
 [SEND] (check-sat)
 [RECV] unsat
 *** Solver   : Z3
