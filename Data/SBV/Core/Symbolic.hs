@@ -1309,6 +1309,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rUIMap                :: IORef UIMap
                     , rUserFuncs            :: IORef (Map.Map String (Set.Set Int, Maybe Int, SMTConfig -> IO SMTDef)) -- Functions with explicit code generation; maps name to (verified StableName hashes, lambda level at first compilation, canonical compilation)
                     , rNameRoles            :: IORef (Map.Map String NameRole) -- What each user given name stands for. See 'claimName'.
+                    , rRelations            :: IORef (Map.Map String SV)       -- Special relations, by internal name, with the node defining them
                     , rCompilingFuncs       :: IORef (Set.Set String)     -- Functions currently being compiled (used to detect recursive self-calls vs. genuine conflicts)
                     , rCgMap                :: IORef CgMap
                     , rDefns                :: IORef (Map.Map String (SMTDef, SBVType))
@@ -1960,6 +1961,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      userFuncs          <- newIORef Map.empty
      compilingFuncs     <- newIORef Set.empty
      nameRoles          <- newIORef Map.empty
+     relations          <- newIORef Map.empty
      uis                <- newIORef Map.empty
      cgs                <- newIORef Map.empty
      defns              <- newIORef Map.empty
@@ -2002,6 +2004,7 @@ mkNewState cfg currentRunMode = liftIO $ do
                   , rexprMap              = emap
                   , rUserFuncs            = userFuncs
                   , rNameRoles            = nameRoles
+                  , rRelations            = relations
                   , rCompilingFuncs       = compilingFuncs
                   , rUIMap                = uis
                   , rCgMap                = cgs

@@ -6,9 +6,10 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- User given names that coincide with the names SBV generates for bound variables.
--- Such a name would be captured by the binder, changing the meaning of the formula.
--- Each test here used to prove a false statement; they must all be rejected.
+-- User given names that end up standing for something other than what the user meant:
+-- Names that coincide with the names SBV generates for bound variables, which would be
+-- captured by the binder; and names that are used for two different things. Unless noted
+-- otherwise, each test here used to prove a false statement, and must be rejected.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE DataKinds           #-}
@@ -72,7 +73,23 @@ tests = testGroup "Basics.NameCapture"
      -- name is the very same function; so we can claim a property of it, while it should be arbitrary.
    , capture "nameCapture_defined"        $ \x -> one x .== 1 .=> oneAlias x .== 1
    , capture "nameCapture_definedFlipped" $ \x -> oneAlias x .== 1 .|| one x ./= 1
+
+     -- Special relations are identified by the name given. Two different relations with the same name
+     -- used to stand for the first one: The transitive closures of less-than and of the empty relation were equal.
+   , capture "nameCapture_closure"        $ \x y -> mkTransitiveClosure "tc" lt (x, y) .== mkTransitiveClosure "tc" none (x, y)
+
+     -- Similarly: Less-than-or-equal is a partial order, less-than is not.
+   , capture "nameCapture_order"          $ isPartialOrder "po" leq .== isPartialOrder "po" lt
+
+     -- Using the same relation with the same name several times is fine. These must remain provable.
+   , capture "nameCapture_closureSame"    $ \x y -> mkTransitiveClosure "tc" lt (x, y) .== mkTransitiveClosure "tc" lt (x, y)
+   , capture "nameCapture_orderSame"      $ isPartialOrder "po" leq .== isPartialOrder "po" leq
    ]
-  where one, oneAlias :: SInteger -> SInteger
+  where lt, leq, none :: Relation Integer
+        lt   (a, b) = a .<  b
+        leq  (a, b) = a .<= b
+        none _      = sFalse
+
+        one, oneAlias :: SInteger -> SInteger
         one      = smtFunction "nameCaptureOne" (const 1)
         oneAlias = uninterpret "nameCaptureOne @(SBV Integer -> SBV Integer)"

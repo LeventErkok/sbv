@@ -489,10 +489,11 @@ module Data.SBV (
   , module Data.Ratio
   ) where
 
-import Control.Monad       (unless)
+import Control.Monad       (when)
 import Control.Monad.Trans (MonadIO)
 
-import qualified Data.Text as T
+import qualified Data.Map.Strict as Map
+import qualified Data.Text       as T
 
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data       hiding (free, free_, mkFreeVars,
@@ -529,7 +530,7 @@ import Data.SBV.Either
 import Data.SBV.Core.Floating
 import Data.SBV.Core.Symbolic   ( MonadSymbolic(..), SymbolicT, registerKind
                                 , ProgInfo(..), rProgInfo, SpecialRelOp(..), UICodeKind(UINone)
-                                , getRootState, UIName(UIGiven)
+                                , getRootState, UIName(UIGiven), rRelations
                                 )
 
 import Data.SBV.Provers.Prover hiding (prove, proveWith, sat, satWith, allSat,
@@ -1726,6 +1727,27 @@ sanitizeRelName s = "__internal_sbv_" ++ map sanitize s
   where sanitize c | isSpace c || isPunctuation c = '_'
                                | True             = c
 
+-- | Special relations are identified by the name the user gives. Note down the definition that goes with a name, and
+-- tell if this is the first time we are seeing it. If the name was used before, then make sure it was for the same relation:
+-- Otherwise the second relation would silently stand for the first one. The definition is the constraint that equates
+-- the relation to its internal counterpart. Since expressions are hash-consed, the same relation produces the same node.
+-- The first argument is the function the user called, the second is the name they gave, and the third is the internal name.
+registerRelation :: State -> String -> String -> String -> SBool -> IO Bool
+registerRelation st what userName internalName defn = do
+   let root = getRootState st
+   sv   <- sbvToSV root defn
+   rels <- readIORef (rRelations root)
+   case internalName `Map.lookup` rels of
+     Nothing            -> do modifyIORef' (rRelations root) (Map.insert internalName sv)
+                              pure True
+     Just sv'
+       | sv == sv'      -> pure False
+       | True           -> error $ unlines [ ""
+                                           , "*** Data.SBV." ++ what ++ ": The name " ++ show userName ++ " is used for two different relations."
+                                           , "***"
+                                           , "*** The name must uniquely identify the relation. Please use a different name for each relation."
+                                           ]
+
 -- | Create the transitive closure of a given relation. The string argument must uniquely identify the newly created relation.
 mkTransitiveClosure :: forall a. SymVal a => String -> Relation a -> Relation a
 mkTransitiveClosure nm rel = res
@@ -1739,15 +1761,18 @@ mkTransitiveClosure nm rel = res
           where result st = do -- Is this new? If so create it, otherwise reuse
                                ProgInfo{progTransClosures = curProgTransClosures} <- readIORef (rProgInfo st)
 
-                               unless (key `elem` curProgTransClosures) $ do
+                               registerKind st ka
 
-                                  registerKind st ka
+                               -- Equate it to the relation we are given. We want to do this in the root state
+                               let defn@(SBV eq) = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== uninterpret inm x y
+
+                               isNew <- registerRelation st "mkTransitiveClosure" nm inm defn
+
+                               when isNew $ do
 
                                   -- Add to the end so if we get incremental ones the order doesn't change for old ones!
                                   modifyIORef' (rProgInfo st) (\u -> u{progTransClosures = curProgTransClosures ++ [key]})
 
-                                  -- Equate it to the relation we are given. We want to do this in the root state
-                                  let SBV eq = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== uninterpret inm x y
                                   internalConstraint (getRootState st) False [] eq
 
                                sa <- sbvToSV st a
@@ -1766,6 +1791,18 @@ checkSpecialRelation op rel = SBV $ SVal KBool $ Right $ cache result
                            IsTreeOrder            _ -> IsTreeOrder            nm
                            IsPiecewiseLinearOrder _ -> IsPiecewiseLinearOrder nm
 
+        relFunction o = case o of
+                          IsPartialOrder         _ -> "isPartialOrder"
+                          IsLinearOrder          _ -> "isLinearOrder"
+                          IsTreeOrder            _ -> "isTreeOrder"
+                          IsPiecewiseLinearOrder _ -> "isPiecewiseLinearOrder"
+
+        relName o = case o of
+                      IsPartialOrder         n -> n
+                      IsLinearOrder          n -> n
+                      IsTreeOrder            n -> n
+                      IsPiecewiseLinearOrder n -> n
+
         result st = do -- The internal name of this relation
                        let nm  = sanitizeRelName (show op)
                            iop = internalize nm
@@ -1773,20 +1810,23 @@ checkSpecialRelation op rel = SBV $ SVal KBool $ Right $ cache result
                        -- Is this new? If so create it, otherwise reuse
                        ProgInfo{progSpecialRels = curSpecialRels} <- readIORef (rProgInfo st)
 
-                       unless (op `elem` curSpecialRels) $ do
+                       registerKind st ka
+                       uop <- newUninterpreted st (UIGiven nm) Nothing (SBVType [ka, ka, KBool]) (UINone True)
 
-                          registerKind st ka
-                          uop <- newUninterpreted st (UIGiven nm) Nothing (SBVType [ka, ka, KBool]) (UINone True)
+                       let nm' = case uop of
+                                   Uninterpreted s -> T.unpack s
+                                   _               -> error $ "Data.SBV: Impossible happened: checkSpecialRelation received: " ++ show op
 
-                          let nm' = case uop of
-                                      Uninterpreted s -> T.unpack s
-                                      _               -> error $ "Data.SBV: Impossible happened: checkSpecialRelation received: " ++ show op
+                       -- Equate it to the relation we are given. We want to do this in the parent state
+                       let defn@(SBV eq) = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== uninterpret nm' x y
+
+                       isNew <- registerRelation st (relFunction op) (relName op) nm defn
+
+                       when isNew $ do
 
                           -- Add to the end so if we get incremental ones the order doesn't change for old ones!
                           modifyIORef' (rProgInfo st) (\u -> u{progSpecialRels = curSpecialRels ++ [iop]})
 
-                          -- Equate it to the relation we are given. We want to do this in the parent state
-                          let SBV eq = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== uninterpret nm' x y
                           internalConstraint (getRootState st) False [] eq
 
                        newExpr st KBool $ SBVApp (SpecialRelOp ka iop) []

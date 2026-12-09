@@ -1,0 +1,6 @@
+REJECTED:
+
+*** Data.SBV.isPartialOrder: The name "po" is used for two different relations.
+***
+*** The name must uniquely identify the relation. Please use a different name for each relation.
+

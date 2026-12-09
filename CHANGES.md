@@ -81,6 +81,13 @@
     uninterpreted value, which is supposed to be arbitrary. Such uses are now rejected with an
     error; pick a different name.
 
+  * [SOUNDNESS] The name given to `mkTransitiveClosure`, `isPartialOrder`, `isLinearOrder`,
+    `isTreeOrder`, and `isPiecewiseLinearOrder` must uniquely identify the relation. This was
+    documented, but not checked: If the same name was used for two different relations, the
+    second one silently stood for the first. For instance, SBV used to prove that the transitive
+    closures of two different relations were equal, if they were given the same name. This is
+    now rejected with an error. Using the same name for the same relation remains fine.
+
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive
     argument fails with a counterexample of exactly two horses, which is where it goes wrong.
