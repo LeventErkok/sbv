@@ -91,7 +91,7 @@ import qualified Data.Array as DA (listArray)
 import Data.Bits   (Bits(..))
 import Data.Int    (Int8, Int16, Int32, Int64)
 import Data.Kind   (Type, Constraint)
-import Data.List   (stripPrefix, genericLength, genericIndex, genericTake, unzip4, unzip5, unzip6, unzip7
+import Data.List   (stripPrefix, intersect, nub, genericLength, genericIndex, genericTake, unzip4, unzip5, unzip6, unzip7
                    , intercalate, dropWhileEnd, isPrefixOf, partition, nubBy
 #if !MIN_VERSION_base(4,20,0)
                    , foldl'
@@ -1652,13 +1652,7 @@ checkMeasure cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignments, liParams,
                         argSVals   = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
                         mCall      = applyM argSVals
 
-                        reachSVal  = case Map.lookup rcSV reachConds of
-                                       Just conds -> sAnd [ let sv' = Map.findWithDefault condSV condSV svMap
-                                                                s   = SBV (SVal KBool (Right (cache (\_ -> pure sv'))))
-                                                            in if pol then s else sNot s
-                                                          | (condSV, pol) <- conds
-                                                          ]
-                                       Nothing    -> sTrue
+                        reachSVal  = reachingCondition svMap reachConds rcSV
 
                         tag nm | singleCall = nm
                                | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
@@ -1926,13 +1920,7 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignment
                         argSVals   = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
                         mCall      = applyM argSVals
 
-                        reachSVal  = case Map.lookup rcSV reachConds of
-                                       Just conds -> sAnd [ let sv' = Map.findWithDefault condSV condSV svMap
-                                                                s   = SBV (SVal KBool (Right (cache (\_ -> pure sv'))))
-                                                            in if pol then s else sNot s
-                                                          | (condSV, pol) <- conds
-                                                          ]
-                                       Nothing    -> sTrue
+                        reachSVal  = reachingCondition svMap reachConds rcSV
 
                         tag nm | singleCall = nm
                                | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
@@ -2526,13 +2514,7 @@ checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
                          let mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
                              argSVals   = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
                              mCall      = applyM argSVals
-                             reachSVal  = case Map.lookup rcSV reachConds of
-                                            Just conds -> sAnd [ let sv' = Map.findWithDefault condSV condSV svMap
-                                                                     s   = SBV (SVal KBool (Right (cache (\_ -> pure sv'))))
-                                                                 in if pol then s else sNot s
-                                                               | (condSV, pol) <- conds
-                                                               ]
-                                            Nothing    -> sTrue
+                             reachSVal  = reachingCondition svMap reachConds rcSV
                              tag nm | singleCall = nm
                                     | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
                          sObserve (tag "then") (unSBV mCall)
@@ -2619,43 +2601,67 @@ mapOpSVs f (IEEEFP (FP_Cast fk tk sv))       = IEEEFP (FP_Cast fk tk (f sv))
 mapOpSVs _ (ArrayInit (Right lambdaDef))       = ArrayInit (Right lambdaDef)  -- Lambda-local SVs must not be mapped in the enclosing DAG.
 mapOpSVs _ op                                 = op
 
--- | Compute the reaching condition for each SV: under what boolean condition
+-- | Compute the reaching conditions for each SV: under what boolean conditions
 -- does the SV's value contribute to the output? Propagates conditions top-down
--- through ITE, AND, and OR nodes. Each reaching condition is a list of
+-- through ITE, AND, and OR nodes. An SV can be used in several places, so it has
+-- a list of reaching conditions, one for each way of getting to it: It contributes to the
+-- output if any one of them holds. Each reaching condition is in turn a list of
 -- @(condSV, polarity)@ pairs; the actual condition is the conjunction: for each
 -- pair, @condSV@ if polarity is 'True', @not condSV@ if polarity is 'False'.
-computeReachingConditions :: Seq.Seq (SV, SBVExpr) -> SV -> Map.Map SV [(SV, Bool)]
+--
+-- It is essential for soundness that we account for all the uses: Termination checks
+-- require the measure to decrease at a recursive call whenever the call is reached. If we
+-- only looked at one of the uses, a call that is fine there but not elsewhere would go unnoticed.
+computeReachingConditions :: Seq.Seq (SV, SBVExpr) -> SV -> Map.Map SV [[(SV, Bool)]]
 computeReachingConditions asgns outSV = go initMap (reverse $ F.toList asgns)
   where
     -- The output's reaching condition is True (empty conjunction)
-    initMap = Map.singleton outSV []
+    initMap = Map.singleton outSV [[]]
 
+    -- We go from the output towards the inputs. Since the assignments are in dependency order, by the time
+    -- we get to an SV we have seen all its uses, hence its reaching conditions are complete.
     go condMap [] = condMap
     go condMap ((sv, SBVApp op args) : rest) =
       case Map.lookup sv condMap of
-        Nothing -> go condMap rest  -- This SV doesn't contribute to the output
-        Just rc ->
-          let condMap' = case (op, args) of
-                (Ite, [c, t, e]) ->
-                  let condMapT = addReach t ((c, True)  : rc) condMap
-                      condMapE = addReach e ((c, False) : rc) condMapT
-                  in condMapE
+        Nothing  -> go condMap rest  -- This SV doesn't contribute to the output
+        Just rcs ->
+          let under lit = map (lit :) rcs
+              condMap' = case (op, args) of
+                -- The test is needed whenever the ite is, each branch only if the test goes its way
+                (Ite, [c, t, e]) -> addReach e (under (c, False))
+                                  $ addReach t (under (c, True))
+                                  $ addReach c rcs condMap
                 -- For AND: each arg is only relevant when the other is True
-                (And, [a, b]) ->
-                  let condMapA = addReach a ((b, True) : rc) condMap
-                      condMapB = addReach b ((a, True) : rc) condMapA
-                  in condMapB
+                (And, [a, b])    -> addReach b (under (a, True))
+                                  $ addReach a (under (b, True)) condMap
                 -- For OR: each arg is only relevant when the other is False
-                (Or, [a, b]) ->
-                  let condMapA = addReach a ((b, False) : rc) condMap
-                      condMapB = addReach b ((a, False) : rc) condMapA
-                  in condMapB
-                _ -> foldl' (\m a -> addReach a rc m) condMap args
+                (Or, [a, b])     -> addReach b (under (a, False))
+                                  $ addReach a (under (b, False)) condMap
+                _                -> foldl' (\m a -> addReach a rcs m) condMap args
           in go condMap' rest
 
-    -- Add a reaching condition to an SV. For shared nodes, keep the first condition found
-    -- (most direct path from the output).
-    addReach sv rc m = Map.insertWith (\_ old -> old) sv rc m
+    -- Add reaching conditions to an SV, keeping what we already have.
+    addReach sv rcs = Map.insertWith (\new old -> simplify (old ++ new)) sv (simplify rcs)
+
+    -- Keep the alternatives in check: Drop those that can't hold and the duplicates. If one of them always holds,
+    -- that's all we need. And if there are too many, which can happen if there's a lot of sharing, settle for what they
+    -- all have in common: That is implied by each, so we err on the side of considering the SV reached.
+    simplify alts
+      | any null uniq      = [[]]
+      | length uniq > 64   = [foldr1 intersect uniq]
+      | True               = uniq
+      where uniq = nub [alt | alt <- map nub alts, not (contradictory alt)]
+            contradictory alt = any (\(c, pol) -> (c, not pol) `elem` alt) alt
+
+-- | Turn the reaching conditions of an SV to a boolean, in a session where the SVs are mapped as given.
+-- If we have no reaching condition, then we consider the SV reached.
+reachingCondition :: Map.Map SV SV -> Map.Map SV [[(SV, Bool)]] -> SV -> SBool
+reachingCondition svMap reachConds sv = case Map.lookup sv reachConds of
+                                          Nothing    -> sTrue
+                                          Just [alt] -> conj alt
+                                          Just alts  -> sOr (map conj alts)
+  where conj alt = sAnd [if pol then s else sNot s | (condSV, pol) <- alt, let s = mk (Map.findWithDefault condSV condSV svMap)]
+        mk v     = SBV (SVal KBool (Right (cache (\_ -> pure v))))
 
 -- | Regular expressions can be compared for equality. Note that we diverge here from the equality
 -- in the concrete sense; i.e., the Eq instance does not match the symbolic case. This is a bit unfortunate,
@@ -4312,7 +4318,8 @@ class SMTDefinable a where
                               -- the functions it calls regardless of its input. See 'uncheckedFunctions'.
                               let reach      = computeReachingConditions (liAssignments info) (liOutput info)
                                   uncondCalls = [T.unpack n | (sv, SBVApp (Uninterpreted n) _) <- F.toList (liAssignments info)
-                                                            , Just [] <- [sv `Map.lookup` reach]
+                                                            , Just alts <- [sv `Map.lookup` reach]
+                                                            , any null alts
                                                             ]
                               modifyIORef' (rNoTermCheckFunctions st) (Map.insert nm (UncheckedProductive barFuncNm uncondCalls))
 

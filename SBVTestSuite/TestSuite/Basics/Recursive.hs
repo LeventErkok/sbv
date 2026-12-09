@@ -151,6 +151,28 @@ tests = testGroup "Basics.Recursive"
           Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
           Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
 
+   -- The same recursive call is used in both branches. The measure decreases in the first, but not in the second.
+   , goldenCapturedIO "recursive31_sharedCall" $ \rf -> do
+        let shared :: SInteger -> SInteger
+            shared = smtFunctionWithMeasure "shared" (\x -> ite (x .> 0) x 0, [])
+                   $ \x -> let r = shared (x - 1) in ite (x .> 0) r (r + 1)
+        r <- C.try $ satWith z3{redirectVerbose=Just rf} $
+                \x -> shared x .== shared x
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
+   -- The same recursive call is used in the condition of an if-then-else, and in a branch that can never be taken.
+   , goldenCapturedIO "recursive32_sharedCallInCondition" $ \rf -> do
+        let shared :: SInteger -> SInteger
+            shared = smtFunction "sharedCond"
+                   $ \x -> let r = shared (x + 1) in ite (abs r .>= 0) (1 + abs r) (ite (x .> 0 .&& x .< 0) r 0)
+        r <- C.try $ satWith z3{redirectVerbose=Just rf} $
+                \x -> shared x .== shared x
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
    -- Same as above, but with a contract. The contract trivially holds, so the result should not be shown either.
    , goldenCapturedIO "recursive30_badContractUnreached" $ \rf -> do
         let zigzag :: SInteger -> SInteger

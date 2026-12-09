@@ -1,0 +1,16 @@
+
+EXCEPTION:
+
+*** Data.SBV: Cannot determine a termination measure.
+***
+***   Function: sharedCond :: SBV Integer -> SBV Integer
+***
+***   Measures tried:
+***     abs arg1
+***     smax 0 arg1
+***     abs arg1 + smax 0 arg1
+***     (abs arg1, smax 0 arg1)
+***     (smax 0 arg1, abs arg1)
+***
+*** Please use 'smtFunctionWithMeasure' to provide an explicit measure.
+

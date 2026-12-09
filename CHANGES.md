@@ -34,6 +34,9 @@
       - In `smtFunctionWithContract`, the contract is now assumed for the result of a recursive
         call only if that call is on an input with a smaller measure. Previously it was assumed
         unconditionally, so a contract that cannot be satisfied was accepted.
+      - A recursive call whose result is used in several places (e.g., bound by a `let` and used
+        in more than one branch, or in the test of an `ite`) is now required to decrease the
+        measure wherever it is used. Previously only one of the uses was checked.
 
     When the check of a user given measure or contract fails, the error message now says which
     recursive call failed to decrease the measure, or that the contract failed, and only shows

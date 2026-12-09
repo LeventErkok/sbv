@@ -1,0 +1,16 @@
+
+EXCEPTION:
+
+*** Data.SBV: Termination measure does not strictly decrease at a recursive call site.
+***
+***   Function: shared :: SBV Integer -> SBV Integer
+***
+***   Falsifiable. Counterexample:
+***     arg    = 0 :: Integer
+***     before = 0 :: Integer
+***     then   = 0 :: Integer
+***
+***   The measure does not decrease at the recursive call.
+***
+*** The measure must strictly decrease at every recursive call.
+

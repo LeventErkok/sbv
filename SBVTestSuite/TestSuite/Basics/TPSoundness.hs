@@ -64,6 +64,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_infiniteViaRecall"   infiniteViaRecall
    , exploit "tpSound_unguarded"           unguarded
    , exploit "tpSound_infiniteInMeasure"   infiniteInMeasure
+   , exploit "tpSound_sharedCall"          sharedCall
    ]
 
 -- | Are all the elements of the list the same?
@@ -292,3 +293,14 @@ infiniteInMeasure using = falseFrom (using cvc5) f >>= horses
   where f :: SInteger -> SInteger
         f = smtFunctionWithMeasure "leansOnInfinite" (\x -> length (enumFrom x :: SList Integer), [])
           $ \x -> 1 + abs (f (x + 1))
+
+-- | The termination checker looks at each recursive call under the condition that the call is reached. If the same
+-- call is used in several places, then SBV represents it only once, and the checker used to consider only the first
+-- place it found. Here, the first use of the call is in a branch that can never be taken, so the check passed vacuously,
+-- while the second use is taken always.
+sharedCall :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+sharedCall using = falseFrom (using cvc5) f >>= horses
+  where f :: SInteger -> SInteger
+        f = smtFunction "sharedCall"
+          $ \x -> let r = f (x + 1)
+                  in ite (x .> 0 .&& x .< 0) r (1 + abs r)
