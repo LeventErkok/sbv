@@ -94,6 +94,18 @@
     recalling the same property of `uninterpret "c" :: SWord8` was reported as proven, without
     ever being checked.
 
+  * [SOUNDNESS] Fix two soundness bugs in TP, both of which allowed a proof object that does not
+    stand for a proven statement to be taken out of the place it belongs to, via an exception or
+    a mutable reference, and then be used as a regular proof:
+
+      - TP runs each proof script twice, the first being a dry run in which nothing is proven.
+        The proofs produced by the dry run are now marked as such: Using one as a helper is an
+        error, and if printed, it shows as `[Modulo: dry run, nothing is proven]`.
+      - The induction hypothesis given to the inductive step of `induct` and `sInduct` can now
+        only be used in that step. Using it anywhere else is an error.
+
+    Regular proof scripts are not affected.
+
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive
     argument fails with a counterexample of exactly two horses, which is where it goes wrong.

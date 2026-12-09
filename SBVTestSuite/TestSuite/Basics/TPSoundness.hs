@@ -32,7 +32,9 @@ import Prelude hiding (length, null, enumFrom)
 
 import Data.SBV.List (length, null)
 
-import Control.Exception (try, ErrorCall(..))
+import Control.Exception (try, throw, throwIO, Exception, ErrorCall(..), SomeException)
+import Control.Monad.Trans (liftIO)
+import Data.IORef        (newIORef, readIORef, writeIORef)
 import Data.List         (isPrefixOf)
 import Data.Typeable     (Typeable)
 
@@ -68,6 +70,10 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_binderCapture"       binderCapture
    , exploit "tpSound_someNameClash"       someNameClash
    , exploit "tpSound_cacheKindClash"      cacheKindClash
+   , exploit "tpSound_dryRunException"     dryRunException
+   , exploit "tpSound_dryRunIORef"         dryRunIORef
+   , exploit "tpSound_hypothesisLeak"      hypothesisLeak
+   , exploit "tpSound_hypothesisInMeasure" hypothesisInMeasure
    ]
 
 -- | Are all the elements of the list the same?
@@ -358,3 +364,83 @@ cacheKindClash _ = do
    _ <- lemma "squareInteger" (cI * cI .>= cI) []
 
    recall $ lemma "squareWord" (cW * cW .>= cW) []
+
+-- | A proof, smuggled out in an exception.
+newtype Leak = Leak (Proof SBool)
+
+instance Show Leak where
+  show _ = "Leak"
+
+instance Exception Leak
+
+-- | TP runs a proof script twice: First a dry run, in which nothing is proven and every proof step succeeds, to
+-- figure out the layout of the output; and then the real run. The proofs produced by the dry run used to be
+-- indistinguishable from the real ones. So we get a proof of falsehood in the dry run, and escape with it
+-- in an exception before the real run starts.
+dryRunException :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+dryRunException using = do
+   res <- liftIO $ try $ runTPWith (using z3) $ lemma "oops" sFalse [] >>= liftIO . throwIO . Leak
+
+   case res of
+     Left (Leak oops) -> horses oops
+     Right ()         -> error "dryRunException: The proof did not leak."
+
+-- | Similar to 'dryRunException', except we stash the proof from the dry run in a reference, and the real run
+-- returns it without proving anything.
+dryRunIORef :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+dryRunIORef using = do
+   oops <- liftIO $ do ref <- newIORef Nothing
+                       runTPWith (using z3) $ do
+                          mb <- liftIO $ readIORef ref
+                          case mb of
+                            Just p  -> pure p
+                            Nothing -> do p <- lemma "oops" sFalse []
+                                          liftIO $ writeIORef ref (Just p)
+                                          pure p
+   horses oops
+
+-- | The induction hypothesis is handed to the user as a proof, to be used in the inductive step. It used to be usable
+-- anywhere, if it could be taken out of the step. So we claim falsehood for all lists, which makes the induction
+-- hypothesis a proof of falsehood; and escape with it in an exception.
+hypothesisLeak :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+hypothesisLeak using = do
+   res <- liftIO $ try $ runTPWith (using z3)
+                       $ induct "bogus"
+                                (\(Forall @"xs" (_ :: SList Integer)) -> sFalse) $
+                                \ih (_, _) -> [] |- (throw (Leak ih) :: SBool)
+                                                 =: sTrue
+                                                 =: qed
+
+   case res of
+     Left (Leak oops) -> horses oops
+     Right _          -> error "hypothesisLeak: The induction hypothesis did not leak."
+
+-- | Similar to 'hypothesisLeak', but without throwing anything: A measure helper is a proof script that SBV runs
+-- on its own, when it checks the termination of a function. So we define a function in the inductive step, with a
+-- measure helper that uses the induction hypothesis to prove falsehood, and stashes that proof in a reference. The
+-- bogus induction itself fails, but by then the helper has already run.
+hypothesisInMeasure :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+hypothesisInMeasure using = do
+   ref <- liftIO $ newIORef Nothing
+
+   let stash ih = do p <- lemma "oops" sFalse [proofOf ih]
+                     liftIO $ writeIORef ref (Just p)
+                     pure p
+
+       f :: Proof SBool -> SInteger -> SInteger
+       f ih = smtFunctionWithMeasure "hypothesisInMeasure" (abs, [measureLemma (stash ih)])
+            $ \x -> ite (x .== 0) 0 (f ih (abs x - 1))
+
+   res <- liftIO $ try $ runTPWith (using z3)
+                       $ induct "bogus"
+                                (\(Forall @"xs" (_ :: SList Integer)) -> sFalse) $
+                                \ih (_, xs) -> [] |- f ih (length xs) .>= 0
+                                                  =: sTrue
+                                                  =: qed
+
+   mb <- liftIO $ readIORef ref
+
+   case (mb, res) of
+     (Just oops, _)                         -> horses oops
+     (Nothing,   Left (e :: SomeException)) -> error $ "hypothesisInMeasure: No proof was stashed:\n" ++ show e
+     (Nothing,   Right _)                   -> error "hypothesisInMeasure: No proof was stashed, and the induction went through."

@@ -25,7 +25,7 @@ module Data.SBV.TP.Kernel (
        , axiom
        , lemma,          lemmaWith
        , inductiveLemma, inductiveLemmaWith
-       , internalAxiom
+       , internalAxiom, inductionHypothesis
        , TPProofContext (..), smtProofStep, HasInductionSchema(..)
        , tpMergeCfg, checkNewMeasures
        ) where
@@ -38,7 +38,7 @@ import Data.Maybe (catMaybes)
 
 import Data.SBV.Core.Data     hiding (None)
 import Data.SBV.Trans.Control hiding (getProof)
-import Data.SBV.Core.Symbolic (MonadSymbolic(..), rSkipMeasureChecks, rMeasureChecks, checkMeasureContext)
+import Data.SBV.Core.Symbolic (MonadSymbolic(..), State(sbvContext), getRootState, rSkipMeasureChecks, rMeasureChecks, checkMeasureContext)
 
 import Data.SBV.SMT.SMT
 import Data.SBV.Core.Model
@@ -180,6 +180,23 @@ axiom nm p = do cfg <- getTPConfig
                 let Proof iax = internalAxiom nm p
                 pure $ Proof (iax { isUserAxiom = True, uniqId = u })
 
+-- | The induction hypothesis, for an induction over the given variable. This is handed to the user as a proof, to be
+-- used in the inductive step; and it is only valid there. So we tie it to the variable: If it is used in any other
+-- context than the one the variable belongs to, i.e., outside of the induction it was created for, we reject it. Note
+-- that a hypothesis that mentions the variable is already unusable elsewhere. But it need not mention it.
+inductionHypothesis :: (SymVal v, Proposition a) => SBV v -> a -> Proof a
+inductionHypothesis v p = Proof $ ih { getObjProof = SBV $ SVal KBool $ Right $ cache tied }
+  where Proof ih = internalAxiom "IH" p
+
+        tied st = do SV _ (NodeId (ctx, _, _)) <- sbvToSV st v
+                     if ctx == sbvContext st || ctx == sbvContext (getRootState st)
+                        then sbvToSV st (getObjProof ih)
+                        else error $ unlines [ ""
+                                             , "*** Data.SBV.TP: An induction hypothesis is used outside of its induction."
+                                             , "***"
+                                             , "*** The induction hypothesis is only valid in the inductive step it is given to."
+                                             ]
+
 -- | Internal axiom generator; so we can keep truck of TP's trusted axioms, vs. user given axioms.
 internalAxiom :: Proposition a => String -> a -> Proof a
 internalAxiom nm p = Proof $ ProofObj { dependencies = []
@@ -212,6 +229,7 @@ lemmaWith cfgIn nm inputProp by = do
                                   returnCachedProof cfg nm prf
                    Nothing  -> do let cfg@SMTConfig{tpOptions = TPOptions{printStats}} = cfgIn `tpMergeCfg` topCfg
                                   tpSt <- getTPState
+                                  liftIO $ rejectDryRunProofs tpSt by
                                   u    <- tpGetNextUnique
                                   result <- liftIO $ getTimeStampIf printStats >>= runSMTWith cfg . go tpSt cfg u
                                   addToProofCache inputProp (proofOf result)

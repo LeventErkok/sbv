@@ -24,7 +24,7 @@
 
 module Data.SBV.TP.Utils (
          TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), ProofObj(..), assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
-       , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, TPState(..), TPStats(..), RootOfTrust(..)
+       , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, rejectDryRunProofs, TPState(..), TPStats(..), RootOfTrust(..)
        , TPProofContext(..), message, updStats, rootOfTrust, concludeModulo, printLemmaResult
        , ProofTree(..), TPUnique(..), showProofTree, showProofTreeHTML
        , addToProofCache, lookupProofCache, returnCachedProof, checkDefinitions
@@ -357,7 +357,28 @@ getTPState = ask
 
 -- | Make a unique number in this TP run. We combine that context with the proof-count
 tpGetNextUnique :: TP TPUnique
-tpGetNextUnique = TPUser <$> liftIO randomIO
+tpGetNextUnique = do st    <- getTPState
+                     isDry <- liftIO $ readIORef (dryRun st)
+                     (if isDry then TPDryRun else TPUser) <$> liftIO randomIO
+
+-- | A proof script is run twice: First a dry run to figure out the layout of the output, in which no solver is called
+-- and every proof step succeeds; and then the real run. The proofs produced by the dry run are thus worthless, and they
+-- are marked as such. They should never be seen in a real run, since each run produces its own proofs. If we see
+-- one, then it was taken out of the dry run by some trick (an exception, a mutable reference), so we refuse to use it.
+rejectDryRunProofs :: TPState -> [ProofObj] -> IO ()
+rejectDryRunProofs st ps = do
+   isDry <- readIORef (dryRun st)
+   unless isDry $
+     case [proofName p | p <- ps, isDryRun (uniqId p)] of
+       []  -> pure ()
+       bad -> error $ unlines [ ""
+                              , "*** Data.SBV.TP: Unproven results are used as proofs: " ++ intercalate ", " bad
+                              , "***"
+                              , "*** These were produced during the dry run of a proof script, in which nothing is proven."
+                              , "*** A proof can only be used if it is the result of a completed call to runTP."
+                              ]
+  where isDryRun TPDryRun{} = True
+        isDryRun _          = False
 
 -- | get the configuration
 getTPConfig :: TP SMTConfig
@@ -453,6 +474,7 @@ data TPUnique = TPInternal        -- IH's
               | TPQC              -- qc (quick-check)
               | TPNoTermCheck String -- a function we take on faith (smtFunctionNoTermination, smtProductiveFunction)
               | TPUser Int64      -- user given
+              | TPDryRun Int64    -- produced by the dry run of a proof script: Nothing was proven. See 'rejectDryRunProofs'.
               deriving (NFData, Generic, Eq, Ord)
 
 -- | Proof for a property. This type is left abstract, i.e., the only way to create on is via a
@@ -575,6 +597,7 @@ depsToTree shouldCompress visited xform (cnt, ProofTree top ds) = (nVisited, Nod
                                         TPQC          -> True
                                         TPNoTermCheck{} -> True
                                         TPUser{}      -> True
+                                        TPDryRun{}    -> True
 
         -- If a proof is used twice in the same proof, compress it
         compress :: [ProofTree] -> [(Int, ProofTree)]
@@ -738,6 +761,7 @@ rootOfTrust = rot True . proofOf
                         TPSorry       -> RootOfTrust $ Just [sorry]
                         TPNoTermCheck{} -> RootOfTrust $ Just [p]
                         TPUser {}     -> self <> foldMap (rot False) dependencies
+                        TPDryRun{}    -> RootOfTrust $ Just [p{proofName = "dry run, nothing is proven"}]
 
                 -- if sorry or quickcheck is one of our direct dependencies, then we trust this proof.
                 -- Note that we skip this at the top. Why? at that level, we want to see the direct

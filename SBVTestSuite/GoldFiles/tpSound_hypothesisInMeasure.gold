@@ -1,0 +1,9 @@
+Inductive lemma: bogus
+
+REJECTED:
+hypothesisInMeasure: No proof was stashed:
+
+*** Data.SBV.TP: An induction hypothesis is used outside of its induction.
+***
+*** The induction hypothesis is only valid in the inductive step it is given to.
+

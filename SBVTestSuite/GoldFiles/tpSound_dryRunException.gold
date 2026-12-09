@@ -1,0 +1,8 @@
+
+REJECTED:
+
+*** Data.SBV.TP: Unproven results are used as proofs: oops
+***
+*** These were produced during the dry run of a proof script, in which nothing is proven.
+*** A proof can only be used if it is the result of a completed call to runTP.
+
