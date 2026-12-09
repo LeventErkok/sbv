@@ -65,6 +65,13 @@
     have a measure with a component that can go negative, you will get a failure saying that the
     measure is negative, and will need to adjust it. Measures with a single component are not affected.
 
+  * [SOUNDNESS] Uninterpreted constants and functions can no longer be given names of the form
+    `sN`, `lN_sN`, or `argsN`, where `N` is a number (e.g., `uninterpret "l1_s0"`). These are the
+    names SBV itself generates for variables. A user name of this form could be captured by a
+    quantifier or a function parameter, changing the meaning of the formula: For instance, SBV
+    used to prove `quantifiedBool (\(Forall x) -> x .== uninterpret "l1_s0")`, i.e., that every
+    integer equals a constant. Such names are now rejected with an error; pick a different name.
+
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive
     argument fails with a counterexample of exactly two horses, which is where it goes wrong.

@@ -1,0 +1,7 @@
+REJECTED:
+
+*** Data.SBV: User given name "|l1_s0|" is of the form SBV uses for the variables it generates.
+***
+*** Names of the form sN, lN_sN, and argsN (where N is a number) are reserved for internal use.
+*** Please use a different name to avoid collisions.
+

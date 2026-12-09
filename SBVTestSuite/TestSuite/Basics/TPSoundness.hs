@@ -65,6 +65,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_unguarded"           unguarded
    , exploit "tpSound_infiniteInMeasure"   infiniteInMeasure
    , exploit "tpSound_sharedCall"          sharedCall
+   , exploit "tpSound_binderCapture"       binderCapture
    ]
 
 -- | Are all the elements of the list the same?
@@ -304,3 +305,21 @@ sharedCall using = falseFrom (using cvc5) f >>= horses
         f = smtFunction "sharedCall"
           $ \x -> let r = f (x + 1)
                   in ite (x .> 0 .&& x .< 0) r (1 + abs r)
+
+-- | SBV names the variables bound by quantifiers itself, as in @l1_s0@. An uninterpreted constant that has
+-- the same name used to be captured by the quantifier. So, the claim that every integer equals this constant
+-- turned into the claim that every integer equals itself. Instantiating it twice then gives @0 == 1@.
+binderCapture :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+binderCapture _ = do
+   let c :: SInteger
+       c = uninterpret "l1_s0"
+
+   allEqC <- lemma "allEqC"
+                   (\(Forall @"x" x) -> x .== c)
+                   []
+
+   oops <- lemma "oops"
+                 sFalse
+                 [proofOf (allEqC `at` Inst @"x" (0 :: SInteger)), proofOf (allEqC `at` Inst @"x" (1 :: SInteger))]
+
+   horses oops

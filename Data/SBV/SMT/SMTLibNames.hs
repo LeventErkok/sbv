@@ -11,9 +11,9 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLibNames (isReserved) where
+module Data.SBV.SMT.SMTLibNames (isReserved, isSBVInternalName) where
 
-import Data.Char (toLower)
+import Data.Char (toLower, isDigit)
 
 -- | Names reserved by SMTLib, all lower-case. This list is current as of Dec 6 2015; but of course
 -- there's no guarantee it'll stay that way.
@@ -32,3 +32,19 @@ smtLibReservedNames = map (map toLower)
 -- | Is this name reserved? Note that we'll ignore case in checking here. This is probably over-cautious.
 isReserved :: String -> Bool
 isReserved = (`elem` smtLibReservedNames)
+
+-- | Does this name coincide with the names SBV generates for the variables it creates? These are of the
+-- form @s12@ for top-level values, @l3_s12@ for values at a nested level (i.e., variables bound by quantifiers,
+-- parameters of functions, and let-bound values in their bodies), and @args12@ for parameters of top-level lambdas.
+-- A user given name of this form would be captured by the binders SBV generates, changing the meaning
+-- of the formula. Note that SMTLib considers @|x|@ and @x@ to be the same symbol, so we ignore the bars.
+isSBVInternalName :: String -> Bool
+isSBVInternalName nm = case unBar nm of
+                         's' : r                     -> number r
+                         'a' : 'r' : 'g' : 's' : r   -> number r
+                         'l' : r | (l, '_' : 's' : n) <- span isDigit r -> number l && number n
+                         _                           -> False
+  where number r = not (null r) && all isDigit r
+
+        unBar ('|' : r@(_ : _)) | last r == '|' = init r
+        unBar r                                 = r

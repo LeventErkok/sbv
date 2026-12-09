@@ -1446,6 +1446,15 @@ newUninterpreted st uiName mbArgNames t uiCode = do
                       , "*** Please use a different name to avoid collisions."
                       ]
 
+  -- Check if it looks like a name SBV generates:
+  when (isSBVInternalName nm) $
+      error $ unlines [ ""
+                      , "*** Data.SBV: User given name " ++ show candName ++ " is of the form SBV uses for the variables it generates."
+                      , "***"
+                      , "*** Names of the form sN, lN_sN, and argsN (where N is a number) are reserved for internal use."
+                      , "*** Please use a different name to avoid collisions."
+                      ]
+
   isCurried <- case uiCode of
                  UINone c -> pure c
                  UISMT d  -> do -- Check for conflicting definitions with the same name

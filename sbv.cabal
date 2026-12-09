@@ -428,6 +428,7 @@ Test-Suite SBVTest
                   , TestSuite.Basics.Lambda
                   , TestSuite.Basics.List
                   , TestSuite.Basics.ModelValidate
+                  , TestSuite.Basics.NameCapture
                   , TestSuite.Basics.Nonlinear
                   , TestSuite.Basics.ProofTests
                   , TestSuite.Basics.PseudoBoolean
