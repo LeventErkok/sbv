@@ -84,8 +84,36 @@ tests = testGroup "Basics.NameCapture"
      -- Using the same relation with the same name several times is fine. These must remain provable.
    , capture "nameCapture_closureSame"    $ \x y -> mkTransitiveClosure "tc" lt (x, y) .== mkTransitiveClosure "tc" lt (x, y)
    , capture "nameCapture_orderSame"      $ isPartialOrder "po" leq .== isPartialOrder "po" leq
+
+     -- Names reach the solver as symbols. A name that closes its own quotes can smuggle in arbitrary commands: Below, we
+     -- declare the constant, assert false, check for satisfiability, and stop the solver. SBV used to read the answer to
+     -- that check as the answer to its own, and thus "prove" that an integer equals its successor.
+   , capture "nameCapture_inject"         $ let f = c ("f| () Int)" ++ padding ++ payload) in f .== f + 1
+
+     -- Same, with a name that has the form of the ones SBV uses internally. These were not quoted at all.
+   , capture "nameCapture_injectInternal" $ let f = c ("__internal_sbv_f () Int)" ++ padding ++ payload) in f .== f + 1
+
+     -- Same, with a function that has a definition
+   , capture "nameCapture_injectDefined"  $ let f :: SInteger -> SInteger
+                                                f = smtFunction ("f| ((x Int)) Int x)" ++ padding ++ payload) (+ 1)
+                                            in \x -> f x .== x
+
+     -- Other characters that have no place in a name
+   , capture "nameCapture_backslash"      $ c "f\\" .== c "f\\" + 1
+   , capture "nameCapture_newline"        $ c "f\n(assert false)" .== c "f\n(assert false)" + 1
+
+     -- The other places that take a name
+   , capture "nameCapture_injectSome"     $ some "c|) (assert false) (push 0 ; " (.== (1 :: SInteger)) .== 2
+   , capture "nameCapture_injectClosure"  $ \x y -> mkTransitiveClosure "tc|) (assert false) (push 0 ; " lt (x, y) .== sNot (mkTransitiveClosure "tc|) (assert false) (push 0 ; " lt (x, y))
+   , capture "nameCapture_injectOrder"    $ isPartialOrder "po|) (assert false) (push 0 ; " leq .== sNot (isPartialOrder "po|) (assert false) (push 0 ; " leq)
+
+     -- Names that need quotes are fine, so long as they stay in them. These must remain provable.
+   , capture "nameCapture_quoted"         $ c "a name; with (parens) and \"quotes\"" .== c "a name; with (parens) and \"quotes\""
    ]
-  where lt, leq, none :: Relation Integer
+  where padding = concat (replicate 3 "(set-info :a 1)")
+        payload = "(assert false)(check-sat)(exit) ;"
+
+        lt, leq, none :: Relation Integer
         lt   (a, b) = a .<  b
         leq  (a, b) = a .<= b
         none _      = sFalse

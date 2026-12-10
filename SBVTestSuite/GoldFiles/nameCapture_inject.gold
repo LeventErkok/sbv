@@ -1,0 +1,7 @@
+REJECTED:
+
+*** Data.SBV: The name "f| () Int)(set-info :a 1)(set-info :a 1)(set-info :a 1)(assert false)(check-sat)(exit) ;" cannot be used.
+***
+*** Names cannot contain the characters `|' and `\', or control characters such as a new-line.
+*** Please use a different name.
+

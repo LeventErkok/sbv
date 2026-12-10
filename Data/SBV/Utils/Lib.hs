@@ -29,7 +29,7 @@ module Data.SBV.Utils.Lib ( mlift2, mlift3, mlift4, mlift5, mlift6, mlift7, mlif
                           )
                           where
 
-import Data.Char    (isSpace, chr, ord, isDigit, isAscii, isAlphaNum)
+import Data.Char    (isSpace, chr, ord, isDigit, isAscii, isAlpha, isAlphaNum, isControl)
 import Data.List    (isPrefixOf, isSuffixOf, sortBy)
 import Data.Ord     (comparing)
 import Data.Dynamic (fromDynamic, toDyn, Typeable)
@@ -181,23 +181,36 @@ unQuote = noSurrounding '"'
 unBar :: String -> String
 unBar = noSurrounding '|'
 
--- | Add bars if needed
+-- | Add bars if needed. A name within bars can contain anything but a bar or a backslash. We reject those, as such a name
+-- would terminate the bars early, and the rest of it would be read by the solver as commands. We also reject control characters,
+-- as we talk to the solver line by line.
 barify :: String -> String
-barify s | needsBars s = '|' : s ++ "|"
-         | True        = s
+barify s
+  | not (needsBars s)
+  = s
+  | any (`elem` ("|\\" :: String)) s || any isControl s
+  = error $ unlines [ ""
+                    , "*** Data.SBV: The name " ++ show s ++ " cannot be used."
+                    , "***"
+                    , "*** Names cannot contain the characters `|' and `\\', or control characters such as a new-line."
+                    , "*** Please use a different name."
+                    ]
+  | True
+  = '|' : s ++ "|"
 
 -- Is this string surrounded by bars? NB. There shouldn't be any other bars or backslash anywhere
 isEnclosedInBars :: String -> Bool
 isEnclosedInBars nm =  "|" `isPrefixOf` nm
                     && "|" `isSuffixOf` nm
                     && length nm > 2
-                    && not (any (`elem` ("|\\" :: String)) (drop 1 (init nm)))
+                    && not (any (\c -> c `elem` ("|\\" :: String) || isControl c) (drop 1 (init nm)))
 
 -- Does this name need bar in SMTLib2?
 needsBars :: String -> Bool
 needsBars ""        = error "Impossible happened: needsBars received an empty name!"
-needsBars nm@(h:tl) = not (isEnclosedInBars nm || (isAscii h && all validChar tl))
- where  validChar x = isAscii x && (isAlphaNum x || x `elem` ("_" :: String))
+needsBars nm@(h:tl) = not (isEnclosedInBars nm || (validStart h && all validChar tl))
+ where  validChar  x = isAscii x && (isAlphaNum x || x == '_')
+        validStart x = isAscii x && (isAlpha    x || x == '_')
 
 -- | Converts a proxy to a readable result. This is useful when you want to write a polymorphic
 -- proof, so that the name contains the instantiated version properly.

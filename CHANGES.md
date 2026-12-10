@@ -26,7 +26,8 @@
         `constrain $ n ./= m`, since it is infinite when the step is zero.
       - Names: Uninterpreted names of the form `sN`, `lN_sN`, `argsN`; a name used both as an
         uninterpreted value, a defined function, or a value picked by `some`; a relation name
-        (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations.
+        (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations; a name
+        containing `|`, `\`, or a control character, which could pass commands to the solver.
       - Weakest preconditions: Loop measures with a component that can go negative.
       - Quantifiers: Quantified characters that are not a single character. (Free variables
         were already restricted.)

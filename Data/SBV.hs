@@ -564,7 +564,9 @@ import Data.Proxy (Proxy(..))
 import Data.Kind  (Type)
 import GHC.TypeLits (KnownNat, type (<=), type (+), type (-))
 
-import Data.Char (isSpace, isPunctuation)
+import Data.Char (isAscii, isAlphaNum)
+
+import Data.SBV.Utils.Lib (barify)
 import Data.SBV.List (EnumSymbolic(..))
 import Data.SBV.SEnum (sEnum)
 import Data.SBV.SCase (sCase, pCase)
@@ -1724,8 +1726,8 @@ isPiecewiseLinearOrder = checkSpecialRelation . IsPiecewiseLinearOrder
 -- | Make sure it's internally acceptable
 sanitizeRelName :: String -> String
 sanitizeRelName s = "__internal_sbv_" ++ map sanitize s
-  where sanitize c | isSpace c || isPunctuation c = '_'
-                               | True             = c
+  where sanitize c | isAscii c && isAlphaNum c = c
+                   | True                      = '_'
 
 -- | Special relations are identified by the name the user gives. Note down the definition that goes with a name, and
 -- tell if this is the first time we are seeing it. If the name was used before, then make sure it was for the same relation:
@@ -1755,7 +1757,10 @@ mkTransitiveClosure nm rel = res
 
         -- The internal name of this relation
         inm = sanitizeRelName $ "_TransitiveClosure_" ++ nm ++ "_"
-        key = (inm, nm)
+        key = (inm, bnm)
+
+        -- The name of the closure, as the solver will see it
+        bnm = barify nm
 
         res (a, b) = SBV $ SVal KBool $ Right $ cache result
           where result st = do -- Is this new? If so create it, otherwise reuse
@@ -1778,7 +1783,7 @@ mkTransitiveClosure nm rel = res
                                sa <- sbvToSV st a
                                sb <- sbvToSV st b
 
-                               newExpr st KBool $ SBVApp (Uninterpreted (T.pack nm)) [sa, sb]
+                               newExpr st KBool $ SBVApp (Uninterpreted (T.pack bnm)) [sa, sb]
 
 -- | Check if the given relation satisfies the required axioms
 checkSpecialRelation :: forall a. SymVal a => SpecialRelOp -> Relation a -> SBool

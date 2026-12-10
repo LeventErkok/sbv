@@ -73,7 +73,7 @@ import Control.Monad.Trans         (MonadIO(liftIO), MonadTrans(lift))
 import Control.Monad.Trans.Maybe   (MaybeT)
 import Control.Monad.Writer.Strict (MonadWriter)
 import Data.IORef                  (IORef, newIORef, readIORef)
-import Data.List                   (intercalate, isPrefixOf)
+import Data.List                   (intercalate)
 import Data.Maybe                  (fromMaybe)
 import Data.String                 (IsString(fromString))
 
@@ -1465,8 +1465,7 @@ newUninterpreted st uiName mbArgNames t uiCode = do
 
   -- determine the final name. We leave constructors alone.
   let nm = case () of
-             () | "__internal_sbv_" `isPrefixOf` candName -> candName        -- internal names go thru
-                | adtOp                                   -> candName        -- ADT names go thru
+             () | adtOp                                   -> candName        -- ADT names go thru
                 | True                                    -> barify candName -- surround with bars if not legitimate in SMTLib
 
       extraComment = case uiName of
