@@ -59,6 +59,7 @@ data LambdaScope = HigherOrderArg   -- This lambda will be firstified, hence can
 data Defn = Defn [String]                        -- The uninterpreted names referred to in the body
                  [String]                        -- Free variables (i.e., not uninterpreted nor bound in the definition itself)
                  (Maybe [(Quantifier, T.Text)])  -- Param declaration groups, if any
+                 [[T.Text]]                      -- For each param group, the restrictions on the values of the params
                  (Int -> T.Text)                 -- Body, given the tab amount.
 
 -- | Make a new substate from the incoming state, sharing parts as necessary
@@ -162,7 +163,7 @@ lambdaGen scope trans inState fk f = inSubState scope inState $ \st -> handleLam
 -- | Apply a lambda translation after enforcing SBV's no-captured-variables
 -- rule and preserving its established diagnostic.
 handleLambdaDefn :: (Defn -> b) -> Defn -> b
-handleLambdaDefn trans d@(Defn _ frees _ _)
+handleLambdaDefn trans d@(Defn _ frees _ _ _)
   | null frees
   = trans d
   | True
@@ -196,8 +197,8 @@ handleLambdaDefn trans d@(Defn _ frees _ _)
                     , "*** If this solution isn't applicable, or if you'd like help doing so, please get in"
                     , "*** touch for further possible enhancements."
                     ]
- where sh (Defn _unints _frees Nothing       body) = T.unpack (body 0)
-       sh (Defn _unints _frees (Just params) body) = "(lambda " ++ T.unpack (extractAllUniversals params) ++ "\n" ++ T.unpack (body 2) ++ ")"
+ where sh (Defn _unints _frees Nothing       _ body) = T.unpack (body 0)
+       sh (Defn _unints _frees (Just params) _ body) = "(lambda " ++ T.unpack (extractAllUniversals params) ++ "\n" ++ T.unpack (body 2) ++ ")"
 
        shift []     = []
        shift (x:xs) = intercalate "\n" (x : map tab xs)
@@ -206,7 +207,7 @@ handleLambdaDefn trans d@(Defn _ frees _ _)
 -- | Create an SMTLib lambda, in the given state.
 lambda :: (MonadIO m, Lambda (SymbolicT m) a) => State -> LambdaScope -> Kind -> a -> m SMTDef
 lambda inState scope fk = lambdaGen scope mkLam inState fk
-   where mkLam (Defn unints _frees params body) = SMTDef fk unints (extractAllUniversals <$> params) body
+   where mkLam (Defn unints _frees params _ body) = SMTDef fk unints (extractAllUniversals <$> params) body
 
 -- | Like 'lambda', but also returns the sub-state's DAG info for measure verification.
 lambdaWithInfo :: (MonadIO m, Lambda (SymbolicT m) a) => State -> LambdaScope -> Kind -> a -> m (SMTDef, LambdaInfo)
@@ -214,13 +215,13 @@ lambdaWithInfo inState scope fk f = inSubState scope inState $ \st -> do
    defn <- handleDefn <$> convert st fk (mkLambda st f)
    info <- liftIO $ extractLambdaInfo st
    pure (smtDefWithInfo defn info, info)
-   where handleDefn d@(Defn _ frees _ _)
+   where handleDefn d@(Defn _ frees _ _ _)
             | null frees = mkLam d
             | True       = error $ unlines [ ""
                                            , "*** Data.SBV.Lambda: Detected free variables in a function with a measure."
                                            , "***  Free vars: " ++ unwords frees
                                            ]
-         mkLam (Defn unints _frees params body) = SMTDef fk unints (extractAllUniversals <$> params) body
+         mkLam (Defn unints _frees params _ body) = SMTDef fk unints (extractAllUniversals <$> params) body
 
 -- | Extract DAG information from a lambda sub-state.
 extractLambdaInfo :: State -> IO LambdaInfo
@@ -254,8 +255,8 @@ lambdaStr inState TopLevel       fk f = inSubState TopLevel inState $ \st -> do
 
 -- | Render a validated anonymous lambda in its canonical SMT-Lib form.
 renderLambdaDefn :: Defn -> T.Text
-renderLambdaDefn (Defn _unints _frees Nothing       body) = body 0
-renderLambdaDefn (Defn _unints _frees (Just params) body) = "(lambda " <> extractAllUniversals params <> "\n" <> body 2 <> ")"
+renderLambdaDefn (Defn _unints _frees Nothing       _ body) = body 0
+renderLambdaDefn (Defn _unints _frees (Just params) _ body) = "(lambda " <> extractAllUniversals params <> "\n" <> body 2 <> ")"
 
 -- | Generic constraint generator.
 constraintGen :: (MonadIO m, Constraint (SymbolicT m) a) => LambdaScope -> ([String] -> (Int -> T.Text) -> b) -> State -> a -> m b
@@ -263,12 +264,19 @@ constraintGen scope trans inState@State{rProgInfo} f = do
    -- indicate we have quantifiers
    liftIO $ modifyIORef' rProgInfo (\u -> u{hasQuants = True})
 
-   let mkDef (Defn deps _frees Nothing       body) = trans deps body
-       mkDef (Defn deps _frees (Just params) body) = trans deps $ \i -> T.unwords (map mkGroup params) <> "\n"
-                                                                     <> body (i + 2)
-                                                                     <> T.replicate (length params) ")"
-       mkGroup (ALL, s) = "(forall " <> s
-       mkGroup (EX,  s) = "(exists " <> s
+   let mkDef (Defn deps _frees Nothing       _      body) = trans deps body
+       mkDef (Defn deps _frees (Just params) restrs body) = trans deps $ \i -> T.unwords (zipWith mkGroup params restrs) <> "\n"
+                                                                            <> body (i + 2)
+                                                                            <> T.replicate (length params + length (filter (not . null) restrs)) ")"
+
+       -- The quantified variables must range over valid values only: For a universal, the restrictions are assumed;
+       -- for an existential, they are required. See 'kindRestrictions'.
+       mkGroup (ALL, s) rs = "(forall " <> s <> restrict "=>"  rs
+       mkGroup (EX,  s) rs = "(exists " <> s <> restrict "and" rs
+
+       restrict _  []  = ""
+       restrict op [r] = " (" <> op <> " " <> r
+       restrict op rs  = " (" <> op <> " (and " <> T.unwords rs <> ")"
 
    inSubState scope inState $ \st -> mkDef <$> convert st KBool (mkConstraint st f >>= output >> pure ())
 
@@ -366,6 +374,7 @@ toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgn
          where res = Defn (nub [T.unpack nm | Uninterpreted nm <- G.universeBi allOps])
                           frees
                           mbParam
+                          restrictions
                           body
 
                -- Below can simply be defined as: nub (sort (G.universeBi asgnsSeq))
@@ -394,6 +403,8 @@ toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgn
                  | True        = Just [(q, paramList (map snd l)) | l@((q, _) : _)  <- pGroups]
                  where pGroups = groupBy (\(q1, _) (q2, _) -> q1 == q2) params
                        paramList ps = "(" <> T.unwords (map (\p -> "(" <> showText p <> " " <> smtType (kindOf p) <> ")")  ps) <> ")"
+
+               restrictions = [concatMap (\(_, p) -> kindRestrictions (showText p) (kindOf p)) l | l <- groupBy (\(q1, _) (q2, _) -> q1 == q2) params]
 
                body tabAmnt
                  | null constTables

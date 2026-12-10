@@ -16,7 +16,7 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption) where
+module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions) where
 
 import Data.List  (intercalate, partition, nub, elemIndex)
 import Data.Maybe (listToMaybe, catMaybes)
@@ -1094,13 +1094,12 @@ declareName s t@(SBVType inputKS) mbCmnt = decl : restrict
                           [] -> error $ "SBV.declareName: Unexpected empty type for: " ++ T.unpack s
                           _  -> (init inputKS, last inputKS)
 
-        -- Does the kind KChar and KRational *not* occur in the kind anywhere?
-        charRatFree k = all notCharOrRat (expandKinds k)
+        -- Does the kind KChar and KRational *not* occur in the result anywhere?
+        noCharOrRat   = all notCharOrRat (expandKinds result)
            where notCharOrRat KChar     = False
                  notCharOrRat KRational = False
                  notCharOrRat _         = True
 
-        noCharOrRat   = charRatFree result
         needsQuant    = not $ null args
 
         resultVar | needsQuant = "result"
@@ -1128,10 +1127,16 @@ declareName s t@(SBVType inputKS) mbCmnt = decl : restrict
                                          :  [ "             " <> c | c <- xs]
                                          <> [ "        ))"]
 
-        constraints = walk 0 resultVar cstr result
-          where cstr KChar     nm = ["(= 1 (str.len " <> nm <> "))"]
-                cstr KRational nm = ["(< 0 (sbv.rat.denominator " <> nm <> "))"]
-                cstr _         _  = []
+        constraints = kindRestrictions resultVar result
+
+-- | The restrictions a value of the given kind has to satisfy, as SMTLib booleans, given the name of the value. The
+-- representation we use for characters (strings) and rationals (pairs of integers) admit values that are not valid,
+-- and these have to be ruled out wherever such a value is introduced: declarations and quantifiers.
+kindRestrictions :: Text -> Kind -> [Text]
+kindRestrictions nm0 = walk 0 nm0 cstr
+  where cstr KChar     nm = ["(= 1 (str.len " <> nm <> "))"]
+        cstr KRational nm = ["(< 0 (sbv.rat.denominator " <> nm <> "))"]
+        cstr _         _  = []
 
         mkAnd [] _context = []
         mkAnd [c] context = context c
@@ -1172,6 +1177,12 @@ declareName s t@(SBVType inputKS) mbCmnt = decl : restrict
         walk d nm f (KADT ty dict pureFS) = let fs = [(c, map (substituteADTVars ty dict) ks) | (c, ks) <- pureFS]
                                                 nmks  = [("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")", k) | (c, ks) <- fs, (i, k) <- zip [(1::Int)..] ks]
                                             in concatMap (\(n, k) -> walk (d+1) n f k) nmks
+
+        -- Does the kind KChar and KRational *not* occur in the kind anywhere?
+        charRatFree k = all notCharOrRat (expandKinds k)
+           where notCharOrRat KChar     = False
+                 notCharOrRat KRational = False
+                 notCharOrRat _         = True
 
 -----------------------------------------------------------------------------------------------
 -- Casts supported by SMTLib. (From: <https://smt-lib.org/theories-FloatingPoint.shtml>)

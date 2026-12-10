@@ -31,7 +31,8 @@ import Data.SBV.TP
 import Prelude hiding (length, null, enumFrom)
 
 import Data.SBV.List (length, null)
-import qualified Data.SBV.List as L ((++))
+import qualified Data.SBV.List as L ((++), singleton)
+import Data.SBV.Tuple ((^.), _1)
 
 import Control.Exception (try, throw, throwIO, Exception, ErrorCall(..), SomeException)
 import Control.Monad.Trans (liftIO)
@@ -76,6 +77,9 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_hypothesisLeak"      hypothesisLeak
    , exploit "tpSound_hypothesisInMeasure" hypothesisInMeasure
    , exploit "tpSound_appendNotGuarded"    appendNotGuarded
+   , exploit "tpSound_quantifiedRational"  quantifiedRational
+   , exploit "tpSound_quantifiedChar"      quantifiedChar
+   , exploit "tpSound_quantifiedNested"    quantifiedNested
    ]
 
 -- | Are all the elements of the list the same?
@@ -454,3 +458,16 @@ appendNotGuarded :: (SMTConfig -> SMTConfig) -> TP (Proof (Forall "n" Integer ->
 appendNotGuarded _ = lemma "negativeLength" (\(Forall n) -> length (grow n) .< 0) []
   where grow :: SInteger -> SList Integer
         grow = smtProductiveFunction "growTP" $ \n -> grow n L.++ [1]
+
+-- | Rationals are pairs of integers for the solver, with a positive denominator. Free variables were restricted
+-- accordingly, but quantified ones were not: With a zero denominator we get a value that is equal to everything.
+quantifiedRational :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "q" Rational -> SBool))
+quantifiedRational _ = lemma "oneIsTwo" (\(Exists q) -> q .== 1 .&& q .== 2) []
+
+-- | Same problem with characters, which are strings of length one for the solver.
+quantifiedChar :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "c" Char -> SBool))
+quantifiedChar _ = lemma "twoChars" (\(Exists c) -> length (L.singleton c) .== 2) []
+
+-- | Same, when the rational is inside another value.
+quantifiedNested :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "t" (Rational, Integer) -> SBool))
+quantifiedNested _ = lemma "nested" (\(Exists t) -> (t^._1) .== 1 .&& (t^._1) .== 2) []

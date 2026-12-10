@@ -28,6 +28,8 @@
         uninterpreted value, a defined function, or a value picked by `some`; a relation name
         (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations.
       - Weakest preconditions: Loop measures with a component that can go negative.
+      - Quantifiers: Quantified rationals with a zero denominator, and quantified characters
+        that are not a single character. (Free variables were already restricted.)
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
