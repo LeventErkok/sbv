@@ -82,6 +82,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_quantifiedChar"      quantifiedChar
    , exploit "tpSound_quantifiedNested"    quantifiedNested
    , exploit "tpSound_rationalAssumed"     rationalAssumed
+   , exploit "tpSound_hypothesisDisplay"   hypothesisDisplay
    , exploit "tpSound_axiomDirect"         axiomDirect
    , exploit "tpSound_axiomIndirect"       axiomIndirect
    ]
@@ -424,6 +425,21 @@ hypothesisLeak using = do
    case res of
      Left (Leak oops) -> horses oops
      Right _          -> error "hypothesisLeak: The induction hypothesis did not leak."
+
+-- | A leaked induction hypothesis cannot be used, as 'hypothesisLeak' shows. But it used to be displayed as
+-- @[Proven]@, with nothing to trust: Here, as a proof of falsehood.
+hypothesisDisplay :: (SMTConfig -> SMTConfig) -> TP (Proof SBool)
+hypothesisDisplay using = do
+   res <- liftIO $ try $ runTPWith (using z3)
+                       $ induct "bogus"
+                                (\(Forall @"xs" (_ :: SList Integer)) -> sFalse) $
+                                \ih (_, _) -> [] |- (throw (Leak ih) :: SBool)
+                                                 =: sTrue
+                                                 =: qed
+
+   case res of
+     Left (Leak oops) -> pure oops
+     Right _          -> error "hypothesisDisplay: The induction hypothesis did not leak."
 
 -- | Similar to 'hypothesisLeak', but without throwing anything: A measure helper is a proof script that SBV runs
 -- on its own, when it checks the termination of a function. So we define a function in the inductive step, with a

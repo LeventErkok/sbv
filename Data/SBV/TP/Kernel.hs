@@ -185,7 +185,7 @@ axiom nm p = do cfg <- getTPConfig
 -- context than the one the variable belongs to, i.e., outside of the induction it was created for, we reject it. Note
 -- that a hypothesis that mentions the variable is already unusable elsewhere. But it need not mention it.
 inductionHypothesis :: (SymVal v, Proposition a) => SBV v -> a -> Proof a
-inductionHypothesis v p = Proof $ ih { getObjProof = SBV $ SVal KBool $ Right $ cache tied }
+inductionHypothesis v p = Proof $ ih { uniqId = TPHypothesis, getObjProof = SBV $ SVal KBool $ Right $ cache tied }
   where Proof ih = internalAxiom "IH" p
 
         tied st = do SV _ (NodeId (ctx, _, _)) <- sbvToSV st v

@@ -469,7 +469,8 @@ finishTP cfg@SMTConfig{tpOptions = TPOptions{ribbonLength}} what (skip, mbT) ext
        mkTiming t = '[' : showTDiff t ++ "]"
 
 -- | Unique identifier for each proof.
-data TPUnique = TPInternal        -- IH's
+data TPUnique = TPInternal        -- Axioms of TP itself, such as the induction schemas
+              | TPHypothesis      -- An induction hypothesis: Only valid in the inductive step it is given to, and not a proven statement
               | TPSorry           -- sorry
               | TPQC              -- qc (quick-check)
               | TPNoTermCheck String -- a function we take on faith (smtFunctionNoTermination, smtProductiveFunction)
@@ -601,6 +602,7 @@ depsToTree shouldCompress visited xform (cnt, ProofTree top ds) = (nVisited, Nod
         -- Don't show internal axioms, not interesting
         interesting (ProofTree p _) = case uniqId p of
                                         TPInternal    -> False
+                                        TPHypothesis  -> False
                                         TPSorry       -> True
                                         TPQC          -> True
                                         TPNoTermCheck{} -> True
@@ -645,8 +647,9 @@ showProofTreeHTML compress mbCSS p = htmlTree mbCSS $ snd $ depsToTree compress 
 -- | Show instance for t'Proof'
 instance Typeable a => Show (Proof a) where
   show p@(Proof ProofObj{proofName = nm, isUserAxiom}) = '[' : tag ++ "] " ++ nm ++ " :: " ++ pretty (show (typeOf p))
-    where tag | isUserAxiom = "Axiom"
-              | True        = sh (rootOfTrust p)
+    where tag | isUserAxiom                         = "Axiom"
+              | uniqId (proofOf p) == TPHypothesis  = "Hypothesis"
+              | True                                = sh (rootOfTrust p)
 
           sh (RootOfTrust Nothing)   = "Proven"
           sh (RootOfTrust (Just ps)) = "Modulo: " ++ shortProofNames ps
@@ -770,6 +773,9 @@ rootOfTrust = rot True . proofOf
           where res = case curUniq of
                         TPUser {} | isUserAxiom -> RootOfTrust $ Just [p]
                         TPInternal    -> RootOfTrust Nothing
+                        TPHypothesis
+                          | atTop     -> RootOfTrust $ Just [p]   -- On its own, a hypothesis is not a proof
+                          | True      -> RootOfTrust Nothing      -- As a dependency, it was discharged by the induction
                         TPQC          -> RootOfTrust $ Just [quickCheckProof]
                         TPSorry       -> RootOfTrust $ Just [sorry]
                         TPNoTermCheck{} -> RootOfTrust $ Just [p]
@@ -804,8 +810,10 @@ printLemmaResult cfg verboseFlag nm deps cached aka = do
 -- | Calculate the modulo string for dependencies
 concludeModulo :: [ProofObj] -> String
 concludeModulo by = case foldMap (rootOfTrust . Proof) by of
-                      RootOfTrust (Just ps) | notAxioms@(_:_) <- filter (not . isUserAxiom) ps -> " [Modulo: " ++ shortProofNames notAxioms ++ "]"
-                      _                                                                        -> ""
+                      RootOfTrust (Just ps) | rest@(_:_) <- filter (not . assumed) ps -> " [Modulo: " ++ shortProofNames rest ++ "]"
+                      _                                                               -> ""
+  where -- Axioms and induction hypotheses are what the user is working with, we don't repeat them at each step
+        assumed ProofObj{isUserAxiom, uniqId} = isUserAxiom || uniqId == TPHypothesis
 
 -- | Make TP proofs quiet. Note that this setting will be effective with the
 -- call to 'runTP'\/'runTPWith', i.e., if you change the solver in a call to 'Data.SBV.TP.lemmaWith'\/'Data.SBV.TP.theoremWith', we
