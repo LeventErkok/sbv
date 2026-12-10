@@ -1,0 +1,8 @@
+Axiom: bad1
+Axiom: bad2
+Lemma: oneIsTwo      Q.E.D.
+Lemma: oneIsThree    Q.E.D.
+Lemma: twoIsThree    Q.E.D.
+
+NOT TRUSTED:
+[Modulo: Axioms bad1, bad2] twoIsThree :: Bool

@@ -13,7 +13,8 @@
 
       - TP: Different functions sharing a name in a `runTP` call; `recall` of a proposition
         that differs from the proven one only in types; proofs of the dry run and induction
-        hypotheses used outside of where they belong.
+        hypotheses used outside of where they belong. Proofs that rely on user axioms are now
+        marked `[Modulo: Axioms a, b]` instead of `[Proven]`, and `rootOfTrust` reports them.
       - Termination: Measures, contracts, and measure helpers that refer to the function they
         are for, or rely on anything unchecked (`smtFunctionNoTermination`, `sorry`, quick-check);
         contracts that only hold if assumed for all recursive calls; shared recursive calls that

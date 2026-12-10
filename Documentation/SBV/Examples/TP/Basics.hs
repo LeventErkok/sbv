@@ -341,7 +341,7 @@ badMeasure = do
 -- Lemma: axiomsCanBeInconsistent
 --   Step: 1 (bad @ (n |-> 0 :: SInteger))    Q.E.D.
 --   Result:                                  Q.E.D.
--- [Proven] axiomsCanBeInconsistent :: Bool
+-- [Modulo: Axiom bad] axiomsCanBeInconsistent :: Bool
 axiomsAreDangerous :: IO (Proof SBool)
 axiomsAreDangerous = runTP $ do
 

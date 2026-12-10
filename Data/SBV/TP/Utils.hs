@@ -519,15 +519,23 @@ nubByUniqId = go Set.empty
 -- | Nicely format a bunch of proof-names, shortened and uniquified. Note that if we get a dependency
 -- via multiple routes, they can get different uniqid's; so we do a bit of compression here.
 shortProofNames :: [ProofObj] -> String
-shortProofNames ps = intercalate ", " $ map merge (compress (sort (map shortProofName others))) ++ infiniteNote
- where compress []     = []
+shortProofNames ps = intercalate "; " $ filter (not . null) [axiomNote, intercalate ", " (map merge (compress (sort (map shortProofName others))) ++ infiniteNote)]
+ where -- Axioms the user asserted are reported together, up front: "Axiom a", "Axioms a, b"
+       (axioms, rest) = partition isUserAxiom (nubByUniqId ps)
+
+       axiomNote = case nub (sort (map shortProofName axioms)) of
+                     []  -> ""
+                     [a] -> "Axiom " ++ a
+                     as  -> "Axioms " ++ intercalate ", " as
+
+       compress []     = []
        compress (a:as) = case span (a ==) as of
                            (same, other) -> (a, length same + 1) : compress other
        merge (n, 1) = n
        merge (n, x) = n ++ " (x" ++ show x ++ ")"
 
        -- Functions that are infinite are reported together: "f is infinite", "f and g are infinite", "f, g, and h are infinite"
-       (infinites, others) = partition (isJust . infiniteFunction) (nubByUniqId ps)
+       (infinites, others) = partition (isJust . infiniteFunction) rest
 
        infiniteFunction ProofObj{uniqId = TPNoTermCheck what} = stripSuffix " is infinite" what
        infiniteFunction _                                     = Nothing
@@ -636,8 +644,11 @@ showProofTreeHTML compress mbCSS p = htmlTree mbCSS $ snd $ depsToTree compress 
 
 -- | Show instance for t'Proof'
 instance Typeable a => Show (Proof a) where
-  show p@(Proof ProofObj{proofName = nm}) = '[' : sh (rootOfTrust p) ++ "] " ++ nm ++ " :: " ++ pretty (show (typeOf p))
-    where sh (RootOfTrust Nothing)   = "Proven"
+  show p@(Proof ProofObj{proofName = nm, isUserAxiom}) = '[' : tag ++ "] " ++ nm ++ " :: " ++ pretty (show (typeOf p))
+    where tag | isUserAxiom = "Axiom"
+              | True        = sh (rootOfTrust p)
+
+          sh (RootOfTrust Nothing)   = "Proven"
           sh (RootOfTrust (Just ps)) = "Modulo: " ++ shortProofNames ps
 
           -- More mathematical notation for types.
@@ -751,11 +762,13 @@ uncheckedProofs tpSt st = do
    pure $ map noTermCheckProof fns
 
 -- | Calculate the root of trust. The returned list of proofs, if any, will need to be sorry and quickcheck free to
--- have the given proof to be sorry-free.
+-- have the given proof to be sorry-free. Axioms asserted by the user are part of the result: A proof that uses them
+-- is only as good as those axioms are.
 rootOfTrust :: Proof a -> RootOfTrust
 rootOfTrust = rot True . proofOf
-  where rot atTop p@ProofObj{uniqId = curUniq, dependencies} = compress res
+  where rot atTop p@ProofObj{uniqId = curUniq, dependencies, isUserAxiom} = compress res
           where res = case curUniq of
+                        TPUser {} | isUserAxiom -> RootOfTrust $ Just [p]
                         TPInternal    -> RootOfTrust Nothing
                         TPQC          -> RootOfTrust $ Just [quickCheckProof]
                         TPSorry       -> RootOfTrust $ Just [sorry]
@@ -791,8 +804,8 @@ printLemmaResult cfg verboseFlag nm deps cached aka = do
 -- | Calculate the modulo string for dependencies
 concludeModulo :: [ProofObj] -> String
 concludeModulo by = case foldMap (rootOfTrust . Proof) by of
-                      RootOfTrust Nothing   -> ""
-                      RootOfTrust (Just ps) -> " [Modulo: " ++ shortProofNames ps ++ "]"
+                      RootOfTrust (Just ps) | notAxioms@(_:_) <- filter (not . isUserAxiom) ps -> " [Modulo: " ++ shortProofNames notAxioms ++ "]"
+                      _                                                                        -> ""
 
 -- | Make TP proofs quiet. Note that this setting will be effective with the
 -- call to 'runTP'\/'runTPWith', i.e., if you change the solver in a call to 'Data.SBV.TP.lemmaWith'\/'Data.SBV.TP.theoremWith', we
@@ -851,8 +864,8 @@ runMeasureHelperProof :: forall a. (QuantifiedBool a, Typeable a) => String -> S
 runMeasureHelperProof what cfg tp = do
   proof <- runTPWith (tpQuiet True cfg) tp
   case rootOfTrust proof of
-    RootOfTrust Nothing   -> pure ()
-    RootOfTrust (Just ps) -> error $ unlines [ ""
+    RootOfTrust (Just ps) | not (all isUserAxiom ps)
+                          -> error $ unlines [ ""
                                              , "*** Data.SBV." ++ what ++ ": Measure helper is not fully proven."
                                              , "***"
                                              , "***   Helper   : " ++ proofName (proofOf proof)
@@ -861,6 +874,7 @@ runMeasureHelperProof what cfg tp = do
                                              , "*** A measure helper is used as an axiom while establishing termination,"
                                              , "*** hence its proof cannot depend on unproven assumptions."
                                              ]
+    _                     -> pure ()
   case fromDynamic @a (getProp (proofOf proof)) of
     Just prop -> pure (quantifiedBool prop)
     Nothing   -> error $ "Data.SBV." ++ what ++ ": impossible type mismatch in measure helper"

@@ -82,6 +82,8 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_quantifiedChar"      quantifiedChar
    , exploit "tpSound_quantifiedNested"    quantifiedNested
    , exploit "tpSound_rationalAssumed"     rationalAssumed
+   , exploit "tpSound_axiomDirect"         axiomDirect
+   , exploit "tpSound_axiomIndirect"       axiomIndirect
    ]
 
 -- | Are all the elements of the list the same?
@@ -481,3 +483,21 @@ rationalAssumed :: (SMTConfig -> SMTConfig) -> TP (Proof SBool)
 rationalAssumed using = lemmaWith (using z3{solverSetOptions = [SetTimeOut 2000]}) "cIsRational" (sRationalToSReal (sRealToSRational c) .== c) []
   where c :: SReal
         c = uninterpret "c"
+
+-- | An axiom is accepted as is, so one can prove anything with a bad one. That is by design, but the result
+-- used to be shown as @[Proven]@, with nothing to tell that it rests on something we did not check.
+axiomDirect :: (SMTConfig -> SMTConfig) -> TP (Proof SBool)
+axiomDirect _ = do
+   bad <- axiom "bad" (\(Forall @"x" (x :: SInteger)) -> x .== x + 1)
+   lemma "oneIsTwo" ((1 :: SInteger) .== 2) [proofOf bad]
+
+-- | Same, where the axioms are used by lemmas that the final result depends on.
+axiomIndirect :: (SMTConfig -> SMTConfig) -> TP (Proof SBool)
+axiomIndirect _ = do
+   bad1 <- axiom "bad1" (\(Forall @"x" (x :: SInteger)) -> x .== x + 1)
+   bad2 <- axiom "bad2" (\(Forall @"x" (x :: SInteger)) -> x .== x + 2)
+
+   oneIsTwo   <- lemma "oneIsTwo"   ((1 :: SInteger) .== 2) [proofOf bad1]
+   oneIsThree <- lemma "oneIsThree" ((1 :: SInteger) .== 3) [proofOf bad2]
+
+   lemma "twoIsThree" ((2 :: SInteger) .== 3) [proofOf oneIsTwo, proofOf oneIsThree]

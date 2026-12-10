@@ -1,0 +1,5 @@
+Axiom: bad
+Lemma: oneIsTwo     Q.E.D.
+
+NOT TRUSTED:
+[Modulo: Axiom bad] oneIsTwo :: Bool

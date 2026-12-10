@@ -121,232 +121,232 @@ instance BooleanAlgebra SStroke where
 ﬧﬧ :: BooleanAlgebra a => a -> a
 ﬧﬧ = ﬧ . ﬧ
 
--- | First Sheffer axiom: @ﬧﬧa == a@
+-- | First Sheffer axiom, involution: @ﬧﬧa == a@
 sheffer1 :: TP (Proof (Forall "a" Stroke -> SBool))
-sheffer1 = axiom "ﬧﬧa == a" $ \(Forall a) -> ﬧﬧ a .== a
+sheffer1 = axiom "inv" $ \(Forall a) -> ﬧﬧ a .== a
 
--- | Second Sheffer axiom: @a ⏐ (b ⏐ ﬧb) == ﬧa@
+-- | Second Sheffer axiom, complement: @a ⏐ (b ⏐ ﬧb) == ﬧa@
 sheffer2 :: TP (Proof (Forall "a" Stroke -> Forall "b" Stroke -> SBool))
-sheffer2 = axiom "a ⏐ (b ⏐ ﬧb) == ﬧa" $ \(Forall a) (Forall b) -> a ⏐ (b ⏐ ﬧ b) .== ﬧ a
+sheffer2 = axiom "comp" $ \(Forall a) (Forall b) -> a ⏐ (b ⏐ ﬧ b) .== ﬧ a
 
--- | Third Sheffer axiom: @ﬧ(a ⏐ (b ⏐ c)) == (ﬧb ⏐ a) ⏐ (ﬧc ⏐ a)@
+-- | Third Sheffer axiom, distributivity: @ﬧ(a ⏐ (b ⏐ c)) == (ﬧb ⏐ a) ⏐ (ﬧc ⏐ a)@
 sheffer3 :: TP (Proof (Forall "a" Stroke -> Forall "b" Stroke -> Forall "c" Stroke -> SBool))
-sheffer3 = axiom "ﬧ(a ⏐ (b ⏐ c)) == (ﬧb ⏐ a) ⏐ (ﬧc ⏐ a)" $ \(Forall a) (Forall b) (Forall c) -> ﬧ(a ⏐ (b ⏐ c)) .== (ﬧ b ⏐ a) ⏐ (ﬧ c ⏐ a)
+sheffer3 = axiom "dist" $ \(Forall a) (Forall b) (Forall c) -> ﬧ(a ⏐ (b ⏐ c)) .== (ﬧ b ⏐ a) ⏐ (ﬧ c ⏐ a)
 
 -- * Sheffer's stroke defines a boolean algebra
 
 -- | Prove that Sheffer stroke axioms imply it is a boolean algebra. We have:
 --
 -- >>> shefferBooleanAlgebra
--- Axiom: ﬧﬧa == a
--- Axiom: a ⏐ (b ⏐ ﬧb) == ﬧa
--- Axiom: ﬧ(a ⏐ (b ⏐ c)) == (ﬧb ⏐ a) ⏐ (ﬧc ⏐ a)
+-- Axiom: inv
+-- Axiom: comp
+-- Axiom: dist
 -- Lemma: a | b = b | a
---   Step: 1 (ﬧﬧa == a)                                 Q.E.D.
---   Step: 2 (ﬧﬧa == a)                                 Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4 (ﬧ(a ⏐ (b ⏐ c)) == (ﬧb ⏐ a) ⏐ (ﬧc ⏐ a))    Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6 (ﬧﬧa == a)                                 Q.E.D.
---   Step: 7 (ﬧﬧa == a)                                 Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1 (inv)                              Q.E.D.
+--   Step: 2 (inv)                              Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4 (dist)                             Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6 (inv)                              Q.E.D.
+--   Step: 7 (inv)                              Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a | a′ = b | b′
---   Step: 1 (ﬧﬧa == a)                                 Q.E.D.
---   Step: 2 (a ⏐ (b ⏐ ﬧb) == ﬧa)                       Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4 (a ⏐ (b ⏐ ﬧb) == ﬧa)                       Q.E.D.
---   Step: 5 (ﬧﬧa == a)                                 Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: a ⊔ b = b ⊔ a                                 Q.E.D.
--- Lemma: a ⊓ b = b ⊓ a                                 Q.E.D.
--- Lemma: a ⊔ ⲳ = a                                     Q.E.D.
--- Lemma: a ⊓ т = a                                     Q.E.D.
--- Lemma: a ⊔ (b ⊓ c) = (a ⊔ b) ⊓ (a ⊔ c)               Q.E.D.
--- Lemma: a ⊓ (b ⊔ c) = (a ⊓ b) ⊔ (a ⊓ c)               Q.E.D.
--- Lemma: a ⊔ aᶜ = т                                    Q.E.D.
--- Lemma: a ⊓ aᶜ = ⲳ                                    Q.E.D.
+--   Step: 1 (inv)                              Q.E.D.
+--   Step: 2 (comp)                             Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4 (comp)                             Q.E.D.
+--   Step: 5 (inv)                              Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: a ⊔ b = b ⊔ a                         Q.E.D.
+-- Lemma: a ⊓ b = b ⊓ a                         Q.E.D.
+-- Lemma: a ⊔ ⲳ = a                             Q.E.D.
+-- Lemma: a ⊓ т = a                             Q.E.D.
+-- Lemma: a ⊔ (b ⊓ c) = (a ⊔ b) ⊓ (a ⊔ c)       Q.E.D.
+-- Lemma: a ⊓ (b ⊔ c) = (a ⊓ b) ⊔ (a ⊓ c)       Q.E.D.
+-- Lemma: a ⊔ aᶜ = т                            Q.E.D.
+-- Lemma: a ⊓ aᶜ = ⲳ                            Q.E.D.
 -- Lemma: a ⊔ т = т
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ⊓ ⲳ = ⲳ
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ⊔ (a ⊓ b) = a
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ⊓ (a ⊔ b) = a
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ⊓ a = a
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ⊔ a' = т → a ⊓ a' = ⲳ → a' = aᶜ
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Step: 7                                            Q.E.D.
---   Step: 8                                            Q.E.D.
---   Step: 9                                            Q.E.D.
---   Step: 10                                           Q.E.D.
---   Step: 11                                           Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: aᶜᶜ = a                                       Q.E.D.
--- Lemma: aᶜ = bᶜ → a = b                               Q.E.D.
--- Lemma: a ⊔ bᶜ = т → a ⊓ bᶜ = ⲳ → a = b               Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Step: 7                                    Q.E.D.
+--   Step: 8                                    Q.E.D.
+--   Step: 9                                    Q.E.D.
+--   Step: 10                                   Q.E.D.
+--   Step: 11                                   Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: aᶜᶜ = a                               Q.E.D.
+-- Lemma: aᶜ = bᶜ → a = b                       Q.E.D.
+-- Lemma: a ⊔ bᶜ = т → a ⊓ bᶜ = ⲳ → a = b       Q.E.D.
 -- Lemma: a ⊔ (aᶜ ⊔ b) = т
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ⊓ (aᶜ ⊓ b) = ⲳ
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: (a ⊔ b)ᶜ = aᶜ ⊓ bᶜ                            Q.E.D.
--- Lemma: (a ⨅ b)ᶜ = aᶜ ⨆ bᶜ                            Q.E.D.
--- Lemma: (a ⊔ (b ⊔ c)) ⊔ aᶜ = т                        Q.E.D.
--- Lemma: b ⊓ (a ⊔ (b ⊔ c)) = b                         Q.E.D.
--- Lemma: b ⊔ (a ⊓ (b ⊓ c)) = b                         Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: (a ⊔ b)ᶜ = aᶜ ⊓ bᶜ                    Q.E.D.
+-- Lemma: (a ⨅ b)ᶜ = aᶜ ⨆ bᶜ                    Q.E.D.
+-- Lemma: (a ⊔ (b ⊔ c)) ⊔ aᶜ = т                Q.E.D.
+-- Lemma: b ⊓ (a ⊔ (b ⊔ c)) = b                 Q.E.D.
+-- Lemma: b ⊔ (a ⊓ (b ⊓ c)) = b                 Q.E.D.
 -- Lemma: (a ⊔ (b ⊔ c)) ⊔ bᶜ = т
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Step: 7                                            Q.E.D.
---   Step: 8                                            Q.E.D.
---   Step: 9                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: (a ⊔ (b ⊔ c)) ⊔ cᶜ = т                        Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Step: 7                                    Q.E.D.
+--   Step: 8                                    Q.E.D.
+--   Step: 9                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: (a ⊔ (b ⊔ c)) ⊔ cᶜ = т                Q.E.D.
 -- Lemma: (a ⊔ b ⊔ c)ᶜ ⊓ a = ⲳ
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Step: 7                                            Q.E.D.
---   Step: 8                                            Q.E.D.
---   Step: 9                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: (a ⊔ b ⊔ c)ᶜ ⊓ b = ⲳ                          Q.E.D.
--- Lemma: (a ⊔ b ⊔ c)ᶜ ⊓ c = ⲳ                          Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Step: 7                                    Q.E.D.
+--   Step: 8                                    Q.E.D.
+--   Step: 9                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: (a ⊔ b ⊔ c)ᶜ ⊓ b = ⲳ                  Q.E.D.
+-- Lemma: (a ⊔ b ⊔ c)ᶜ ⊓ c = ⲳ                  Q.E.D.
 -- Lemma: (a ⊔ (b ⊔ c)) ⊔ ((a ⊔ b) ⊔ c)ᶜ = т
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Step: 7                                            Q.E.D.
---   Step: 8                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Step: 7                                    Q.E.D.
+--   Step: 8                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: (a ⊔ (b ⊔ c)) ⊓ ((a ⊔ b) ⊔ c)ᶜ = ⲳ
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Step: 5                                            Q.E.D.
---   Step: 6                                            Q.E.D.
---   Step: 7                                            Q.E.D.
---   Step: 8                                            Q.E.D.
---   Step: 9                                            Q.E.D.
---   Step: 10                                           Q.E.D.
---   Step: 11                                           Q.E.D.
---   Step: 12                                           Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: a ⊔ (b ⊔ c) = (a ⊔ b) ⊔ c                     Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Step: 5                                    Q.E.D.
+--   Step: 6                                    Q.E.D.
+--   Step: 7                                    Q.E.D.
+--   Step: 8                                    Q.E.D.
+--   Step: 9                                    Q.E.D.
+--   Step: 10                                   Q.E.D.
+--   Step: 11                                   Q.E.D.
+--   Step: 12                                   Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: a ⊔ (b ⊔ c) = (a ⊔ b) ⊔ c             Q.E.D.
 -- Lemma: a ⊓ (b ⊓ c) = (a ⊓ b) ⊓ c
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: a ≤ b → b ≤ a → a = b
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: a ≤ a                                         Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: a ≤ a                                 Q.E.D.
 -- Lemma: a ≤ b → b ≤ c → a ≤ c
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Step: 4                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: a < b ↔ a ≤ b ∧ ¬b ≤ a                        Q.E.D.
--- Lemma: a ≤ a ⊔ b                                     Q.E.D.
--- Lemma: b ≤ a ⊔ b                                     Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Step: 4                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: a < b ↔ a ≤ b ∧ ¬b ≤ a                Q.E.D.
+-- Lemma: a ≤ a ⊔ b                             Q.E.D.
+-- Lemma: b ≤ a ⊔ b                             Q.E.D.
 -- Lemma: a ≤ c → b ≤ c → a ⊔ b ≤ c
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: a ⊓ b ≤ a                                     Q.E.D.
--- Lemma: a ⊓ b ≤ b                                     Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: a ⊓ b ≤ a                             Q.E.D.
+-- Lemma: a ⊓ b ≤ b                             Q.E.D.
 -- Lemma: a ≤ b → a ≤ c → a ≤ b ⊓ c
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: (x ⊔ y) ⊓ (x ⊔ z) ≤ x ⊔ y ⊓ z                 Q.E.D.
--- Lemma: x ⊓ xᶜ ≤ ⊥                                    Q.E.D.
--- Lemma: ⊤ ≤ x ⊔ xᶜ                                    Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: (x ⊔ y) ⊓ (x ⊔ z) ≤ x ⊔ y ⊓ z         Q.E.D.
+-- Lemma: x ⊓ xᶜ ≤ ⊥                            Q.E.D.
+-- Lemma: ⊤ ≤ x ⊔ xᶜ                            Q.E.D.
 -- Lemma: a ≤ ⊤
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Step: 3                                            Q.E.D.
---   Result:                                            Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Step: 3                                    Q.E.D.
+--   Result:                                    Q.E.D.
 -- Lemma: ⊥ ≤ a
---   Step: 1                                            Q.E.D.
---   Step: 2                                            Q.E.D.
---   Result:                                            Q.E.D.
--- Lemma: x \ y = x ⊓ yᶜ                                Q.E.D.
--- Lemma: x ⇨ y = y ⊔ xᶜ                                Q.E.D.
+--   Step: 1                                    Q.E.D.
+--   Step: 2                                    Q.E.D.
+--   Result:                                    Q.E.D.
+-- Lemma: x \ y = x ⊓ yᶜ                        Q.E.D.
+-- Lemma: x ⇨ y = y ⊔ xᶜ                        Q.E.D.
 -- BooleanAlgebraProof {
---   le_refl         : [Proven] a ≤ a :: Ɐa ∷ Stroke → Bool
---   le_trans        : [Proven] a ≤ b → b ≤ c → a ≤ c :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Ɐc ∷ Stroke → Bool
---   lt_iff_le_not_le: [Proven] a < b ↔ a ≤ b ∧ ¬b ≤ a :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
---   le_antisymm     : [Proven] a ≤ b → b ≤ a → a = b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
---   le_sup_left     : [Proven] a ≤ a ⊔ b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
---   le_sup_right    : [Proven] b ≤ a ⊔ b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
---   sup_le          : [Proven] a ≤ c → b ≤ c → a ⊔ b ≤ c :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Ɐc ∷ Stroke → Bool
---   inf_le_left     : [Proven] a ⊓ b ≤ a :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
---   inf_le_right    : [Proven] a ⊓ b ≤ b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
---   le_inf          : [Proven] a ≤ b → a ≤ c → a ≤ b ⊓ c :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Ɐc ∷ Stroke → Bool
---   le_sup_inf      : [Proven] (x ⊔ y) ⊓ (x ⊔ z) ≤ x ⊔ y ⊓ z :: Ɐx ∷ Stroke → Ɐy ∷ Stroke → Ɐz ∷ Stroke → Bool
---   inf_compl_le_bot: [Proven] x ⊓ xᶜ ≤ ⊥ :: Ɐx ∷ Stroke → Bool
---   top_le_sup_compl: [Proven] ⊤ ≤ x ⊔ xᶜ :: Ɐx ∷ Stroke → Bool
---   le_top          : [Proven] a ≤ ⊤ :: Ɐa ∷ Stroke → Bool
---   bot_le          : [Proven] ⊥ ≤ a :: Ɐa ∷ Stroke → Bool
+--   le_refl         : [Modulo: Axioms comp, dist, inv] a ≤ a :: Ɐa ∷ Stroke → Bool
+--   le_trans        : [Modulo: Axioms comp, dist, inv] a ≤ b → b ≤ c → a ≤ c :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Ɐc ∷ Stroke → Bool
+--   lt_iff_le_not_le: [Modulo: Axiom dist] a < b ↔ a ≤ b ∧ ¬b ≤ a :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
+--   le_antisymm     : [Modulo: Axioms dist, inv] a ≤ b → b ≤ a → a = b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
+--   le_sup_left     : [Modulo: Axioms comp, dist, inv] a ≤ a ⊔ b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
+--   le_sup_right    : [Modulo: Axioms comp, dist, inv] b ≤ a ⊔ b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
+--   sup_le          : [Modulo: Axioms dist, inv] a ≤ c → b ≤ c → a ⊔ b ≤ c :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Ɐc ∷ Stroke → Bool
+--   inf_le_left     : [Modulo: Axioms comp, dist, inv] a ⊓ b ≤ a :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
+--   inf_le_right    : [Modulo: Axioms comp, dist, inv] a ⊓ b ≤ b :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Bool
+--   le_inf          : [Modulo: Axioms comp, dist, inv] a ≤ b → a ≤ c → a ≤ b ⊓ c :: Ɐa ∷ Stroke → Ɐb ∷ Stroke → Ɐc ∷ Stroke → Bool
+--   le_sup_inf      : [Modulo: Axioms comp, dist, inv] (x ⊔ y) ⊓ (x ⊔ z) ≤ x ⊔ y ⊓ z :: Ɐx ∷ Stroke → Ɐy ∷ Stroke → Ɐz ∷ Stroke → Bool
+--   inf_compl_le_bot: [Modulo: Axioms comp, dist, inv] x ⊓ xᶜ ≤ ⊥ :: Ɐx ∷ Stroke → Bool
+--   top_le_sup_compl: [Modulo: Axioms comp, dist, inv] ⊤ ≤ x ⊔ xᶜ :: Ɐx ∷ Stroke → Bool
+--   le_top          : [Modulo: Axioms comp, dist, inv] a ≤ ⊤ :: Ɐa ∷ Stroke → Bool
+--   bot_le          : [Modulo: Axioms comp, dist, inv] ⊥ ≤ a :: Ɐa ∷ Stroke → Bool
 --   sdiff_eq        : [Proven] x \ y = x ⊓ yᶜ :: Ɐx ∷ Stroke → Ɐy ∷ Stroke → Bool
 --   himp_eq         : [Proven] x ⇨ y = y ⊔ xᶜ :: Ɐx ∷ Stroke → Ɐy ∷ Stroke → Bool
 -- }
