@@ -316,6 +316,10 @@ checkSatAssumingHelper getAssumptions sBools = do
 
         assumptions <- inNewContext mkAssumption
 
+        -- Make sure no infinite value is in play. We check this without the assumptions, which is stricter than
+        -- necessary. Note that we must do this after the assumptions are processed, as they can refer to such values.
+        checkInfiniteCases
+
         let (origNames, declss, proxyMap) = unzip3 assumptions
 
         let cmd = "(check-sat-assuming (" <> T.pack (unwords (map fst proxyMap)) <> "))"

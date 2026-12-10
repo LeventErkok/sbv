@@ -454,13 +454,7 @@ mkADT adtKind typeName params cstrs = do
 
                            enumFrom n = SL.map SL.toEnum (SL.enumFromTo (SL.fromEnum n) (genericLength $universe - 1))
 
-                           enumFromThen = smtFunction ("EnumSymbolic." ++ TH.nameBase typeName ++ ".enumFromThen") $ \n1 n2 ->
-                                                      let i_n1, i_n2 :: SInteger
-                                                          i_n1 = SL.fromEnum n1
-                                                          i_n2 = SL.fromEnum n2
-                                                      in SL.map SL.toEnum (ite (i_n2 .>= i_n1)
-                                                                               (SL.enumFromThenTo i_n1 i_n2 (genericLength $universe - 1))
-                                                                               (SL.enumFromThenTo i_n1 i_n2 0))
+                           enumFromThen n1 n2 = SL.enumFromThenBounded SL.toEnum (SL.fromEnum n1) (SL.fromEnum n2) 0 (genericLength $universe - 1)
 
                            enumFromTo     n m   = SL.map SL.toEnum (SL.enumFromTo     (SL.fromEnum n) (SL.fromEnum m))
 

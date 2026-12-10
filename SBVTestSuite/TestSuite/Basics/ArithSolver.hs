@@ -1045,42 +1045,42 @@ realRatConvs = [ testCase "realConv1" $ assertIsThm $ respectsLe sRealToSInteger
 genEnums :: [TestTree]
 genEnums =
     -- Only bounded for from, otherwise infinite (or too big for chars)
-    [mkTest1 "from"       s     (from [s..    ] s) | s <- univ @(WordN 4)]
- ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- univ @(IntN  4)]
- ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- univ @Day]
- ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- w8s]
- ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- i8s]
+    [mkTest1 "from"       s     (from [s..    ] s) | s <- w4s ]
+ ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- i4s ]
+ ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- days]
+ ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- w8s ]
+ ++ [mkTest1 "from"       s     (from [s..    ] s) | s <- i8s ]
 
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- univ @(WordN 4), t <- univ @(WordN 4)]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- univ @(IntN  4), t <- univ @(IntN  4)]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- univ @Day      , t <- univ @Day      ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- w8s            , t <- w8s            ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- i8s            , t <- i8s            ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- ints           , t <- ints           ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- floats         , t <- floats         ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- doubles        , t <- doubles        ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- fps            , t <- fps            ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- lcs            , t <- lcs            ]
- ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- rrs            , t <- rrs            ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- w4s    , t <- w4s    ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- i4s    , t <- i4s    ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- days   , t <- days   ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- w8s    , t <- w8s    ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- i8s    , t <- i8s    ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- ints   , t <- ints   ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- floats , t <- floats ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- doubles, t <- doubles]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- fps    , t <- fps    ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- lcs    , t <- lcs    ]
+ ++ [mkTest2 "fromTo"     s t   (fromTo [s..t   ] s t) | s <- rrs    , t <- rrs    ]
 
     -- Only bounded for fromThen, otherwise infinite (or too big for chars)
- ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- univ @(WordN 4), t <- univ @(WordN 4), s /= t]
- ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- univ @(IntN  4), t <- univ @(IntN  4), s /= t]
- ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- univ @Day      , t <- univ @Day      , s /= t]
- ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- w8s            , t <- w8s            , s /= t]
- ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- i8s            , t <- i8s            , s /= t]
+ ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- w4s , t <- w4s , s /= t]
+ ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- i4s , t <- i4s , s /= t]
+ ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- days, t <- days, s /= t]
+ ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- w8s , t <- w8s , s /= t]
+ ++ [mkTest2 "fromThen"   s t   (fromThen [s, t.. ] s t) | s <- i8s , t <- i8s , s /= t]
 
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- univ @(WordN 4), t <- univ @(WordN 4), s /= t, u <- univ @(WordN 4)]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- univ @(IntN  4), t <- univ @(IntN  4), s /= t, u <- univ @(IntN  4)]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- univ @Day      , t <- univ @Day      , s /= t, u <- univ @Day      ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- w8s            , t <- w8s            , s /= t, u <- w8s            ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- i8s            , t <- i8s            , s /= t, u <- i8s            ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- ints           , t <- ints           , s /= t, u <- ints           ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- floats         , t <- floats         , s /= t, u <- floats         ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- doubles        , t <- doubles        , s /= t, u <- doubles        ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- fps            , t <- fps            , s /= t, u <- fps            ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- lcs            , t <- lcs            , s /= t, u <- lcs            ]
- ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- rrs            , t <- rrs            , s /= t, u <- rrs            ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- w4s    , t <- w4s    , s /= t, u <- w4s    ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- i4s    , t <- i4s    , s /= t, u <- i4s    ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- days   , t <- days   , s /= t, u <- days   ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- w8s    , t <- w8s    , s /= t, u <- w8s    ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- i8s    , t <- i8s    , s /= t, u <- i8s    ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- ints   , t <- ints   , s /= t, u <- ints   ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- floats , t <- floats , s /= t, u <- floats ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- doubles, t <- doubles, s /= t, u <- doubles]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- fps    , t <- fps    , s /= t, u <- fps    ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- lcs    , t <- lcs    , s /= t, u <- lcs    ]
+ ++ [mkTest3 "fromThenTo" s t u (fromThenTo [s, t..u] s t u) | s <- rrs    , t <- rrs    , s /= t, u <- rrs    ]
 
   where mkTest1 pre a     = testCase ("sEnum_" ++ pre ++ "_|" ++ show (kindOf a) ++ "|_" ++ show a)
         mkTest2 pre a b   = testCase ("sEnum_" ++ pre ++ "_|" ++ show (kindOf a) ++ "|_" ++ show (a, b))
@@ -1122,11 +1122,21 @@ genEnums =
 
                                    pure $ [sEnum|sa1, sa2 .. sa3|] .== literal cr
 
-        univ :: (Enum n, Bounded n) => [n]
-        univ = [minBound .. maxBound]
+        -- We go over all pairs and triples of these values, so we keep them few. Each set has the
+        -- extremes, neighbors (step 1), and values that are further apart (bigger steps that divide
+        -- the range unevenly), in both directions; giving us empty, singleton, and longer results,
+        -- stopping at and short of the limit, or at the bounds of the type.
+        w4s :: [WordN 4]
+        w4s = [0, 1, 3, 8, 14, 15]
+
+        i4s :: [IntN 4]
+        i4s = [-8, -7, -1, 0, 2, 7]
+
+        days :: [Day]
+        days = [Mon, Tue, Thu, Sat, Sun]
 
         ints :: [Integer]
-        ints = [-3 .. 3]
+        ints = [-3, -1, 0, 1, 3]
 
         -- Floats create too big a problem for z3, even though we have ground terms. So, skip
         floats :: [Float]
@@ -1151,7 +1161,7 @@ genEnums =
 
         -- don't add min/max bounds here. causes too big lists.
         lcs :: [Char]
-        lcs = map C.chr [5, 10, 30, 40, 41, 42, 43, 90, 100]
+        lcs = map C.chr [5, 10, 40, 41, 100]
 
 -- Quiet GHC about unused enum elts
 _unused :: SDay

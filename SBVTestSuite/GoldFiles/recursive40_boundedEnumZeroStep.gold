@@ -1,0 +1,17 @@
+
+EXCEPTION:
+
+*** Data.SBV: An enumeration might be infinite:
+***
+***   [x, y ..]
+***
+*** The list [x, y .. z] is infinite when the step is zero (i.e., x == y)
+*** and x <= z. Likewise for [x, y ..] over a bounded type, when x == y.
+*** SBV can only work with finite lists, and it could not rule this
+*** case out.
+***
+*** Make sure the step cannot be zero, by adding a constraint (e.g., constrain $ x ./= y),
+*** or by using a constant step. Note that only the constraints are considered, not
+*** the property itself: An implication will not do. Alternatively, use TP (see Data.SBV.TP),
+*** which keeps track of the results that depend on infinite values.
+

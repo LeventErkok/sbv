@@ -31,6 +31,7 @@ import Data.SBV.TP
 import Prelude hiding (length, null, enumFrom)
 
 import Data.SBV.List (length, null)
+import qualified Data.SBV.List as L ((++))
 
 import Control.Exception (try, throw, throwIO, Exception, ErrorCall(..), SomeException)
 import Control.Monad.Trans (liftIO)
@@ -74,6 +75,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_dryRunIORef"         dryRunIORef
    , exploit "tpSound_hypothesisLeak"      hypothesisLeak
    , exploit "tpSound_hypothesisInMeasure" hypothesisInMeasure
+   , exploit "tpSound_appendNotGuarded"    appendNotGuarded
    ]
 
 -- | Are all the elements of the list the same?
@@ -444,3 +446,11 @@ hypothesisInMeasure using = do
      (Just oops, _)                         -> horses oops
      (Nothing,   Left (e :: SomeException)) -> error $ "hypothesisInMeasure: No proof was stashed:\n" ++ show e
      (Nothing,   Right _)                   -> error "hypothesisInMeasure: No proof was stashed, and the induction went through."
+
+-- | A function that is marked productive, but is not: The recursive call is an argument to append, not to cons, and
+-- append was taken to be a constructor. So this was reported as a function with an infinite result, which is misleading:
+-- It should be rejected outright, just like any other function that is not guarded.
+appendNotGuarded :: (SMTConfig -> SMTConfig) -> TP (Proof (Forall "n" Integer -> SBool))
+appendNotGuarded _ = lemma "negativeLength" (\(Forall n) -> length (grow n) .< 0) []
+  where grow :: SInteger -> SList Integer
+        grow = smtProductiveFunction "growTP" $ \n -> grow n L.++ [1]

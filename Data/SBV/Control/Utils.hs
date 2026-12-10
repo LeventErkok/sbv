@@ -30,14 +30,14 @@ module Data.SBV.Control.Utils (
      , getValueCV, getUICVal, getUIFunCVAssoc, getUnsatAssumptions
      , SMTFunction(..), getQueryState, modifyQueryState, getConfig, getObjectives, getUIs
      , getSBVAssertions, getObservables
-     , checkSat, checkSatUsing, getAllSatResult
+     , checkSat, checkSatUsing, checkInfiniteCases, getAllSatResult
      , inNewContext, freshVar, freshVar_
      , getTopLevelInputs, parse, unexpected
      , timeout, queryDebug, retrieveResponse, runProofOn, executeQuery
      , startOptimizer, getObjectiveValues, getModel, getModelAtIndex
      ) where
 
-import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf)
+import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub)
 
 import Data.Char      (isPunctuation, isSpace, isDigit)
 import Data.Function  (on)
@@ -83,6 +83,7 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
                               , UserInputs, getSV, NamedSymVar(..), lookupInput, getUserName, getUserName'
                               , Name, CnstMap, Inputs(..), ProgInfo(..)
                               , mustIgnoreVar, newInternalVariable, Penalty(..), smtLibPgmText, registerKind, mkNewState
+                              , Unchecked(..)
                               )
 
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..))
@@ -201,6 +202,29 @@ verifyMeasureChecks cfg st checks = do
         checkMeasureContext cfg st
 
         skip <- readIORef (rSkipMeasureChecks st)
+
+        -- Productive functions describe values that might be infinite, which we can only approximate: No finite
+        -- value satisfies the definition of an infinite one, so anything can be proven about them. TP keeps track of
+        -- this, and qualifies the proofs that depend on such functions. We have no means of doing so here. So, unless
+        -- we're running on behalf of TP (which skips the checks here and does its own), we reject them.
+        unless skip $ do
+          productive <- (\m -> [nm | (nm, UncheckedProductive{}) <- Map.toList m]) <$> readIORef (rNoTermCheckFunctions st)
+          unless (null productive) $
+            error $ unlines $ [ ""
+                              , "*** Data.SBV: Productive functions can only be used in TP proofs."
+                              , "***"
+                              ]
+                           ++ [ "***   Function: " ++ nm | nm <- productive]
+                           ++ [ "***"
+                              , "*** A productive function (smtProductiveFunction, or an enumeration that might"
+                              , "*** be infinite, such as [n ..]) stands for a value that can be infinite. SBV can"
+                              , "*** only approximate such values, and results that depend on them need not hold."
+                              , "*** TP keeps track of this dependency, see Data.SBV.TP. Otherwise:"
+                              , "***"
+                              , "***   - If the function always terminates, use smtFunction instead."
+                              , "***   - For enumerations, give an upper bound and a constant step."
+                              ]
+
         unless (skip || null checks) $ do
           let nms = map (\(n, _, _) -> n) checks
           debug cfg ["[MEASURE] Verifying termination measures for: " <> T.pack (intercalate ", " nms)]
@@ -1287,7 +1311,51 @@ checkSat = do cfg <- getConfig
 
 -- | Generalization of 'Data.SBV.Control.checkSatUsing'
 checkSatUsing :: (MonadIO m, MonadQuery m) => String -> m CheckSatResult
-checkSatUsing cmd = do let bad = unexpected "checkSat" (T.pack cmd) "one of sat/unsat/unknown" Nothing
+checkSatUsing cmd = do checkInfiniteCases
+                       rawCheckSat cmd
+
+-- | Make sure the values that might be infinite are in fact finite, in the context we are in. Such values
+-- are noted down together with the condition that makes them infinite, see @infiniteWhen@ in "Data.SBV.List".
+-- We ask the solver if any of these conditions can hold together with what is asserted so far. If so, we bail
+-- out: The result we would get could depend on an infinite value, which we cannot represent. We do this
+-- once before the goal of a proof or a satisfiability problem is asserted (see @executeQuery@), so only the
+-- constraints count; and then before each call to check-sat, since such values can also be created in a query.
+checkInfiniteCases :: (MonadIO m, MonadQuery m) => m ()
+checkInfiniteCases = do
+   st    <- queryState
+   cases <- io $ readIORef (rInfiniteCases st)
+
+   unless (null cases) $ do
+     cfg <- getConfig
+     sv  <- inNewContext (\s -> svToSV s (foldr1 svOr (map snd cases)))
+
+     send True "(push 1)"
+     send True $ "(assert " <> showText sv <> ")"
+     r <- rawCheckSat (satCmd cfg)
+     send True "(pop 1)"
+
+     case r of
+       Unsat -> pure ()
+       _     -> error $ unlines $ [ ""
+                                  , "*** Data.SBV: An enumeration might be infinite:"
+                                  , "***"
+                                  ]
+                               ++ [ "***   " ++ w | w <- nub (map fst cases)]
+                               ++ [ "***"
+                                  , "*** The list [x, y .. z] is infinite when the step is zero (i.e., x == y)"
+                                  , "*** and x <= z. Likewise for [x, y ..] over a bounded type, when x == y."
+                                  , "*** SBV can only work with finite lists, and it could not rule this"
+                                  , "*** case out" ++ (case r of {Unk -> " (the solver said unknown)."; _ -> "."})
+                                  , "***"
+                                  , "*** Make sure the step cannot be zero, by adding a constraint (e.g., constrain $ x ./= y),"
+                                  , "*** or by using a constant step. Note that only the constraints are considered, not"
+                                  , "*** the property itself: An implication will not do. Alternatively, use TP (see Data.SBV.TP),"
+                                  , "*** which keeps track of the results that depend on infinite values."
+                                  ]
+
+-- | Send check-sat to the solver, and interpret the result.
+rawCheckSat :: (MonadIO m, MonadQuery m) => String -> m CheckSatResult
+rawCheckSat cmd   = do let bad = unexpected "checkSat" (T.pack cmd) "one of sat/unsat/unknown" Nothing
 
                            -- Sigh.. Ignore some of the pesky warnings. We only do it as an exception here.
                            ignoreList = ["WARNING: optimization with quantified constraints is not supported"]
@@ -1950,7 +2018,26 @@ executeQuery queryContext originalQuery = do
                   checks <- liftIO $ readIORef (rMeasureChecks st)
                   liftIO $ verifyMeasureChecks cfg st checks
 
-                  let SMTProblem{smtLibPgm} = runProofOn rm queryContext [] res
+                  -- If there are values that might be infinite, we must make sure the constraints rule those cases out,
+                  -- regardless of the goal: If we were to take the goal into account, the claim that a possibly infinite
+                  -- list has non-negative length would go thru, even though it diverges in Haskell. So, in this case, we hold
+                  -- the goal back, do the check right after the solver has the rest of the program, and only then assert
+                  -- the goal. See 'checkInfiniteCases'.
+                  infiniteCases <- liftIO $ readIORef (rInfiniteCases st)
+
+                  let (res', heldGoal)
+                        | null infiniteCases || isSafetyCheckingIStage stage = (res, Nothing)
+                        | True = case resOutputs res of
+                                   [so@(SV KBool _)] -> let (vacuous, absurd, neutral, asrt)
+                                                              | isSAT = (trueSV,  falseSV, trueSV,  showText so)
+                                                              | True  = (falseSV, trueSV,  falseSV, "(not " <> showText so <> ")")
+                                                            goal | so == vacuous = Nothing
+                                                                 | so == absurd  = Just "false"
+                                                                 | True          = Just asrt
+                                                        in (res{resOutputs = [neutral]}, goal)
+                                   _                 -> (res, Nothing)
+
+                  let SMTProblem{smtLibPgm} = runProofOn rm queryContext [] res'
                       cfg' = cfg { solverSetOptions = solverSetOptions cfg ++ setOpts }
                       pgm  = smtLibPgm cfg'
 
@@ -1964,13 +2051,18 @@ executeQuery queryContext originalQuery = do
 
                   -- If this is an external query and there are objectives, let's add those to the list before we run
                   -- Here we only allow Lexicographic; we might want to make that configurable later.
-                  let userQuery = case queryContext of
+                  let restQuery = case queryContext of
                                     QueryInternal -> originalQuery
                                     QueryExternal -> do mbDirs <- startOptimizer cfg Lexicographic
                                                         case mbDirs of
                                                           Nothing        -> pure ()
                                                           Just (_, cmds) -> mapM_ (send True . T.pack) cmds
                                                         originalQuery
+
+                      userQuery = do unless (null infiniteCases) $ do
+                                        checkInfiniteCases
+                                        F.for_ heldGoal $ \g -> send True $ "(assert " <> g <> ")"
+                                     restQuery
 
                   lift $ join $ liftIO $ C.mask $ \restore -> do
                     r <- restore (extractIO $ join $ liftIO $ backend cfg' st (smtLibPgmText pgm) $ extractIO . runReaderT (runQueryT userQuery))

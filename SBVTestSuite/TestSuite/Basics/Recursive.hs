@@ -10,6 +10,7 @@
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE DataKinds           #-}
+{-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE OverloadedLists     #-}
 {-# LANGUAGE QuasiQuotes         #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -26,8 +27,10 @@ import Data.SBV.Internals  (genMkSymVar, unSBV, VarContext(..))
 import Data.List (isInfixOf)
 
 import qualified Data.SBV.List as L
+import Data.SBV.Control (query, checkSatAssuming)
 import qualified Data.SBV.Dynamic as D
-import Data.SBV.TP (runTPWith, lemma)
+import Data.SBV.TP (runTPWith, lemma, Proposition)
+import Data.Typeable (Typeable)
 
 import qualified Control.Exception as C
 
@@ -173,6 +176,91 @@ tests = testGroup "Basics.Recursive"
           Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
           Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
 
+   -- A function that is marked productive, but is not: The recursive call is an argument to append, not to cons.
+   -- No list satisfies this definition, as it would have to be longer than itself. Used to be accepted, proving
+   -- that the list has negative length.
+   , goldenCapturedIO "recursive33_appendNotProductive" $ \rf -> do
+        let grow :: SInteger -> SList Integer
+            grow = smtProductiveFunction "grow" $ \n -> grow n L.++ L.singleton 1
+        r <- C.try $ proveWith z3{redirectVerbose=Just rf} $
+                \n -> L.length (grow n) .< 0
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
+   -- A function that is productive, producing an infinite list. No finite list satisfies this definition either,
+   -- so it can only be used in TP, where the dependency is tracked. Used to be accepted, with the same result as above.
+   , goldenCapturedIO "recursive34_productiveOutsideTP" $ \rf -> do
+        let ones :: SInteger -> SList Integer
+            ones = smtProductiveFunction "ones" $ \n -> n L..: ones n
+        r <- C.try $ proveWith z3{redirectVerbose=Just rf} $
+                \n -> L.length (ones n) .< 0
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
+   -- Same as above, with an infinite enumeration, which is a productive function underneath.
+   , goldenCapturedIO "recursive35_infiniteEnumOutsideTP" $ \rf -> do
+        r <- C.try $ proveWith z3{redirectVerbose=Just rf} $
+                \(n :: SInteger) -> L.length (L.enumFromThen n n) .< 0
+        case r of
+          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
+   -- A stepped enumeration is infinite if the step is zero. Here the bogus claim is about exactly that case, so
+   -- it must be rejected. (No finite list can stand for the infinite one, so anything would be provable.)
+   , goldenCapturedIO "recursive36_enumZeroStep" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $
+        \(a :: SInteger) b c -> a .== b .=> L.length [sEnum|a, b .. c|] .< 0
+
+   -- Satisfiability: The step might be zero, reject.
+   , goldenCapturedIO "recursive37_enumMaybeZeroStep" $ \rf -> captured rf $ satWith z3{redirectVerbose=Just rf} $
+        \(a :: SInteger) b c -> L.length [sEnum|a, b .. c|] .== 3
+
+   -- The step cannot be zero, thanks to the constraint: Fine.
+   , goldenCapturedIO "recursive38_enumNonZeroStepConstrained" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $ do
+        a :: SInteger <- free "a"
+        b             <- free "b"
+        c             <- free "c"
+        constrain $ a ./= b
+        pure $ L.length [sEnum|a, b .. c|] .>= 0
+
+   -- Only the constraints count, not the property: An implication is not enough.
+   , goldenCapturedIO "recursive39_enumNonZeroStepImplied" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $
+        \(a :: SInteger) b c -> a ./= b .=> L.length [sEnum|a, b .. c|] .>= 0
+
+   -- Bounded types: [a, b ..] is infinite if a == b. Bogus claim first, then a good one.
+   , goldenCapturedIO "recursive40_boundedEnumZeroStep" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $
+        \(a :: SWord8) b -> a .== b .=> L.length [sEnum|a, b ..|] .< 0
+
+   , goldenCapturedIO "recursive41_boundedEnumNonZeroStep" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $ do
+        a :: SWord8 <- free "a"
+        b           <- free "b"
+        constrain $ a ./= b
+        pure $ L.length [sEnum|a, b ..|] .>= 1
+
+   -- This holds for all finite lists, but it diverges in Haskell if a == b. So, it must be rejected.
+   , goldenCapturedIO "recursive44_enumUnguarded" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $
+        \(a :: SInteger) b c -> L.length [sEnum|a, b .. c|] .>= 0
+
+   -- Satisfiability, with the step ruled out by a constraint
+   , goldenCapturedIO "recursive45_enumSatConstrained" $ \rf -> captured rf $ satWith z3{redirectVerbose=Just rf} $ do
+        a :: SInteger <- free "a"
+        b             <- free "b"
+        c             <- free "c"
+        constrain $ a .< b
+        pure $ L.length [sEnum|a, b .. c|] .== 3
+
+   -- Inside a lambda there is no way to check the step, so we reject
+   , goldenCapturedIO "recursive42_enumInLambda" $ \rf -> captured rf $ proveWith z3{redirectVerbose=Just rf} $
+        \(xs :: SList Integer) -> L.length (L.map (\x -> L.length [sEnum|x, x+x .. 10|]) xs) .>= 0
+
+   -- Query mode, with the enumeration only showing up as an assumption
+   , goldenCapturedIO "recursive43_enumAssumption" $ \rf -> captured rf $ runSMTWith z3{redirectVerbose=Just rf} $ do
+        a :: SInteger <- free "a"
+        b             <- free "b"
+        c             <- free "c"
+        query $ checkSatAssuming [L.length [sEnum|a, b .. c|] .== 3]
+
    -- Same as above, but with a contract. The contract trivially holds, so the result should not be shown either.
    , goldenCapturedIO "recursive30_badContractUnreached" $ \rf -> do
         let zigzag :: SInteger -> SInteger
@@ -234,33 +322,26 @@ tests = testGroup "Basics.Recursive"
           Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
           Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
 
-   -- Test that a productive function (guarded recursion) is accepted
+   -- Test that a productive function (guarded recursion) is accepted. Note that productive functions can only be
+   -- used in TP, where they are taken on faith and the proof is qualified. See 'inTP'.
    , goldenCapturedIO "recursive7_productive" $ \rf -> do
         let rep :: SInteger -> SInteger -> SList Integer
             rep = smtProductiveFunction "rep" $ \n x ->
                     ite (n .<= 0) L.nil (x L..: rep (n - 1) x)
-        m <- satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \x -> L.length (rep 3 x) .== 3
-        appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) (Forall @"x" x) -> n .> 0 .=> L.head (rep n x) .== x
 
    -- Test that a non-guarded function marked productive is rejected
    , goldenCapturedIO "recursive8_badProductive" $ \rf -> do
         let bad :: SInteger -> SInteger
             bad = smtProductiveFunction "bad" $ \n -> ite (n .== 0) 0 (1 + bad (n - 1))
-        r <- C.try $ satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \n -> bad n .>= 0
-        case r of
-          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
-          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) -> bad n .>= 0
 
    -- Test that a multi-arg productive function (guarded recursion) is accepted
    , goldenCapturedIO "recursive9_productive2" $ \rf -> do
         let countdown :: SInteger -> SList Integer
             countdown = smtProductiveFunction "countdown" $ \n ->
                           ite (n .<= 0) (L.singleton 0) (n L..: countdown (n - 1))
-        m <- satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \n -> L.head (countdown n) .== (n :: SInteger) .&& n .> 0
-        appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (countdown n) .== n
 
    -- Test mutual recursion (2-way): mf calls mg, mg calls mf, neither is self-recursive.
    -- No measure check should fire. The SMTLib emission should use define-funs-rec.
@@ -437,9 +518,7 @@ tests = testGroup "Basics.Recursive"
             pg :: SInteger -> SList Integer
             pg = smtProductiveFunction "pg23" $ \n ->
                    ite (n .<= 0) (L.singleton 0) (n L..: pf (n - 1))
-        m <- satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \n -> L.head (pf n) .== (n :: SInteger) .&& n .> 0
-        appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (pf n) .== n
 
    -- Test mutual productive functions with unguarded cross-call: bad_pg calls bad_pf without a constructor guard.
    , goldenCapturedIO "recursive24_badMutualProductive" $ \rf -> do
@@ -449,11 +528,7 @@ tests = testGroup "Basics.Recursive"
             bad_pg :: SInteger -> SList Integer
             bad_pg = smtProductiveFunction "bad_pg" $ \n ->
                        ite (n .<= 0) (L.singleton 0) (bad_pf (n - 1))  -- not guarded!
-        r <- C.try $ satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \(n :: SInteger) -> L.head (bad_pf n) .== n
-        case r of
-          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
-          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (bad_pf n) .== n
 
    -- Test that smtFunctionWithContract in a mutual group is rejected.
    , goldenCapturedIO "recursive25_contractMutualRejected" $ \rf -> do
@@ -483,9 +558,7 @@ tests = testGroup "Basics.Recursive"
             spg :: SInteger -> SList Integer
             spg = smtProductiveFunction "spg26" $ \n ->
                     ite (n .<= 0) (L.singleton 0) (n L..: spf (n - 1))
-        m <- satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \n -> L.head (spf n) .== (n :: SInteger) .&& n .> 0
-        appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (spf n) .== n
 
    -- Test 3-way mutually-recursive productive streams.
    -- pa -> pb -> pc -> pa, all guarded by L..:
@@ -499,9 +572,7 @@ tests = testGroup "Basics.Recursive"
             pc :: SInteger -> SList Integer
             pc = smtProductiveFunction "pc27" $ \n ->
                    ite (n .<= 0) (L.singleton 0) ((n * 100) L..: pa (n - 1))
-        m <- satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \n -> L.head (pa n) .== (n :: SInteger) .&& n .> 0
-        appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (pa n) .== n
 
    -- Test smtFunctionNoTermination: proofs show [Modulo: <name> termination]
    , goldenCapturedIO "recursive28_noTermCheck" $ \rf -> do
@@ -513,3 +584,20 @@ tests = testGroup "Basics.Recursive"
                       []
         appendFile rf (show p ++ "\n")
    ]
+
+-- | Run the action, and record the result or the exception in the gold file
+captured :: Show a => FilePath -> IO a -> IO ()
+captured rf act = do
+   r <- C.try act
+   case r of
+     Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+     Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+
+-- | Productive functions can only be used in TP proofs. Prove the given property as a lemma, and record
+-- either the proof (which shows what it depends on), or the reason for its rejection.
+inTP :: (Proposition a, Typeable a) => FilePath -> a -> IO ()
+inTP rf prop = do
+   r <- C.try $ runTPWith z3{verbose=True, redirectVerbose=Just rf} $ lemma "property" prop []
+   case r of
+     Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
+     Right p                     -> appendFile rf ("\nRESULT:\n" ++ show p ++ "\n")

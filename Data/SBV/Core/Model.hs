@@ -23,6 +23,7 @@
 {-# LANGUAGE OverloadedStrings       #-}
 {-# LANGUAGE RankNTypes              #-}
 {-# LANGUAGE ScopedTypeVariables     #-}
+{-# LANGUAGE TupleSections           #-}
 {-# LANGUAGE TypeApplications        #-}
 {-# LANGUAGE TypeFamilies            #-}
 {-# LANGUAGE TypeOperators           #-}
@@ -1955,7 +1956,7 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignment
    where paramSVs = map snd liParams
 
 -- | Verify that a function marked as productive is guarded-recursive:
--- every recursive call must be a direct argument to a data constructor.
+-- every recursive call must sit under a data constructor of the result, and must not be used in any other way.
 verifyGuardedness :: SMTConfig -> String -> LambdaInfo -> IO ()
 verifyGuardedness cfg funcNm info
   | isGuardedRecursive (Set.singleton (barify funcNm)) info
@@ -1967,36 +1968,65 @@ verifyGuardedness cfg funcNm info
       , "***"
       , "***   Function: " ++ prettyFuncNm funcNm
       , "***"
-      , "*** Every recursive call must be a direct argument to a data constructor"
-      , "*** (list cons, ADT constructor, etc.) to ensure productivity."
+      , "*** Every recursive call must sit under a data constructor of the result"
+      , "*** (list cons, ADT constructor, etc.), and must not be used in any other"
+      , "*** way, to ensure productivity. Note that append is not a constructor."
       ]
 
--- | Check if a recursive function is guarded: every recursive call's result
--- is consumed by a data constructor (list cons, ADT constructor, tuple constructor).
--- This ensures the function is productive — it always makes progress by producing
--- at least one constructor before recursing. The set of barified names covers
--- all functions in the mutual recursion group (or just the function itself for self-recursion).
+-- | How is a value used in the body of a function, when we look at it from the result?
+data ValueUse = InResult   -- ^ It is the result, possibly picked by a conditional. Nothing was produced yet.
+              | Guarded    -- ^ It sits under a constructor of the result: Something was produced before we got to it.
+              | Consumed   -- ^ It is inspected by some operation: Its value is needed to make progress.
+              deriving (Eq, Ord)
+
+-- | Check if a recursive function is guarded: Every recursive call must sit under a data constructor
+-- (list cons, ADT constructor, tuple constructor) of the result, and its value must not be needed for anything else.
+-- This ensures the function is productive, i.e., it always makes progress by producing at least one constructor
+-- before recursing. The set of barified names covers all functions in the mutual recursion group (or just the function
+-- itself for self-recursion).
+--
+-- We walk the body from the result down. A conditional passes the way it is used to its branches, while its test is
+-- consumed. A constructor guards its arguments. Any other operation consumes its arguments, and so does everything
+-- under a consumed value. A recursive call is fine only if all its uses are guarded. Note that append is not a
+-- constructor: In @f x ++ [1]@ nothing is produced before the recursive call. We recognize cons, which is
+-- an append whose first argument is a singleton (or a non-empty literal).
 isGuardedRecursive :: Set.Set String -> LambdaInfo -> Bool
-isGuardedRecursive barFuncNms LambdaInfo{liAssignments} = all isGuarded recCallSVs
+isGuardedRecursive barFuncNms LambdaInfo{liAssignments, liOutput, liConsts} = all isGuarded recCallSVs
   where
     dagList    = F.toList liAssignments
-    recCallSVs = [sv | (sv, SBVApp (Uninterpreted nm) _) <- dagList, nm `Set.member` Set.map T.pack barFuncNms]
+    defs       = Map.fromList dagList
+    recNames   = Set.map T.pack barFuncNms
+    recCallSVs = [sv | (sv, SBVApp (Uninterpreted nm) _) <- dagList, nm `Set.member` recNames]
 
-    -- Build a map from SV to the set of operations that consume it
-    consumers :: Map.Map SV [(SV, Op)]
-    consumers = foldl' addConsumers Map.empty dagList
-      where addConsumers m (sv, SBVApp op args) =
-              foldl' (\m' a -> Map.insertWith (\_ old -> (sv, op) : old) a [(sv, op)] m') m args
+    -- Each node is defined before it is used, so going backwards we see all the uses of a node before the node itself.
+    uses :: Map.Map SV (Set.Set ValueUse)
+    uses = foldl' flow (Map.singleton liOutput (Set.singleton InResult)) (reverse dagList)
 
-    -- A recursive call is guarded if at least one of its consumers is a constructor
-    isGuarded sv = case Map.lookup sv consumers of
-                     Nothing   -> False
-                     Just cons -> any (isConstructorOp . snd) cons
+    flow m (sv, SBVApp op args) = case Map.lookup sv m of
+                                    Nothing -> m   -- not used
+                                    Just us -> foldl' (\m' (a, u) -> Map.insertWith Set.union a (Set.singleton u) m') m
+                                                      (concatMap (argUses op args) (Set.toList us))
 
-    isConstructorOp (SeqOp SeqConcat{})      = True
-    isConstructorOp (ADTOp ADTConstructor{}) = True
-    isConstructorOp (TupleConstructor _)     = True
-    isConstructorOp _                        = False
+    argUses _  args Consumed = map (, Consumed) args
+    argUses op args u        = case (op, args) of
+                                 (Ite,                   [c, t, e])         -> [(c, Consumed), (t, u), (e, u)]
+                                 (SeqOp SeqConcat{},     [h, t]) | isCons h -> [(h, Guarded), (t, Guarded)]
+                                 (SeqOp SeqUnit{},       _)                 -> map (, Guarded) args
+                                 (ADTOp ADTConstructor{}, _)                -> map (, Guarded) args
+                                 (TupleConstructor _,    _)                 -> map (, Guarded) args
+                                 _                                          -> map (, Consumed) args
+
+    -- Is this the first argument of an append that is certainly not empty?
+    isCons h = case Map.lookup h defs of
+                 Just (SBVApp (SeqOp SeqUnit{}) _) -> True
+                 Just _                            -> False
+                 Nothing                           -> case lookup h liConsts of
+                                                        Just (CV _ (CList   (_:_))) -> True
+                                                        Just (CV _ (CString (_:_))) -> True
+                                                        _                           -> False
+
+    -- All the uses must be guarded. (A call that is not used at all is fine.)
+    isGuarded sv = maybe True (all (== Guarded) . Set.toList) (Map.lookup sv uses)
 
 -- | Generate candidate measures based on parameter kinds.
 -- For list args, we use @length@. For integer args, we use @abs@. For recursive ADTs, we use @sbv.dt.size@.
@@ -2350,7 +2380,8 @@ checkMutualProductiveFromState cfg funcNm st = do
                             ++
                             [ "***   Unguarded: " ++ intercalate ", " (map (prettyFuncNm . fst) failed)
                             , "***"
-                            , "*** Every recursive call (self or cross) must be a direct argument to a data constructor."
+                            , "*** Every recursive call (self or cross) must sit under a data constructor of the result,"
+                            , "*** and must not be used in any other way. Note that append is not a constructor."
                             , ""
                             ]
          else do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": mutual productive group already verified, skipping"]
@@ -4394,8 +4425,9 @@ smtFunctionWithContract nm (mf, cf, helpers) = smtFunctionDef nm (HasContract (M
 
 -- | Define a productive (corecursive) SMT function. Use this for functions that intentionally
 -- don't terminate but produce output incrementally, such as infinite list generators.
--- SBV checks that every recursive call is guarded by a data constructor (list cons, ADT
--- constructor, etc.), which is the usual criterion for productivity.
+-- SBV checks that every recursive call is guarded: It must sit under a data constructor of the result (list cons,
+-- ADT constructor, etc.), and must not be used in any other way, which is the usual criterion for productivity.
+-- Note that append is not a constructor: In @f x ++ [1]@ nothing is produced before the recursive call.
 --
 -- __IMPORTANT NOTE__ SBV takes productive functions on faith. The values SBV works with (sequences,
 -- algebraic data types) are all finite, hence a productive function stands for an ideal infinite value that
@@ -4404,10 +4436,12 @@ smtFunctionWithContract nm (mf, cf, helpers) = smtFunctionDef nm (HasContract (M
 -- can also rely on finiteness, e.g., on the fact that a list has a length that is an integer, and thus reach
 -- conclusions that are not true: In the example below, the length of @go start delta@ must be one more than the
 -- length of @go (start + delta) delta@ for all arguments, which no integer satisfies. SBV cannot tell these two
--- kinds of proofs apart. Hence, when used in "Data.SBV.TP", proofs
--- that depend on a productive function are not reported as @Proven@: They are marked as
+-- kinds of proofs apart. Hence, productive functions can only be used in "Data.SBV.TP", which keeps track of what
+-- a proof depends on. Proofs that depend on a productive function are not reported as @Proven@: They are marked as
 -- @Modulo: f is infinite@ if the function recurses regardless of its input, and @Modulo: f termination@ if
--- it has a base case. Productive functions cannot be used in measures, contracts, or measure helpers.
+-- it has a base case. Productive functions cannot be used in measures, contracts, or measure helpers. Outside of
+-- TP, i.e., in calls to 'Data.SBV.prove', 'Data.SBV.sat', and friends, there is no way to qualify the result, so
+-- productive functions are rejected. If your function always terminates, use 'smtFunction' instead.
 --
 -- @
 -- go = smtProductiveFunction \"go\" $ \\start delta -> start .: go (start + delta) delta

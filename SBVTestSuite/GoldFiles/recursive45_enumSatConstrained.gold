@@ -1,0 +1,6 @@
+
+RESULT:
+Satisfiable. Model:
+  a = 29403 :: Integer
+  b = 29404 :: Integer
+  c = 29405 :: Integer

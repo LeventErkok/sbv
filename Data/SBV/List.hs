@@ -74,7 +74,7 @@ module Data.SBV.List (
         , all, any, and, or
 
         -- * Generators
-        , replicate, inits, tails
+        , replicate, inits, tails, enumFromThenBounded
 
         -- * Sum and product
         , sum, product
@@ -103,7 +103,10 @@ import Data.SBV.Core.Floating
 import Data.SBV.SCase (sCase)
 import Data.SBV.Tuple
 
-import Data.Maybe (isNothing, catMaybes)
+import Data.Maybe (isNothing, isJust, catMaybes)
+import Data.IORef (readIORef, modifyIORef')
+
+import Data.SBV.Core.Symbolic (State(..), newInternalVariable)
 import qualified Data.Char as C
 
 import Data.List (genericLength, genericIndex, genericDrop, genericTake, genericReplicate)
@@ -1189,20 +1192,42 @@ class EnumSymbolic a where
    fromEnum :: SBV a -> SInteger
 
    -- | @`enumFrom` m@. Symbolic version of @[m ..]@. For unbounded types (integers, reals, floats) this
-   -- is an infinite list, which SBV takes on faith: See 'Data.SBV.smtProductiveFunction' for the consequences.
+   -- is an infinite list, which SBV takes on faith, and which can only be used in TP proofs: See
+   -- 'Data.SBV.smtProductiveFunction' for the consequences.
    enumFrom :: SBV a -> SList a
 
    -- | @`enumFromThen` m@. Symbolic version of @[m, m' ..]@. For unbounded types (integers, reals, floats) this
-   -- is an infinite list, which SBV takes on faith: See 'Data.SBV.smtProductiveFunction' for the consequences.
+   -- is an infinite list, which SBV takes on faith, and which can only be used in TP proofs: See
+   -- 'Data.SBV.smtProductiveFunction' for the consequences. For bounded types, the list is infinite only if
+   -- the step is zero, and the caveat of 'enumFromThenTo' applies.
    enumFromThen :: SBV a -> SBV a -> SList a
 
    -- | @`enumFromTo` m n@. Symbolic version of @[m .. n]@
    enumFromTo :: SymVal a => SBV a -> SBV a -> SList a
 
-   -- | @`enumFromThenTo` m n@. Symbolic version of @[m, m' .. n]@. Note that for unbounded types (integers,
-   -- reals, floats), this is an infinite list of @m@s if the step is zero and @m <= n@, following Haskell. So,
-   -- unless the step is a known constant, the definition refers to the infinite list of 'enumFromThen', and
-   -- the same caveat applies: See 'Data.SBV.smtProductiveFunction'.
+   -- | @`enumFromThenTo` m n@. Symbolic version of @[m, m' .. n]@. Note that this is an infinite list
+   -- of @m@s if the step is zero (i.e., @m == m'@) and @m <= n@. SBV can only work with finite lists, so in a call
+   -- to 'Data.SBV.prove', 'Data.SBV.sat', etc., we first ask the solver if this can happen, given the constraints.
+   -- If it can, the call is rejected. So, either use a constant step (e.g., @[m, m+2 .. n]@), or add a constraint
+   -- that ensures the step cannot be zero, as in:
+   --
+   -- >>> :{
+   -- prove $ do m  <- sInteger "m"
+   --            m' <- sInteger "m'"
+   --            n  <- sInteger "n"
+   --            constrain $ m ./= m'
+   --            pure $ length [sEnum|m, m' .. n|] .>= 0
+   -- :}
+   -- Q.E.D.
+   --
+   -- Note that only the constraints are considered, not the property itself: Using an implication instead
+   -- of the constraint above would not do.
+   --
+   -- Inside the body of a function or a lambda there is no way to check this up front, and the possibly infinite
+   -- list is rejected, unless the step is constant. TP proofs are not subject to these restrictions: They use
+   -- the infinite list of 'enumFromThen', and keep track of this fact. See 'Data.SBV.smtProductiveFunction'.
+   -- Note that all enumerations over floats, including @[m .. n]@, can be infinite due to rounding, and hence
+   -- they can only be used in TP.
    enumFromThenTo :: SymVal a => SBV a -> SBV a -> SBV a -> SList a
 
    -- | @`enumFromThenTo`@ with an optionally statically-known integer step. The sEnum quasiquoter
@@ -1228,13 +1253,10 @@ instance {-# OVERLAPPABLE #-} (SymVal a, Bounded a, Integral a, Num a, Num (SBV 
   fromEnum = sFromIntegral
 
   enumFrom n   = map sFromIntegral (enumFromTo @Integer (sFromIntegral n) (sFromIntegral (maxBound @(SBV a))))
-  enumFromThen = smtFunction "EnumSymbolic.enumFromThen" $ \n1 n2 ->
-                             let i_n1, i_n2 :: SInteger
-                                 i_n1 = sFromIntegral n1
-                                 i_n2 = sFromIntegral n2
-                             in map sFromIntegral (ite (i_n2 .>= i_n1)
-                                                       (enumFromThenTo i_n1 i_n2 (sFromIntegral (maxBound @(SBV a))))
-                                                       (enumFromThenTo i_n1 i_n2 (sFromIntegral (minBound @(SBV a)))))
+
+  -- NB. Not an smtFunction: The step can be zero, see 'infiniteWhen'.
+  enumFromThen n1 n2 = enumFromThenBounded sFromIntegral (sFromIntegral n1) (sFromIntegral n2)
+                                           (sFromIntegral (minBound @(SBV a))) (sFromIntegral (maxBound @(SBV a)))
 
   enumFromTo     n m   = map sFromIntegral (enumFromTo     @Integer (sFromIntegral n) (sFromIntegral m))
   enumFromThenTo n m t = map sFromIntegral (enumFromThenTo @Integer (sFromIntegral n) (sFromIntegral m) (sFromIntegral t))
@@ -1257,14 +1279,44 @@ instance {-# OVERLAPPING #-} EnumSymbolic Integer where
 
    enumFromThenToH x y z mStep = enumFromThenToInteger x z (maybe (y - x) fromIntegral mStep)
 
+-- | A list that is infinite when the given condition holds, in which case it is the given infinite list. We
+-- can only approximate infinite lists, by means of productive functions, and results that depend on them need
+-- not hold: See 'Data.SBV.smtProductiveFunction'. TP keeps track of this, so there we simply use the infinite list.
+-- Otherwise, we avoid referring to the infinite list altogether: We note down the condition, and use an arbitrary
+-- list in its place. We make sure that the constraints rule the condition out before we go to the solver, and bail
+-- out if they do not. (See @checkInfiniteCases@ in "Data.SBV.Control.Utils".) So the arbitrary list never matters, and we
+-- never give an answer that would differ from Haskell's. Note that we use the condition as given, not the path
+-- that leads to this value: The latter depends on where the value is used, and the value can be shared.
+--
+-- If we are in the body of a function or a lambda, the condition is about the parameters, and there is no way
+-- to check it up front. So we use the infinite list there as well, which is rejected outside of TP. Likewise
+-- if we are not talking to a solver (code generation, etc.), as there is nobody to ask.
+infiniteWhen :: forall a. SymVal a => String -> SBool -> SList a -> SList a
+infiniteWhen what cond infinite = SBV $ SVal k $ Right $ cache result
+  where k = kindOf (Proxy @[a])
+
+        result st = do tracked <- readIORef (rSkipMeasureChecks st)
+                       rm      <- readIORef (runMode st)
+                       let solving = case rm of
+                                       SMTMode{} -> True
+                                       _         -> False
+                       if tracked || isJust (parentState st) || not solving
+                          then sbvToSV st infinite
+                          else do modifyIORef' (rInfiniteCases st) ((what, unSBV cond) :)
+                                  newInternalVariable st k
+
 -- When the step is 0 (i.e., y == x), Haskell produces an infinite list of x's
 -- if x <= z, and the empty list otherwise. We mirror that here.
 enumFromThenToInteger :: SInteger -> SInteger -> SInteger -> SList Integer
 enumFromThenToInteger x z delta = ite (delta .== 0)
-                                      (ite (x .<= z) (enumFromThen x x) [])
-                                $ ite (delta .>  0) (up x delta z) (down x delta z)
+                                      (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
+                                      (enumFromThenToIntegerNZ x z delta)
+
+-- | Integer enumeration, when the step is known to be non-zero. (If the step is zero, we get the empty list.)
+enumFromThenToIntegerNZ :: SInteger -> SInteger -> SInteger -> SList Integer
+enumFromThenToIntegerNZ x z delta = ite (delta .> 0) (up x delta z) (down x delta z)
   where -- The d==0 case is handled: 'up'/'down' are only *called* with d>0/d<0 (the d==0 case
-        -- is routed to the infinite-list branch above), and the guard's @d .<= 0@/@d .>= 0@ test
+        -- is routed to the infinite-list branch by the callers), and the guard's @d .<= 0@/@d .>= 0@ test
         -- puts @d>0@/@d<0@ into the reaching condition, so measure verification never sees d==0.
         -- (The integer measure does not divide by d, so there's no zero-denominator to worry about.)
         up, down :: SInteger -> SInteger -> SInteger -> SList Integer
@@ -1274,6 +1326,15 @@ enumFromThenToInteger x z delta = ite (delta .== 0)
         down  = smtFunctionWithMeasure "EnumSymbolic.Integer.enumFromThenTo.down"
                                        (\start _d end -> 0 `smax` (start - end + 1), [])
               $ \start d end -> ite (start .< end .|| d .>= 0) [] (start .: down (start + d) d end)
+
+-- | @[x, y ..]@ for a bounded type, given a way to convert from integers, the integer values of @x@ and @y@, and
+-- those of the minimum and the maximum of the type. Note that this is an infinite list if @x == y@.
+-- We decide that case here, without going thru the integer enumeration, to keep the check for it simple: See 'infiniteWhen'.
+-- Not meant to be called directly; it is used in defining 'EnumSymbolic' instances.
+enumFromThenBounded :: forall a. SymVal a => (SInteger -> SBV a) -> SInteger -> SInteger -> SInteger -> SInteger -> SList a
+enumFromThenBounded conv x y lo hi = ite (x .== y)
+                                         (infiniteWhen "[x, y ..]" (x .== y) (map conv (enumFromThen x x)))
+                                         (map conv (enumFromThenToIntegerNZ x (ite (y .>= x) hi lo) (y - x)))
 
 -- | 'EnumSymbolic instance for 'Float'. Note that the termination requirement as defined by the Haskell standard for floats state:
 --      > For Float and Double, the semantics of the enumFrom family is given by the rules for Int above,
@@ -1298,7 +1359,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic Float where
 -- if x <= z, and the empty list otherwise. We mirror that here.
 enumFromThenToFloat :: SFloat -> SFloat -> SFloat -> SList Float
 enumFromThenToFloat x zIn delta = ite (delta .== 0)
-                                      (ite (x .<= z) (enumFromThen x x) [])
+                                      (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
                                 $ ite (delta .>  0) (up 0 x delta z) (down 0 x delta z)
   where z :: SFloat
         z = zIn + delta / 2
@@ -1339,7 +1400,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic Double where
 -- if x <= z, and the empty list otherwise. We mirror that here.
 enumFromThenToDouble :: SDouble -> SDouble -> SDouble -> SList Double
 enumFromThenToDouble x zIn delta = ite (delta .== 0)
-                                       (ite (x .<= z) (enumFromThen x x) [])
+                                       (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
                                  $ ite (delta .>  0) (up 0 x delta z) (down 0 x delta z)
   where z :: SDouble
         z = zIn + delta / 2
@@ -1374,7 +1435,7 @@ instance {-# OVERLAPPING #-} ValidFloat eb sb => EnumSymbolic (FloatingPoint eb 
 -- if x <= z, and the empty list otherwise. We mirror that here.
 enumFromThenToFloatingPoint :: forall eb sb. ValidFloat eb sb => SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SList (FloatingPoint eb sb)
 enumFromThenToFloatingPoint x zIn delta = ite (delta .== 0)
-                                              (ite (x .<= z) (enumFromThen x x) [])
+                                              (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
                                         $ ite (delta .>  0) (up 0 x delta z) (down 0 x delta z)
   where z :: SFloatingPoint eb sb
         z = zIn + delta / 2
@@ -1412,7 +1473,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic AlgReal where
 -- if x <= z, and the empty list otherwise. We mirror that here.
 enumFromThenToAlgReal :: SReal -> SReal -> SReal -> SList AlgReal
 enumFromThenToAlgReal x zIn delta = ite (delta .== 0)
-                                        (ite (x .<= z) (enumFromThen x x) [])
+                                        (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
                                   $ ite (delta .>  0) (up x delta z) (down x delta z)
   where z :: SReal
         z = zIn + delta / 2

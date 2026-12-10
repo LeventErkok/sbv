@@ -1,5 +1,5 @@
-[MEASURE] Verifying termination measures for: bad_pf @(SBV Integer -> SBV [Integer]), bad_pg @(SBV Integer -> SBV [Integer])
-[MEASURE] Checking: bad_pf @(SBV Integer -> SBV [Integer])
+[MEASURE] checkNewMeasures: 2 to verify
+[MEASURE] checkNewMeasures: verifying bad_pf @(SBV Integer -> SBV [Integer])
 [MEASURE] Checking mutual productive group: {bad_pf :: SBV Integer -> SBV [Integer], bad_pg :: SBV Integer -> SBV [Integer]}
 
 EXCEPTION:
@@ -10,6 +10,7 @@ EXCEPTION:
 ***     bad_pg  :: SBV Integer -> SBV [Integer]
 ***   Unguarded: bad_pg :: SBV Integer -> SBV [Integer]
 ***
-*** Every recursive call (self or cross) must be a direct argument to a data constructor.
+*** Every recursive call (self or cross) must sit under a data constructor of the result,
+*** and must not be used in any other way. Note that append is not a constructor.
 
 

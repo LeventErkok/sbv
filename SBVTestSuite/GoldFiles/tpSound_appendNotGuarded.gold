@@ -1,0 +1,11 @@
+
+REJECTED:
+
+*** Data.SBV: Function marked as productive is not guarded-recursive.
+***
+***   Function: growTP :: SBV Integer -> SBV [Integer]
+***
+*** Every recursive call must sit under a data constructor of the result
+*** (list cons, ADT constructor, etc.), and must not be used in any other
+*** way, to ensure productivity. Note that append is not a constructor.
+

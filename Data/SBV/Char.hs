@@ -303,13 +303,9 @@ instance EnumSymbolic Char where
    fromEnum = ord
 
    enumFrom n   = SL.map chr (enumFromTo @Integer (ord n) (ord (maxBound @SChar)))
-   enumFromThen = smtFunction "EnumSymbolic.Char.enumFromThen" $ \n1 n2 ->
-                              let i_n1, i_n2 :: SInteger
-                                  i_n1 = ord n1
-                                  i_n2 = ord n2
-                              in SL.map chr (ite (i_n2 .>= i_n1)
-                                                 (enumFromThenTo i_n1 i_n2 (ord (maxBound @SChar)))
-                                                 (enumFromThenTo i_n1 i_n2 (ord (minBound @SChar))))
+
+   -- NB. Not an smtFunction: The step can be zero, see the note in the integer instance.
+   enumFromThen n1 n2 = SL.enumFromThenBounded chr (ord n1) (ord n2) (ord (minBound @SChar)) (ord (maxBound @SChar))
 
    enumFromTo     n m   = SL.map chr (enumFromTo     @Integer (ord n) (ord m))
    enumFromThenTo n m t = SL.map chr (enumFromThenTo @Integer (ord n) (ord m) (ord t))

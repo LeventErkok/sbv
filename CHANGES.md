@@ -8,103 +8,31 @@
     wording, you might need to update them. Note that the programmatic API remains the same,
     this is purely pretty-printing.
 
-  * [SOUNDNESS] Fix two soundness bugs in TP, both caused by two different functions
-    created by `smtFunction` (or its variants) sharing a name in the same `runTP` call.
-    Such functions were only flagged if they were used in the same lemma. If they were used
-    in different lemmas, `recall` could return the proof of a proposition about one as a
-    proof of the same proposition about the other, and the second function was not checked for
-    termination if the first one was. Both could be exploited to prove false statements. SBV now
-    reports conflicting definitions throughout a `runTP` call. If you get this error, give your
-    functions unique names.
+  * [SOUNDNESS] [BACKWARDS COMPATIBILITY] Fix a number of soundness bugs, each of which could be
+    exploited to prove false statements. SBV now rejects:
 
-  * [SOUNDNESS] Fix several soundness bugs in termination checking, each of which could be
-    exploited to have a non-terminating function accepted as terminating, and hence to prove
-    false statements. SBV now rejects the following:
+      - TP: Different functions sharing a name in a `runTP` call; `recall` of a proposition
+        that differs from the proven one only in types; proofs of the dry run and induction
+        hypotheses used outside of where they belong.
+      - Termination: Measures, contracts, and measure helpers that refer to the function they
+        are for, or rely on anything unchecked (`smtFunctionNoTermination`, `sorry`, quick-check);
+        contracts that only hold if assumed for all recursive calls; shared recursive calls that
+        do not decrease the measure at each use.
+      - Infinite lists: Productive functions outside of TP, including `[n ..]` and `[n, m ..]`
+        over integers and reals, and all enumerations over floats. In TP, proofs using them are
+        marked `[Modulo: f is infinite]` instead of `[Proven]`. Productive functions must have
+        each recursive call under a constructor of the result. Outside of TP, `[n, m .. k]` (and
+        `[n, m ..]` over bounded types) needs a constant step, or a constraint such as
+        `constrain $ n ./= m`, since it is infinite when the step is zero.
+      - Names: Uninterpreted names of the form `sN`, `lN_sN`, `argsN`; a name used both as an
+        uninterpreted value, a defined function, or a value picked by `some`; a relation name
+        (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations.
+      - Weakest preconditions: Loop measures with a component that can go negative.
 
-      - A measure, a contract, or a measure helper (`measureLemma`) that refers to the very
-        function whose termination it is used to establish. If your termination argument
-        needs a property of the results of the recursive calls (i.e., nested recursion), state
-        that property as a contract using `smtFunctionWithContract`. See
-        `Documentation/SBV/Examples/TP/Reverse.hs` for an example, which had to change this way.
-      - A measure, a contract, or a measure helper that uses a function defined via
-        `smtFunctionNoTermination`. Other recursive functions used in these positions are
-        now checked for termination themselves; previously they were not.
-      - A measure helper whose proof relies on `sorry`, quick-check, or functions that are
-        not checked for termination.
-      - In `smtFunctionWithContract`, the contract is now assumed for the result of a recursive
-        call only if that call is on an input with a smaller measure. Previously it was assumed
-        unconditionally, so a contract that cannot be satisfied was accepted.
-      - A recursive call whose result is used in several places (e.g., bound by a `let` and used
-        in more than one branch, or in the test of an `ite`) is now required to decrease the
-        measure wherever it is used. Previously only one of the uses was checked.
-
-    When the check of a user given measure or contract fails, the error message now says which
-    recursive call failed to decrease the measure, or that the contract failed, and only shows
-    the values relevant to that failure.
-
-  * [SOUNDNESS] Proofs in TP that use a productive function (`smtProductiveFunction`) are no
-    longer reported as `[Proven]`. The values SBV works with are finite, hence a function that
-    produces an infinite list (such as `nats n = n .: nats (n+1)`) stands for an ideal value
-    that SBV can only approximate. Properties of the finite parts of such a list (its head, its
-    elements) are fine, but a proof could also mix it with the finiteness of lists to prove false
-    statements: Such a list is longer than any integer, in particular longer than itself. SBV now
-    takes productive functions on faith, similar to `smtFunctionNoTermination`: Proofs that depend
-    on them are marked as `[Modulo: f is infinite]` (or `[Modulo: f termination]` if the function
-    has a base case), and a note is printed at the end of the run. They can no longer be used in
-    measures, contracts, or measure helpers. Note that this applies to the infinite enumerations
-    `[n ..]` and `[n, m ..]` over integers, reals, and floats as well. It also applies to
-    `[n, m .. k]` over floats, which might not terminate, and over integers and reals unless
-    the step is a known constant, since this enumeration is infinite when the step is zero.
-    The line `Functions proven productive` is no longer printed.
-
-  * [SOUNDNESS] Fix a soundness bug in the weakest-precondition tool (`Data.SBV.Tools.WeakestPreconditions`).
-    A loop measure with several components is compared lexicographically, but only the measure
-    as a whole was required to be non-negative. A measure such as `[1, -i]` was thus accepted for
-    a loop that increments `i` forever, and the program was reported as totally correct. Each
-    component of the measure is now required to be non-negative whenever the loop iterates. If you
-    have a measure with a component that can go negative, you will get a failure saying that the
-    measure is negative, and will need to adjust it. Measures with a single component are not affected.
-
-  * [SOUNDNESS] Uninterpreted constants and functions can no longer be given names of the form
-    `sN`, `lN_sN`, or `argsN`, where `N` is a number (e.g., `uninterpret "l1_s0"`). These are the
-    names SBV itself generates for variables. A user name of this form could be captured by a
-    quantifier or a function parameter, changing the meaning of the formula: For instance, SBV
-    used to prove `quantifiedBool (\(Forall x) -> x .== uninterpret "l1_s0")`, i.e., that every
-    integer equals a constant. Such names are now rejected with an error; pick a different name.
-
-  * [SOUNDNESS] A name can no longer be used in two different roles in the same problem: as an
-    uninterpreted constant or function (`uninterpret`), as a function with a definition
-    (`smtFunction` and friends), or as a value picked by `some`. SBV decorates the names of the
-    latter two with their types, e.g., `some "c"` at type integer is named `c @Integer`, and
-    `uninterpret "c @Integer"` used to be the very same symbol for the solver. This allowed
-    properties of a defined function, or of a value picked by `some`, to be proven for an
-    uninterpreted value, which is supposed to be arbitrary. Such uses are now rejected with an
-    error; pick a different name.
-
-  * [SOUNDNESS] The name given to `mkTransitiveClosure`, `isPartialOrder`, `isLinearOrder`,
-    `isTreeOrder`, and `isPiecewiseLinearOrder` must uniquely identify the relation. This was
-    documented, but not checked: If the same name was used for two different relations, the
-    second one silently stood for the first. For instance, SBV used to prove that the transitive
-    closures of two different relations were equal, if they were given the same name. This is
-    now rejected with an error. Using the same name for the same relation remains fine.
-
-  * [SOUNDNESS] Fix a soundness bug in `recall` in TP: The cache of proven propositions did not
-    distinguish between two propositions that only differ in the types of the uninterpreted
-    values they mention. For instance, after proving a property of `uninterpret "c" :: SInteger`,
-    recalling the same property of `uninterpret "c" :: SWord8` was reported as proven, without
-    ever being checked.
-
-  * [SOUNDNESS] Fix two soundness bugs in TP, both of which allowed a proof object that does not
-    stand for a proven statement to be taken out of the place it belongs to, via an exception or
-    a mutable reference, and then be used as a regular proof:
-
-      - TP runs each proof script twice, the first being a dry run in which nothing is proven.
-        The proofs produced by the dry run are now marked as such: Using one as a helper is an
-        error, and if printed, it shows as `[Modulo: dry run, nothing is proven]`.
-      - The induction hypothesis given to the inductive step of `induct` and `sInduct` can now
-        only be used in that step. Using it anywhere else is an error.
-
-    Regular proof scripts are not affected.
+    Backwards compatibility: Some correct programs are rejected as well, and need changes.
+    Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
+    Enumerations with a symbolic step need the constraint above. A measure that refers to its
+    own function must be restated as a contract (see `Documentation/SBV/Examples/TP/Reverse.hs`).
 
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive

@@ -1,5 +1,5 @@
-[MEASURE] Verifying termination measures for: bad @(SBV Integer -> SBV Integer)
-[MEASURE] Checking: bad @(SBV Integer -> SBV Integer)
+[MEASURE] checkNewMeasures: 1 to verify
+[MEASURE] checkNewMeasures: verifying bad @(SBV Integer -> SBV Integer)
 
 EXCEPTION:
 
@@ -7,6 +7,7 @@ EXCEPTION:
 ***
 ***   Function: bad :: SBV Integer -> SBV Integer
 ***
-*** Every recursive call must be a direct argument to a data constructor
-*** (list cons, ADT constructor, etc.) to ensure productivity.
+*** Every recursive call must sit under a data constructor of the result
+*** (list cons, ADT constructor, etc.), and must not be used in any other
+*** way, to ensure productivity. Note that append is not a constructor.
 

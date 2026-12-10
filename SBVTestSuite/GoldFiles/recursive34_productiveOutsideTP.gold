@@ -1,0 +1,15 @@
+
+EXCEPTION:
+
+*** Data.SBV: Productive functions can only be used in TP proofs.
+***
+***   Function: ones
+***
+*** A productive function (smtProductiveFunction, or an enumeration that might
+*** be infinite, such as [n ..]) stands for a value that can be infinite. SBV can
+*** only approximate such values, and results that depend on them need not hold.
+*** TP keeps track of this dependency, see Data.SBV.TP. Otherwise:
+***
+***   - If the function always terminates, use smtFunction instead.
+***   - For enumerations, give an upper bound and a constant step.
+

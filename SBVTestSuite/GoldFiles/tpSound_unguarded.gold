@@ -1,9 +1,12 @@
 Lemma: false
-  Step: 1                          Q.E.D.
-  Step: 2                          Q.E.D.
-  Result:                          Q.E.D. [Modulo: liar termination]
-Lemma: allHorsesAreTheSameColor    Q.E.D. [Modulo: liar termination]
-Functions proven terminating: allSame
 
-NOT TRUSTED:
-[Modulo: liar termination] allHorsesAreTheSameColor :: Ɐxs ∷ [Integer] → Bool
+REJECTED:
+
+*** Data.SBV: Function marked as productive is not guarded-recursive.
+***
+***   Function: liar :: SBV Integer -> SBV [Integer]
+***
+*** Every recursive call must sit under a data constructor of the result
+*** (list cons, ADT constructor, etc.), and must not be used in any other
+*** way, to ensure productivity. Note that append is not a constructor.
+
