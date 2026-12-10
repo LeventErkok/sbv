@@ -1185,8 +1185,7 @@ instance CSTR => OrdSymbolic TYPE where {                                       
                           | True                    = b .<= a;                        \
 }                                                                                     \
 
--- Derive basic instances we need. NB. We don't give the SRational instance here. It's handled
--- in Data/SBV/Rational due to representation issues.
+-- Derive basic instances we need.
 MKSORD((),                          SInteger)
 MKSORD((),                          SWord8)
 MKSORD((),                          SWord16)
@@ -1201,6 +1200,7 @@ MKSORD((),                          SChar)
 MKSORD((SymVal a),                  (SList a))
 MKSORD((),                          SDouble)
 MKSORD((),                          SReal)
+MKSORD((),                          SRational)
 MKSORD((KnownNat n, BVIsNonZero n), (SWord n))
 MKSORD((KnownNat n, BVIsNonZero n), (SInt  n))
 MKSORD((ValidFloat eb sb),          (SFloatingPoint eb sb))

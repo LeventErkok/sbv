@@ -64,6 +64,7 @@ tests = testGroup "CodeGeneration.ExactNumbers"
   , testCase "compile and execute wide conversions" exactWideConversions
   , testCase "compile and execute wide real conversions" exactWideRealConversions
   , testCase "compile and execute rational arithmetic" exactRealArithmetic
+  , testCase "abort on a zero rational divisor or denominator" exactZeroDivisors
   , testCase "compile and execute exact table lookup" exactTableLookup
   , testCase "do not alias narrowed unchecked exact table indices" uncheckedExactTableIndices
   , testCase "compile and execute exact array keys and values" exactArray
@@ -336,6 +337,36 @@ exactRealArithmetic = withSystemTempDirectory "sbv-exact-real" $ \dir -> do
         cgOutput "base" base
         cgReturn result
   compileAndRunGMP dir "exactRealArithmetic" program ["83/7", "converted =2", "base =83/21"]
+
+-- | Division by zero over rationals, and a rational with a zero denominator: The generated program aborts.
+exactZeroDivisors :: Assertion
+exactZeroDivisors = do
+  check "exactRationalZeroDivisor" $ do
+        a <- cgInput "a" :: SBVCodeGen SInteger
+        b <- cgInput "b" :: SBVCodeGen SInteger
+        cgReturn (sRationalToSReal ((a .% 1) / (b .% 1)))
+  check "exactRationalZeroDenominator" $ do
+        a <- cgInput "a" :: SBVCodeGen SInteger
+        b <- cgInput "b" :: SBVCodeGen SInteger
+        cgReturn (sRationalToSReal (a .% b))
+ where check functionName body = withSystemTempDirectory "sbv-exact-zero-divisor" $ \dir -> do
+         let program = cgOverwriteFiles True >> cgSetDriverValues [5, 0] >> body
+         (_, cfg, bundle) <- compileToC' functionName program
+         renderCgPgmBundle (Just dir) (cfg, bundle)
+
+         (pkgExit, pkgOutput, pkgError) <- readProcessWithExitCode "pkg-config" ["--cflags", "--libs", "gmp"] ""
+         assertEqual pkgError ExitSuccess pkgExit
+
+         extraFlags <- maybe [] words <$> lookupEnv "SBV_C_TEST_FLAGS"
+         let source = dir </> functionName ++ ".c"
+             driver = dir </> functionName ++ "_driver.c"
+             exe    = dir </> functionName ++ "_driver"
+             args   = ["-std=c11", "-Wall", "-Werror", "-ffp-contract=off", source, driver, "-o", exe] ++ extraFlags ++ words pkgOutput
+         (ccExit, _, ccError) <- readProcessWithExitCode "cc" args ""
+         assertEqual ccError ExitSuccess ccExit
+
+         (runExit, _, runError) <- readProcessWithExitCode exe [] ""
+         assertBool (functionName ++ ": Expected the program to abort: " ++ runError) (runExit /= ExitSuccess)
 
 -- | Exercise finite tables with an unbounded index and GMP-backed integer and
 -- rational results, including negative and oversized default cases.

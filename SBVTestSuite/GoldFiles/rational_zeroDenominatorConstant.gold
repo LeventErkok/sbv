@@ -1,0 +1,4 @@
+EXCEPTION:
+
+*** Data.SBV: Rational with a zero denominator: <symbolic> :: SInteger .% 0
+

@@ -423,18 +423,11 @@ findTupleArities ks = Set.toAscList
 containsRationals :: Set Kind -> Bool
 containsRationals = not . Set.null . Set.filter isRational
 
--- Internally, we do *not* keep the rationals in reduced form! So, the boolean operators explicitly do the math
--- to make sure equivalent values are treated correctly.
+-- Rationals are reals for the solver, so that equal rationals are the very same value. A real stands for
+-- a rational if it is the ratio of two integers, and we require this whenever we introduce a rational, see 'kindRestrictions'.
 declRationals :: [Text]
-declRationals = [ "(declare-datatype SBVRational ((SBV.Rational (sbv.rat.numerator Int) (sbv.rat.denominator Int))))"
-                , ""
-                , "(define-fun sbv.rat.eq ((x SBVRational) (y SBVRational)) Bool"
-                , "   (= (* (sbv.rat.numerator   x) (sbv.rat.denominator y))"
-                , "      (* (sbv.rat.denominator x) (sbv.rat.numerator   y)))"
-                , ")"
-                , ""
-                , "(define-fun sbv.rat.notEq ((x SBVRational) (y SBVRational)) Bool"
-                , "   (not (sbv.rat.eq x y))"
+declRationals = [ "(define-fun sbv.rat.isRational ((x Real)) Bool"
+                , "   (exists ((n Int) (d Int)) (and (< 0 d) (= (* x (to_real d)) (to_real n))))"
                 , ")"
                 ]
 
@@ -679,8 +672,7 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
 
         bvOp     = all isBounded   arguments
         intOp    = any isUnbounded arguments
-        ratOp    = any isRational  arguments
-        realOp   = any isReal      arguments
+        realOp   = any (\a -> isReal a || isRational a) arguments   -- rationals are reals for the solver
         fpOp     = any (\a -> isDouble a || isFloat a || isFP a) arguments
         boolOp   = all isBoolean   arguments
         charOp   = any isChar      arguments
@@ -823,7 +815,7 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
                                 KReal         -> ("<", "<=")
                                 KFloat        -> ("fp.lt", "fp.leq")
                                 KDouble       -> ("fp.lt", "fp.leq")
-                                KRational     -> ("sbv.rat.lt", "sbv.rat.leq")
+                                KRational     -> ("<", "<=")
                                 KFP{}         -> ("fp.lt", "fp.leq")
                                 KChar         -> error "SBV.SMT.SMTLib2.cvtExp: unexpected string valued index"
                                 KString       -> error "SBV.SMT.SMTLib2.cvtExp: unexpected string valued index"
@@ -958,7 +950,7 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
         sh (SBVApp (TupleConstructor n)   args)  = "((as mkSBVTuple" <> showText n <> " " <> smtType (KTuple (map kindOf args)) <> ") " <> T.unwords (map cvtSV args) <> ")"
         sh (SBVApp (TupleAccess      i n) [tup]) = "(proj_" <> showText i <> "_SBVTuple" <> showText n <> " " <> cvtSV tup <> ")"
 
-        sh (SBVApp  RationalConstructor    [t, b]) = "(SBV.Rational " <> cvtSV t <> " " <> cvtSV b <> ")"
+        sh (SBVApp  RationalConstructor    [t, b]) = "(/ (to_real " <> cvtSV t <> ") (to_real " <> cvtSV b <> "))"
 
         sh (SBVApp Implies [a, b]) = "(=> " <> cvtSV a <> " " <> cvtSV b <> ")"
 
@@ -971,8 +963,6 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
           = f (any hasSign args) (map cvtSV args)
           | realOp, Just f <- lookup op smtOpRealTable
           = f (any hasSign args) (map cvtSV args)
-          | ratOp, Just f <- lookup op ratOpTable
-          = f (map cvtSV args)
           | fpOp, Just f <- lookup op smtOpFloatDoubleTable
           = f (any hasSign args) (map cvtSV args)
           | charOp || stringOp, Just f <- lookup op smtStringTable
@@ -1047,13 +1037,6 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
                                     , (GreaterEq,     lift2Cmp  ">=" "fp.geq")
                                     ]
 
-                ratOpTable = [ (Equal True,  lift2Rat "sbv.rat.eq")
-                             , (Equal False, lift2Rat "sbv.rat.eq")
-                             , (NotEqual,    lift2Rat "sbv.rat.notEq")
-                             ]
-                        where lift2Rat o [x, y] = "(" <> o <> " " <> x <> " " <> y <> ")"
-                              lift2Rat o sbvs   = error $ "SBV.SMTLib2.sh.lift2Rat: Unexpected arguments: " ++ show (o, sbvs)
-
                 -- equality and comparisons are the only thing that works on uninterpreted sorts and pretty much everything else
                 uninterpretedTable = [ (Equal True,  lift2S "="        "="        True)
                                      , (Equal False, lift2S "="        "="        True)
@@ -1084,7 +1067,7 @@ declareFun :: SV -> SBVType -> Maybe Text -> [Text]
 declareFun sv = declareName (showText sv)
 
 -- If we have a char, we have to make sure it's and SMTLib string of length exactly one
--- If we have a rational, we have to make sure the denominator is > 0
+-- If we have a rational, we have to make sure the underlying real is the ratio of two integers
 -- Otherwise, we just declare the name
 declareName :: Text -> SBVType -> Maybe Text -> [Text]
 declareName s t@(SBVType inputKS) mbCmnt = decl : restrict
@@ -1130,12 +1113,12 @@ declareName s t@(SBVType inputKS) mbCmnt = decl : restrict
         constraints = kindRestrictions resultVar result
 
 -- | The restrictions a value of the given kind has to satisfy, as SMTLib booleans, given the name of the value. The
--- representation we use for characters (strings) and rationals (pairs of integers) admit values that are not valid,
+-- representation we use for characters (strings) and rationals (reals) admit values that are not valid,
 -- and these have to be ruled out wherever such a value is introduced: declarations and quantifiers.
 kindRestrictions :: Text -> Kind -> [Text]
 kindRestrictions nm0 = walk 0 nm0 cstr
   where cstr KChar     nm = ["(= 1 (str.len " <> nm <> "))"]
-        cstr KRational nm = ["(< 0 (sbv.rat.denominator " <> nm <> "))"]
+        cstr KRational nm = ["(sbv.rat.isRational " <> nm <> ")"]
         cstr _         _  = []
 
         mkAnd [] _context = []
@@ -1282,9 +1265,12 @@ handleADT caps op args = case args of
 --     * @KUnbounded -> {KBounded, KUnbounded, KReal, KRational, KFloat/KDouble/KFP}@
 --     * @KReal      -> KUnbounded@
 --
+--     * @KRational  -> {KUnbounded, KReal}@
+--
 -- All of these are handled below (float/double/FP targets are routed through 'handleFPCast' via @tryFPCast@). Note
--- that a real or rational can never be a source (reals only appear via 'Data.SBV.sRealToSIntegerFloor', which targets 'KUnbounded';
--- rationals are not 'Integral'), so those directions are unreachable and left to 'error'.
+-- that a real can only be a source via 'Data.SBV.sRealToSIntegerFloor', which targets 'KUnbounded'. Likewise, a rational
+-- can only be a source via 'Data.SBV.sRationalToSIntegerFloor' and 'Data.SBV.sRationalToSReal'. The remaining directions
+-- are unreachable and left to 'error'.
 handleKindCast :: Kind -> Kind -> Text -> Text
 handleKindCast kFrom kTo a
   | kFrom == kTo
@@ -1302,10 +1288,16 @@ handleKindCast kFrom kTo a
       KUnbounded   -> case kTo of
                         KReal        -> "(to_real " <> a <> ")"
                         KBounded _ n -> "((_ int_to_bv " <> showText n <> ") " <> a <> ")"
-                        KRational    -> "(SBV.Rational " <> a <> " 1)"
+                        KRational    -> "(to_real " <> a <> ")"
                         _            -> tryFPCast
 
       KReal        -> case kTo of
+                        KUnbounded   -> "(to_int " <> a <> ")"
+                        _            -> tryFPCast
+
+      -- Rationals are reals for the solver: Going to a real is the identity, going to an integer is the floor.
+      KRational    -> case kTo of
+                        KReal        -> a
                         KUnbounded   -> "(to_int " <> a <> ")"
                         _            -> tryFPCast
 

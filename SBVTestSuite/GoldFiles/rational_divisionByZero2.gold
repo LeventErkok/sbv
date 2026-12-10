@@ -1,0 +1,3 @@
+RESULT: Falsifiable. Counterexample:
+  s0 = 0 % 1 :: Rational
+  s1 = 0 % 1 :: Rational

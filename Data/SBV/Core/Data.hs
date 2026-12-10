@@ -889,8 +889,7 @@ instance CSTR => Num TYPE where {                                               
   negate (SBV a) = SBV $ svUNeg   a;                                                    \
 }
 
--- Derive basic instances we need. NB. We don't give the SRational instance here. It's handled
--- in Data/SBV/Rational due to representation issues.
+-- Derive basic instances we need.
 MKSNUM((),                 SInteger,               KUnbounded)
 MKSNUM((),                 SWord8,                 (KBounded False  8))
 MKSNUM((),                 SWord16,                (KBounded False 16))
@@ -903,6 +902,7 @@ MKSNUM((),                 SInt64,                 (KBounded True  64))
 MKSNUM((),                 SFloat,                 KFloat)
 MKSNUM((),                 SDouble,                KDouble)
 MKSNUM((),                 SReal,                  KReal)
+MKSNUM((),                 SRational,              KRational)
 MKSNUM((KnownNat n),       (SWord n),              (KBounded False (intOfProxy (Proxy @n))))
 MKSNUM((KnownNat n),       (SInt  n),              (KBounded True  (intOfProxy (Proxy @n))))
 MKSNUM((ValidFloat eb sb), (SFloatingPoint eb sb), (KFP (intOfProxy (Proxy @eb)) (intOfProxy (Proxy @sb))))

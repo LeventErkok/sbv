@@ -27,6 +27,7 @@ module TestSuite.Basics.TPSoundness(tests) where
 import Utils.SBVTestFramework
 
 import Data.SBV.TP
+import Data.SBV.Control (SMTOption(SetTimeOut))
 
 import Prelude hiding (length, null, enumFrom)
 
@@ -80,6 +81,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_quantifiedRational"  quantifiedRational
    , exploit "tpSound_quantifiedChar"      quantifiedChar
    , exploit "tpSound_quantifiedNested"    quantifiedNested
+   , exploit "tpSound_rationalAssumed"     rationalAssumed
    ]
 
 -- | Are all the elements of the list the same?
@@ -471,3 +473,11 @@ quantifiedChar _ = lemma "twoChars" (\(Exists c) -> length (L.singleton c) .== 2
 -- | Same, when the rational is inside another value.
 quantifiedNested :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "t" (Rational, Integer) -> SBool))
 quantifiedNested _ = lemma "nested" (\(Exists t) -> (t^._1) .== 1 .&& (t^._1) .== 2) []
+
+-- | Converting a real to a rational used to assume that the real is rational, without leaving any trace of this
+-- assumption. So, an arbitrary real was proven to be rational. The conversion is now a function that is only
+-- specified over the rationals, and this must fail. (The solver cannot decide this, hence the time limit.)
+rationalAssumed :: (SMTConfig -> SMTConfig) -> TP (Proof SBool)
+rationalAssumed using = lemmaWith (using z3{solverSetOptions = [SetTimeOut 2000]}) "cIsRational" (sRationalToSReal (sRealToSRational c) .== c) []
+  where c :: SReal
+        c = uninterpret "c"

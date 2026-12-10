@@ -61,7 +61,6 @@ import Data.Maybe (isNothing, isJust, catMaybes, listToMaybe)
 import Data.IORef (readIORef, writeIORef, IORef, newIORef, modifyIORef')
 
 import Data.Time (getZonedTime)
-import Data.Ratio
 
 import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV, SBV, sbvToSV, kindOf, Kind(..)
                               , HasKind(..), mkConstCV, CVal(..), SMTResult(..)
@@ -86,7 +85,7 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
                               , Unchecked(..)
                               )
 
-import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..))
+import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
 import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, expandKinds, isSomeKindOfFloat, substituteADTVars)
 import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual)
@@ -1014,7 +1013,10 @@ recoverKindedValue si k e =
       KString     | ECon s      <- e      -> Just $ CV KString $ CString $ interpretString s
                   | True                  -> Nothing
 
-      KRational                           -> Just $ CV k $ CRational $ interpretRational       e
+      KRational   | ENum (i, _, _) <- e   -> Just $ mkConstCV k i
+                  | EReal i        <- e
+                  , isExactRational i     -> Just $ CV k $ CRational $ toRational i
+                  | True                  -> Nothing
       KList ek                            -> Just $ CV k $ CList     $ interpretList ek        e
       KSet ek                             -> Just $ CV k $ CSet      $ interpretSet ek         e
       KTuple{}                            -> Just $ CV k $ CTuple    $ interpretTuple          e
@@ -1033,11 +1035,6 @@ recoverKindedValue si k e =
                              [c] -> c
                              _   -> error $ "Expected a singleton char constant, received: <" ++ xs ++ ">"
 
-        interpretRational (EApp [ECon "SBV.Rational", v1, v2])
-           | Just (CV _ (CInteger n)) <- recoverKindedValue si KUnbounded v1
-           , Just (CV _ (CInteger d)) <- recoverKindedValue si KUnbounded v2
-           = n % d
-        interpretRational xs = error $ "Expected a rational constant, received: <" ++ show xs ++ ">"
 
         interpretList ek topExpr = walk topExpr
           where walk (EApp [ECon "as", v, _])      = walk v

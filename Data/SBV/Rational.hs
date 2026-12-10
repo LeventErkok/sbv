@@ -29,26 +29,50 @@ import qualified Data.Ratio as R
 import Data.SBV.Core.AlgReals (isExactRational)
 import Data.SBV.Core.Data
 import Data.SBV.Core.Model
-import Data.SBV.Core.Symbolic (newInternalVariable)
+import Data.SBV.Core.Operations (svDivide)
+import Data.SBV.Core.Symbolic (State(..), getRootState, UIName(..), UICodeKind(..))
+
+import Control.Monad (unless)
+import Data.IORef    (readIORef)
+
+import qualified Data.Map.Strict as Map
+import qualified Data.Text       as T
 import Data.SBV.Utils.Numeric (roundAway)
 
 infixl 7 .%
 
--- | Construct a symbolic rational from a given numerator and denominator. Note that
--- it is not possible to deconstruct a rational by taking numerator and denominator
--- fields, since we do not represent them canonically. (This is due to the fact that
--- SMTLib has no functions to compute the GCD. While we can define a recursive function
--- to do so, it would almost always imply non-decidability for even the simplest queries.)
+-- | Construct a symbolic rational from a given numerator and denominator. The denominator can be negative. If the
+-- denominator is zero, then the result is unspecified: It is some rational that only depends on the numerator, about
+-- which nothing else is known. (In Haskell, this is an error. Accordingly, we reject a denominator that is the literal
+-- zero.) Note that it is not possible to deconstruct a rational by taking its numerator and denominator.
 (.%) :: SInteger -> SInteger -> SRational
 top .% bot
+ | Just 0 <- unliteral bot
+ = error $ unlines [ ""
+                   , "*** Data.SBV: Rational with a zero denominator: " ++ show top ++ " .% 0"
+                   ]
  | Just t <- unliteral top
  , Just b <- unliteral bot
  = literal $ t R.% b
  | True
  = SBV $ SVal KRational $ Right $ cache res
- where res st = do t <- sbvToSV st top
-                   b <- sbvToSV st bot
-                   newExpr st KRational $ SBVApp RationalConstructor [t, b]
+ where ratio = SBV $ SVal KRational $ Right $ cache construct
+
+       construct st = do t <- sbvToSV st top
+                         b <- sbvToSV st bot
+                         newExpr st KRational $ SBVApp RationalConstructor [t, b]
+
+       res st = do rm <- readIORef (runMode st)
+                   case rm of
+                     CodeGen -> construct st -- The target language decides what to do with a zero denominator
+                     _       -> sbvToSV st $ ite (bot .== 0) (zeroDenominator top) ratio
+
+-- | The rational we get when the denominator is zero, as a function of the numerator. This is an uninterpreted function.
+zeroDenominator :: SInteger -> SRational
+zeroDenominator top = SBV $ SVal KRational $ Right $ cache res
+  where res st = do t  <- sbvToSV st top
+                    op <- newUninterpreted st (UIGiven "__internal_sbv_zeroDenominator") Nothing (SBVType [KUnbounded, KRational]) (UINone True)
+                    newExpr st KRational (SBVApp op [t])
 
 -- | Convert an SRational to an SInteger, @floor@ version. That is, it computes
 -- the largest integer @n@ that satisfies @(n .% 1) <= r@.
@@ -57,9 +81,13 @@ top .% bot
 --
 -- See 'sRationalToSIntegerRM' to select the rounding mode with a symbolic 'SRoundingMode'.
 sRationalToSIntegerFloor :: SRational -> SInteger
--- NB: We use @sDiv@ below because it implements division that truncates
--- towards negative infinity, which is exactly what @floor@ needs.
-sRationalToSIntegerFloor = lift1 floor (uncurry sDiv)
+sRationalToSIntegerFloor x
+  | Just i <- unliteral x
+  = literal $ floor i
+  | True
+  = SBV $ SVal KUnbounded $ Right $ cache res
+  where res st = do xv <- sbvToSV st x
+                    newExpr st KUnbounded (SBVApp (KindCast KRational KUnbounded) [xv])
 
 -- | Convert an SRational to an SInteger, @ceiling@ version. That is, it
 -- computes the smallest integer @n@ that satisfies @r <= (n .% 1)@.
@@ -180,103 +208,96 @@ sRationalToSIntegerRM rm x =
     (sRationalToSIntegerTruncate x)
     rm
 
--- | Convert an 'SRational' to an 'SReal'. This conversion is always exact: the
--- rational @t .% b@ maps to the real @t \/ b@. (Recall that denominators are
--- always positive, so no division-by-zero can arise here.)
+-- | Convert an 'SRational' to an 'SReal'. This conversion is always exact.
 sRationalToSReal :: SRational -> SReal
-sRationalToSReal = lift1 fromRational (\(t, b) -> sFromIntegral t / sFromIntegral b)
+sRationalToSReal x
+  | Just r <- unliteral x
+  = literal (fromRational r)
+  | True
+  = SBV $ SVal KReal $ Right $ cache res
+  where res st = do rm <- readIORef (runMode st)
+                    case rm of
+                      -- In code generation the real might be mapped to a floating-point type, so we do the division
+                      -- over the reals, on the canonical numerator and the denominator of the rational.
+                      CodeGen -> sbvToSV st (sFromIntegral (part "sbv.rat.numerator") / sFromIntegral (part "sbv.rat.denominator") :: SReal)
+                      _       -> do xv <- sbvToSV st x
+                                    newExpr st KReal (SBVApp (KindCast KRational KReal) [xv])
 
--- | Convert an 'SReal' to an 'SRational'. The conversion is /exact/ for reals
--- that are rational: a concrete rational is converted directly, while a
--- symbolic (or non-literal) real is handled by introducing a fresh symbolic
--- rational @r@ and constraining @'sRationalToSReal' r '.==' x@. Thus, whenever
--- the input real is representable as the ratio of two integers, the result
--- denotes exactly that same value---no precision is lost.
+        -- The numerator and the denominator. These are only available in generated code.
+        part :: T.Text -> SInteger
+        part nm = SBV $ SVal KUnbounded $ Right $ cache $ \st -> do xv <- sbvToSV st x
+                                                                    newExpr st KUnbounded $ SBVApp (Uninterpreted nm) [xv]
+
+-- | Convert an 'SReal' to an 'SRational'. If the real is rational, i.e., the ratio of two integers, then the
+-- result is exactly that value: No precision is lost. Otherwise the result is unspecified: It is some rational
+-- about which nothing is known, except that the conversion is a function, i.e., equal reals are converted to
+-- equal rationals. In other words, the conversion is characterized by:
 --
--- Note the caveat implied by this encoding: if the input real is /irrational/
--- (i.e., not expressible as a ratio of two integers), then the introduced
--- equality constraint is unsatisfiable, which renders the entire problem
--- @UNSAT@. In other words, using this function is an implicit assertion that
--- its argument is a rational number.
+-- @
+--     sRealToSRational (sRationalToSReal q) .== q
+-- @
+--
+-- for all rationals @q@. Note that this means the equality @sRationalToSReal (sRealToSRational x) .== x@ holds
+-- precisely when @x@ is rational, and it can be used to state that fact.
 sRealToSRational :: SReal -> SRational
 sRealToSRational x
   | Just v <- unliteral x, isExactRational v
   = literal (toRational v)
   | True
   = SBV $ SVal KRational $ Right $ cache res
-  where res st = do n <- newInternalVariable st KRational
-                    let r = SBV (SVal KRational (Right (cache (const (pure n))))) :: SRational
-                    internalConstraint st False [] $ unSBV $ sRationalToSReal r .== x
-                    pure n
+  where res st = do let root = getRootState st
 
--- | Get the numerator. Note that this is always symbolic since we don't have a concrete representation.
--- Furthermore this is only used internally and is not exported to the user, since it is not canonical.
-doNotExport_numerator :: SRational -> SInteger
-doNotExport_numerator x = SBV $ SVal KUnbounded $ Right $ cache res
+                    -- If this is the first time we are using the conversion, state what we know about it. Note that
+                    -- this is a closed formula, and it goes to the top-level, no matter where we are.
+                    known <- (realToRationalName `Map.member`) <$> readIORef (rUIMap root)
+                    unless known $ do
+                       let leftInverse = quantifiedBool $ \(Forall q) -> realToRational (sRationalToSReal q) .== q
+
+                       _ <- sbvToSV root (realToRational 0)
+                       internalConstraint root False [] (unSBV leftInverse)
+
+                    sbvToSV st (realToRational x)
+
+-- | The name of the function that converts reals to rationals.
+realToRationalName :: String
+realToRationalName = "__internal_sbv_realToRational"
+
+-- | The function that converts reals to rationals, for the solver. This is an uninterpreted function; what we
+-- know about it is asserted separately, see 'sRealToSRational'.
+realToRational :: SReal -> SRational
+realToRational x = SBV $ SVal KRational $ Right $ cache res
   where res st = do xv <- sbvToSV st x
-                    newExpr st KUnbounded $ SBVApp (Uninterpreted "sbv.rat.numerator") [xv]
+                    op <- newUninterpreted st (UIGiven realToRationalName) Nothing (SBVType [KReal, KRational]) (UINone True)
+                    newExpr st KRational (SBVApp op [xv])
 
--- | Get the numerator. Note that this is always symbolic since we don't have a concrete representation.
--- Furthermore this is only used internally and is not exported to the user, since it is not canonical.
-doNotExport_denominator :: SRational -> SInteger
-doNotExport_denominator x = SBV $ SVal KUnbounded $ Right $ cache res
-  where res st = do xv <- sbvToSV st x
-                    newExpr st KUnbounded $ SBVApp (Uninterpreted "sbv.rat.denominator") [xv]
-
--- | Num instance for SRational. Note that denominators are always positive.
-instance Num SRational where
-  fromInteger i  = SBV $ SVal KRational $ Left $ mkConstCV KRational (fromIntegral i :: Integer)
-  (+)            = lift2 (+)    (\(t1, b1) (t2, b2) -> (t1 * b2 + t2 * b1) .% (b1 * b2))
-  (-)            = lift2 (-)    (\(t1, b1) (t2, b2) -> (t1 * b2 - t2 * b1) .% (b1 * b2))
-  (*)            = lift2 (*)    (\(t1, b1) (t2, b2) -> (t1      * t2     ) .% (b1 * b2))
-  abs            = lift1 abs    (\(t, b) -> abs    t .% b)
-  negate         = lift1 negate (\(t, b) -> negate t .% b)
-  signum a       = ite (a .> 0) 1 $ ite (a .< 0) (-1) 0
-
--- | Fractional instance for SRational. Just like the 'Num' instance, division is
--- implemented at the SBV level via cross-multiplication, since SMTLib has no direct
--- support for our rational representation. Note that we keep the denominator positive:
--- dividing by @t2 .% b2@ multiplies the denominator by @t2@, which may be negative, so
--- we flip the signs of both parts when needed. Following the SBV convention for reals,
--- division by zero is defined to be zero.
+-- | Fractional instance for SRational. If the divisor is zero, then the result is unspecified: It is some rational that only
+-- depends on the dividend, about which nothing else is known. (In Haskell, this is an error. Accordingly, we reject a divisor
+-- that is the literal zero.)
 --
--- We mark this @OVERLAPPING@ as it takes precedence over the generic instance in "Data.SBV.Core.Model",
--- which would otherwise try to translate rational division as an SMTLib @Quot@ (which doesn't exist for our rationals).
+-- We mark this @OVERLAPPING@ as it takes precedence over the generic instance in "Data.SBV.Core.Model".
 instance {-# OVERLAPPING #-} Fractional SRational where
   fromRational = literal . fromRational
-  a / b        = ite (b .== 0) 0 (lift2 (/) divRat a b)
-    where divRat (t1, b1) (t2, b2) = ite (t2 .> 0) (        num .%         den)
-                                                   (negate  num .% negate  den)
-             where num = t1 * b2
-                   den = b1 * t2
 
--- | Symbolic ordering for SRational. Note that denominators are always positive.
-instance OrdSymbolic SRational where
-   (.<)  = lift2 (<)  (\(t1, b1) (t2, b2) -> (t1 * b2) .<  (b1 * t2))
-   (.<=) = lift2 (<=) (\(t1, b1) (t2, b2) -> (t1 * b2) .<= (b1 * t2))
-   (.>)  = lift2 (>)  (\(t1, b1) (t2, b2) -> (t1 * b2) .>  (b1 * t2))
-   (.>=) = lift2 (>=) (\(t1, b1) (t2, b2) -> (t1 * b2) .>= (b1 * t2))
+  a / b
+   | Just 0 <- unliteral b
+   = error $ unlines [ ""
+                     , "*** Data.SBV: Rational division by zero: " ++ show a ++ " / 0"
+                     ]
+   | Just x <- unliteral a
+   , Just y <- unliteral b
+   = literal $ x / y
+   | True
+   = SBV $ SVal KRational $ Right $ cache res
+   where quotient = SBV (svDivide (unSBV a) (unSBV b)) :: SRational
 
--- | Get the top and bottom parts. Internal only; do not export!
-doNotExport_getTB :: SRational -> (SInteger, SInteger)
-doNotExport_getTB a = (doNotExport_numerator a, doNotExport_denominator a)
+         res st = do rm <- readIORef (runMode st)
+                     case rm of
+                       CodeGen -> sbvToSV st quotient -- The target language decides what to do with a zero divisor
+                       _       -> sbvToSV st $ ite (b .== 0) (divisionByZero a) quotient
 
--- | Lift a function over one rational
-lift1 :: SymVal t => (Rational -> t) -> ((SInteger,  SInteger) -> SBV t) -> SRational -> SBV t
-lift1 cf f a
- | Just va <- unliteral a
- = literal (cf va)
- | True
- = f (doNotExport_getTB a)
-
--- | Lift a function over two rationals
-lift2 :: SymVal t => (Rational -> Rational -> t) -> ((SInteger,  SInteger) -> (SInteger,  SInteger) -> SBV t) -> SRational -> SRational -> SBV t
-lift2 cf f a b
- | Just va <- unliteral a, Just vb <- unliteral b
- = literal (va `cf` vb)
- | True
- = f (doNotExport_getTB a) (doNotExport_getTB b)
-
-{- HLint ignore type doNotExport_numerator   "Use camelCase" -}
-{- HLint ignore type doNotExport_denominator "Use camelCase" -}
-{- HLint ignore type doNotExport_getTB       "Use camelCase" -}
+-- | The rational we get when the divisor is zero, as a function of the dividend. This is an uninterpreted function.
+divisionByZero :: SRational -> SRational
+divisionByZero a = SBV $ SVal KRational $ Right $ cache res
+  where res st = do av <- sbvToSV st a
+                    op <- newUninterpreted st (UIGiven "__internal_sbv_rationalDivisionByZero") Nothing (SBVType [KRational, KRational]) (UINone True)
+                    newExpr st KRational (SBVApp op [av])

@@ -11,19 +11,12 @@
 [GOOD] (set-logic ALL) ; has unbounded values, using catch-all.
 [GOOD] ; --- tuples ---
 [GOOD] ; --- sums ---
-[GOOD] (declare-datatype SBVRational ((SBV.Rational (sbv.rat.numerator Int) (sbv.rat.denominator Int))))
-
-[GOOD] (define-fun sbv.rat.eq ((x SBVRational) (y SBVRational)) Bool
-          (= (* (sbv.rat.numerator   x) (sbv.rat.denominator y))
-             (* (sbv.rat.denominator x) (sbv.rat.numerator   y)))
-       )
-
-[GOOD] (define-fun sbv.rat.notEq ((x SBVRational) (y SBVRational)) Bool
-          (not (sbv.rat.eq x y))
+[GOOD] (define-fun sbv.rat.isRational ((x Real)) Bool
+          (exists ((n Int) (d Int)) (and (< 0 d) (= (* x (to_real d)) (to_real n))))
        )
 [GOOD] ; --- literal constants ---
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Array SBVRational Int)) ; tracks user variable "x"
+[GOOD] (declare-fun s0 () (Array Real Int)) ; tracks user variable "x"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -31,7 +24,7 @@
 [GOOD] ; --- assignments ---
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (define-fun s1 () SBVRational (SBV.Rational 5 3))
+[GOOD] (define-fun s1 () Real (/ 5.0 3.0))
 [GOOD] (define-fun s3 () Int 5)
 [GOOD] (define-fun s2 () Int (select s0 s1))
 [GOOD] (define-fun s4 () Bool (= s2 s3))

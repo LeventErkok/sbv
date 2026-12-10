@@ -248,7 +248,9 @@ gmpExpr cfg op svs resultKind args
            then lower $ namedCall "sbv_gmp_real_from_integer" [text "&sbv_local_gmp_ctx", a]
            else lower $ namedCall "sbv_gmp_real_from_s64"
                                   [text "&sbv_local_gmp_ctx", parens (text "int64_t") <+> a]
-         | fr == KReal && to == KUnbounded
+         | fr == KRational && to == KReal   -- Same representation
+         = lower a
+         | fr `elem` [KReal, KRational] && to == KUnbounded
          = if isExactGMPKind cfg to
            then lower $ namedCall "sbv_gmp_integer_from_real" [text "&sbv_local_gmp_ctx", a]
            else lower $ nativeResult to (namedCall "sbv_gmp_real_low_u64" [a])
@@ -266,7 +268,7 @@ gmpExpr cfg op svs resultKind args
          | isBounded fr && intSizeOf fr <= 64 && to `elem` [KReal, KRational]
          = lower $ namedCall (if hasSign fr then "sbv_gmp_real_from_s64" else "sbv_gmp_real_from_u64")
                              [text "&sbv_local_gmp_ctx", parens (text (if hasSign fr then "int64_t" else "uint64_t")) <+> a]
-         | fr == KReal && isBounded to && not (isWideBV to)
+         | fr `elem` [KReal, KRational] && isBounded to && not (isWideBV to)
          = lower $ nativeResult to (namedCall "sbv_gmp_real_low_u64" [a])
          | otherwise
          = unsupportedCast fr to
@@ -717,7 +719,7 @@ realRuntime =
   ++ concatMap realUnary [("neg", "mpq_neg"), ("abs", "mpq_abs")]
   ++ concatMap realBinary [("add", "mpq_add"), ("sub", "mpq_sub"), ("mul", "mpq_mul")]
   ++ ["static mpq_srcptr sbv_gmp_real_quot(sbv_gmp_ctx *ctx, mpq_srcptr a, mpq_srcptr b)"
-     , "{ mpq_ptr r = sbv_gmp_new_real(ctx); if (mpq_sgn(b) == 0) mpq_set_ui(r, 0, 1); else mpq_div(r, a, b); return r; }"
+     , "{ mpq_ptr r = sbv_gmp_new_real(ctx); if (mpq_sgn(b) == 0) abort(); mpq_div(r, a, b); return r; }"
      , ""
      , "static int sbv_gmp_real_cmp(mpq_srcptr a, mpq_srcptr b) { return mpq_cmp(a, b); }"
      , ""
@@ -743,7 +745,7 @@ rationalRuntime cfg
         ["static SRational sbv_gmp_rational_construct(sbv_gmp_ctx *ctx, mpz_srcptr numerator, mpz_srcptr denominator)"
         , "{"
         , "  mpq_ptr r = sbv_gmp_new_real(ctx);"
-        , "  if (mpz_sgn(denominator) == 0) { mpq_set_ui(r, 0, 1); return r; }"
+        , "  if (mpz_sgn(denominator) == 0) abort();"
         , "  mpz_set(mpq_numref(r), numerator); mpz_set(mpq_denref(r), denominator);"
         , "  if (mpz_sgn(mpq_denref(r)) < 0) { mpz_neg(mpq_numref(r), mpq_numref(r)); mpz_neg(mpq_denref(r), mpq_denref(r)); }"
         , "  mpq_canonicalize(r); return r;"
@@ -774,7 +776,7 @@ rationalRuntime cfg
         , "static SRational sbv_gmp_rational_construct(sbv_gmp_ctx *ctx, SInteger numerator, SInteger denominator)"
         , "{"
         , "  mpq_ptr r = sbv_gmp_new_real(ctx);"
-        , "  if (denominator == 0) { mpq_set_ui(r, 0, 1); return r; }"
+        , "  if (denominator == 0) abort();"
         , "  sbv_gmp_rational_set_s64(mpq_numref(r), (int64_t) numerator);"
         , "  sbv_gmp_rational_set_s64(mpq_denref(r), (int64_t) denominator);"
         , "  if (mpz_sgn(mpq_denref(r)) < 0) { mpz_neg(mpq_numref(r), mpq_numref(r)); mpz_neg(mpq_denref(r), mpq_denref(r)); }"

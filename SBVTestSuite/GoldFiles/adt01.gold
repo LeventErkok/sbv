@@ -18,15 +18,8 @@
                                                          (proj_2_SBVTuple3 T2)
                                                          (proj_3_SBVTuple3 T3))))))
 [GOOD] ; --- sums ---
-[GOOD] (declare-datatype SBVRational ((SBV.Rational (sbv.rat.numerator Int) (sbv.rat.denominator Int))))
-
-[GOOD] (define-fun sbv.rat.eq ((x SBVRational) (y SBVRational)) Bool
-          (= (* (sbv.rat.numerator   x) (sbv.rat.denominator y))
-             (* (sbv.rat.denominator x) (sbv.rat.numerator   y)))
-       )
-
-[GOOD] (define-fun sbv.rat.notEq ((x SBVRational) (y SBVRational)) Bool
-          (not (sbv.rat.eq x y))
+[GOOD] (define-fun sbv.rat.isRational ((x Real)) Bool
+          (exists ((n Int) (d Int)) (and (< 0 d) (= (* x (to_real d)) (to_real n))))
        )
 [GOOD] ; --- ADTs  --- 
 [GOOD] ; User defined ADT: Maybe
@@ -69,7 +62,7 @@
            (AEither (getAEither_1 (Either (SBVTuple2 (Maybe Int) Bool) (Seq Int))))
            (APair (getAPair_1 ADT) (getAPair_2 ADT))
            (KChar (getKChar_1 String))
-           (KRational (getKRational_1 SBVRational))
+           (KRational (getKRational_1 Real))
            (KArray (getKArray_1 (Array Int Bool)))
        ))
 [GOOD] ; --- literal constants ---
@@ -77,7 +70,7 @@
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () ADT) ; tracks user variable "e"
 [GOOD] (assert (and (= 1 (str.len (getKChar_1 s0)))
-                    (< 0 (sbv.rat.denominator (getKRational_1 s0)))
+                    (sbv.rat.isRational (getKRational_1 s0))
                ))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---

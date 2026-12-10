@@ -27,7 +27,6 @@ import Data.Char  (intToDigit, ord, chr)
 import Data.Int   (Int8, Int16, Int32, Int64)
 import Data.List  (isPrefixOf)
 import Data.Maybe (fromMaybe, listToMaybe)
-import Data.Ratio (numerator, denominator)
 import Data.Word  (Word8, Word16, Word32, Word64)
 import Data.Text  (Text)
 import qualified Data.Text as T
@@ -381,9 +380,9 @@ showSMTDouble d
                            in "(fp #b" <> s <> " #b" <> e <> " #b" <> m <> ")"
    where as s = "(_ " <> s <> " 11 53)"
 
--- | Show an SBV rational as an SMTLib value. This is used for faithful rationals.
+-- | Show an SBV rational as an SMTLib value. Rationals are reals for the solver.
 showSMTRational :: Rational -> Text
-showSMTRational r = "(SBV.Rational " <> showNegativeNumber (numerator r) <> " " <> showNegativeNumber (denominator r) <> ")"
+showSMTRational = T.pack . algRealToSMTLib2 . fromRational
 
 -- | Convert a CV to an SMTLib2 compliant value
 cvToSMTLib :: CV -> Text

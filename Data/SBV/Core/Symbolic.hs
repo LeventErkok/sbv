@@ -240,7 +240,7 @@ data Op = Plus
         | SetOp SetOp                           -- Set operations, categorized separately
         | TupleConstructor Int                  -- Construct an n-tuple
         | TupleAccess Int Int                   -- Access element i of an n-tuple; second argument is n
-        | RationalConstructor                   -- Construct a rational. Note that there's no access to numerator or denominator, since we cannot store rationals in canonical form
+        | RationalConstructor                   -- Construct a rational from a numerator and a non-zero denominator
         | ADTOp ADTOp                           -- ADT access/construction/testing
 
         -- Arrays

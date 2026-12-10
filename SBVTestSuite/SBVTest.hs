@@ -43,6 +43,7 @@ import qualified TestSuite.Basics.Lambda
 import qualified TestSuite.Basics.List
 import qualified TestSuite.Basics.ModelValidate
 import qualified TestSuite.Basics.NameCapture
+import qualified TestSuite.Basics.Rational
 import qualified TestSuite.Basics.Nonlinear
 import qualified TestSuite.Basics.ProofTests
 import qualified TestSuite.Basics.PseudoBoolean
@@ -182,6 +183,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Basics.List.tests
                       , TestSuite.Basics.ModelValidate.tests
                       , TestSuite.Basics.NameCapture.tests
+                      , TestSuite.Basics.Rational.tests
                       , TestSuite.Basics.ModelValidate.testsABC
                       , TestSuite.Basics.Nonlinear.tests
                       , TestSuite.Basics.ProofTests.tests

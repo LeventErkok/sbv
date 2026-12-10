@@ -267,7 +267,7 @@ smtType (KApp s ks)     = kindParen $ T.unwords (T.pack s : map smtType         
 smtType (KADT s pks _)  = kindParen $ T.unwords (T.pack s : map (smtType . snd) pks)
 smtType (KTuple [])     = "SBVTuple0"
 smtType (KTuple kinds)  = "(SBVTuple" <> showText (length kinds) <> " " <> T.unwords (smtType <$> kinds) <> ")"
-smtType KRational       = "SBVRational"
+smtType KRational       = "Real"         -- restricted to rational values, see kindRestrictions in SMTLib2
 smtType (KArray  k1 k2) = "(Array " <> smtType k1 <> " " <> smtType k2 <> ")"
 
 instance Eq G.DataType where

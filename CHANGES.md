@@ -28,13 +28,22 @@
         uninterpreted value, a defined function, or a value picked by `some`; a relation name
         (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations.
       - Weakest preconditions: Loop measures with a component that can go negative.
-      - Quantifiers: Quantified rationals with a zero denominator, and quantified characters
-        that are not a single character. (Free variables were already restricted.)
+      - Quantifiers: Quantified characters that are not a single character. (Free variables
+        were already restricted.)
+      - Rationals: These are now reals that are restricted to be rational for the solver, instead
+        of pairs of integers. With pairs, equal rationals were not interchangeable in lists, tuples,
+        arrays, and as arguments to uninterpreted functions; `n .% d` was wrong for negative `d`,
+        and was equal to everything for zero `d`. `sRealToSRational` used to assume its argument
+        is rational; it is now a function that is unspecified for other reals.
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
     Enumerations with a symbolic step need the constraint above. A measure that refers to its
     own function must be restated as a contract (see `Documentation/SBV/Examples/TP/Reverse.hs`).
+    For an arbitrary real `x`, `sRationalToSReal (sRealToSRational x) .== x` is no longer provable:
+    It holds exactly when `x` is rational, and can be used as a constraint to say so. For rationals,
+    a literal zero as the denominator of `.%` or the divisor of `/` is now an error, and a symbolic
+    one gives an unspecified value. Generated C aborts in these cases.
 
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive

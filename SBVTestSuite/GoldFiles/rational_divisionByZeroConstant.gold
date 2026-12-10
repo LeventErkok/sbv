@@ -1,0 +1,4 @@
+EXCEPTION:
+
+*** Data.SBV: Rational division by zero: <symbolic> :: SRational / 0
+

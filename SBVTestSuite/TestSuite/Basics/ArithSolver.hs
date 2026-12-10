@@ -957,7 +957,6 @@ realRatConvs = [ testCase "realConv1" $ assertIsThm $ respectsLe sRealToSInteger
                , testCase "convertCov9" $ assertIsSat $ \(x :: SRational) (y :: SRational) (r :: SRational) -> (x / y) .== r
 
                , testCase "ratDiv1" $ assertIsThm ratDivCancels
-               , testCase "ratDiv2" $ assertIsThm ratDivByZero
                ]
  where -- (x <= y) ==> (round x <= round y)
        respectsLe :: OrdSymbolic a => (SRoundingMode -> a -> SInteger) -> SRoundingMode -> a -> a -> SBool
@@ -1027,19 +1026,15 @@ realRatConvs = [ testCase "realConv1" $ assertIsThm $ respectsLe sRealToSInteger
        ratDivCancels :: SRational -> SRational -> SBool
        ratDivCancels x y = (y ./= 0) .=> ((x / y) * y .== x)
 
-       -- Division by zero is defined to be zero, matching the SBV convention for reals.
-       ratDivByZero :: SRational -> SRational -> SBool
-       ratDivByZero x y = (y .== 0) .=> ((x / y) .== 0)
-
        -- rational -> real -> rational is the identity: no precision is lost.
        ratToRealToRat :: SRational -> SBool
        ratToRealToRat x = sRealToSRational (sRationalToSReal x) .== x
 
-       -- real -> rational -> real is the identity. Recall that sRealToSRational
-       -- implicitly asserts that its argument is rational, so this holds for
-       -- every (well-defined) real here.
-       realToRatToReal :: SReal -> SBool
-       realToRatToReal x = sRationalToSReal (sRealToSRational x) .== x
+       -- real -> rational -> real is the identity, for a real that is rational. (It does not hold
+       -- for an arbitrary real: The conversion is unspecified for the reals that are not rational.)
+       realToRatToReal :: SRational -> SBool
+       realToRatToReal q = sRationalToSReal (sRealToSRational x) .== x
+         where x = sRationalToSReal q
 
 -- Test these with make test TGT=sEnum_
 genEnums :: [TestTree]
