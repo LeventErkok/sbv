@@ -38,6 +38,8 @@
         arrays, and as arguments to uninterpreted functions; `n .% d` was wrong for negative `d`,
         and was equal to everything for zero `d`. `sRealToSRational` used to assume its argument
         is rational; it is now a function that is unspecified for other reals.
+      - Lists: `minimum` and `maximum` of a symbolic list could be a value that is not in
+        the list. (This one is a fix, nothing is rejected.)
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.

@@ -53,6 +53,10 @@ tests =
     , goldenCapturedIO "listFloat2"    $ run listFloat2
     , goldenCapturedIO "listFloat3"    $ run listFloat3
     , testCase         "seqExamples9"  $ assert seqExamples9
+    , testCase         "listMinOne"    $ assertIsThm $ \(x :: SInteger)   -> L.minimum (L.singleton x) .== x
+    , testCase         "listMaxOne"    $ assertIsThm $ \(x :: SInteger)   -> L.maximum (L.singleton x) .== x
+    , testCase         "listMinTwo"    $ assertIsThm $ \(x :: SInteger) y -> L.minimum (L.singleton x ++ L.singleton y) .== x `smin` y
+    , testCase         "listMaxTwo"    $ assertIsThm $ \(x :: SInteger) y -> L.maximum (L.singleton x ++ L.singleton y) .== x `smax` y
     ]
 
 checkWith :: SMTConfig -> Symbolic () -> CheckSatResult -> IO ()

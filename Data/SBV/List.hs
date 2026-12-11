@@ -936,7 +936,8 @@ minimum xs
   | Just lxs@(_:_) <- unliteral xs
   = literal (P.minimum lxs)
   | True
-  = foldr (smin @(SBV a)) (some "SList.minimum" (const sTrue)) xs
+  = ite (null xs) (some "SList.minimum" (const sTrue)) (foldl (smin @(SBV a)) h t)
+  where (h, t) = uncons xs
 
 -- | Maximum of a list that has symbolic-ordering. If the list is empty, then
 -- the result is underspecified, i.e., it is an arbitrary element of the element type.
@@ -951,7 +952,8 @@ maximum xs
   | Just lxs@(_:_) <- unliteral xs
   = literal (P.maximum lxs)
   | True
-  = foldr (smax @(SBV a)) (some "SList.maximum" (const sTrue)) xs
+  = ite (null xs) (some "SList.maximum" (const sTrue)) (foldl (smax @(SBV a)) h t)
+  where (h, t) = uncons xs
 
 -- | Difference.
 --
