@@ -1329,7 +1329,7 @@ enumFromThenToIntegerNZ x z delta = ite (delta .> 0) (up x delta z) (down x delt
 
 -- | @[x, y ..]@ for a bounded type, given a way to convert from integers, the integer values of @x@ and @y@, and
 -- those of the minimum and the maximum of the type. Note that this is an infinite list if @x == y@.
--- We decide that case here, without going thru the integer enumeration, to keep the check for it simple: See 'infiniteWhen'.
+-- We decide that case here, without going thru the integer enumeration, to keep the check for it simple: See @infiniteWhen@.
 -- Not meant to be called directly; it is used in defining 'EnumSymbolic' instances.
 enumFromThenBounded :: forall a. SymVal a => (SInteger -> SBV a) -> SInteger -> SInteger -> SInteger -> SInteger -> SList a
 enumFromThenBounded conv x y lo hi = ite (x .== y)
