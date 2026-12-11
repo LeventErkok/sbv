@@ -55,8 +55,8 @@ module Data.SBV.List (
         -- * Mapping
         , map, concatMap
 
-        -- * Difference
-        , (\\)
+        -- * Deletion and difference
+        , delete, (\\)
 
         -- * Folding
         , foldl, foldr
@@ -110,7 +110,7 @@ import Data.SBV.Core.Symbolic (State(..), newInternalVariable)
 import qualified Data.Char as C
 
 import Data.List (genericLength, genericIndex, genericDrop, genericTake, genericReplicate)
-import qualified Data.List as L (inits, tails, isSuffixOf, isPrefixOf, isInfixOf, partition, (\\))
+import qualified Data.List as L (inits, tails, isSuffixOf, isPrefixOf, isInfixOf, partition, delete, (\\))
 
 import Data.Proxy
 
@@ -955,23 +955,44 @@ maximum xs
   = ite (null xs) (some "SList.maximum" (const sTrue)) (foldl (smax @(SBV a)) h t)
   where (h, t) = uncons xs
 
--- | Difference.
+-- | Delete the first occurrence of an element from a list, if there is one.
+--
+-- >>> delete 2 [1, 2, 3, 2 :: SInteger]
+-- [1,3,2] :: [SInteger]
+-- >>> prove $ \(xs :: SList Integer) -> xs .== [1, 2, 1] .=> delete 1 xs .== [2, 1]
+-- Q.E.D.
+delete :: forall a. (Eq a, SymVal a) => SBV a -> SList a -> SList a
+delete e l
+ | Just e' <- unliteral e, Just l' <- unliteral l
+ = literal (L.delete e' l')
+ | True
+ = def e l
+ where def = smtFunction "sbv.delete"
+           $ \x xs -> [sCase| xs of
+                         []    -> []
+                         h : t -> ite (x .== h) t (h .: def x t)
+                      |]
+
+-- | Difference: Delete the first occurrence of each element of the second list from the first.
 --
 -- >>> [1, 2] \\ [3, 4 :: SInteger]
 -- [1,2] :: [SInteger]
 -- >>> [1, 2] \\ [2, 4 :: SInteger]
 -- [1] :: [SInteger]
+-- >>> prove $ \(xs :: SList Integer) -> xs .== [1, 2, 1] .=> xs \\ [1] .== [2, 1]
+-- Q.E.D.
 (\\) :: forall a. (Eq a, SymVal a) => SList a -> SList a -> SList a
 xs \\ ys
  | Just xs' <- unliteral xs, Just ys' <- unliteral ys
  = literal (xs' L.\\ ys')
+ | isConcretelyEmpty xs || isConcretelyEmpty ys   -- Nothing to delete from, or nothing to delete
+ = xs
  | True
  = def xs ys
  where def = smtFunction "sbv.diff"
-           $ \x y -> [sCase| x of
-                        []    -> []
-                        h : t -> let r = def t y
-                                 in ite (h `elem` y) r (h .: r)
+           $ \x y -> [sCase| y of
+                        []    -> x
+                        h : t -> def (delete h x) t
                      |]
 infix 5 \\  -- CPP: do not eat the final newline
 

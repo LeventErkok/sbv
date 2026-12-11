@@ -39,7 +39,8 @@
         and was equal to everything for zero `d`. `sRealToSRational` used to assume its argument
         is rational; it is now a function that is unspecified for other reals.
       - Lists: `minimum` and `maximum` of a symbolic list could be a value that is not in
-        the list. (This one is a fix, nothing is rejected.)
+        the list. `\\` on symbolic lists removed all occurrences of each element, instead of
+        just the first, as Haskell does. (These are fixes, nothing is rejected.)
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
@@ -49,6 +50,9 @@
     It holds exactly when `x` is rational, and can be used as a constraint to say so. For rationals,
     a literal zero as the denominator of `.%` or the divisor of `/` is now an error, and a symbolic
     one gives an unspecified value. Generated C aborts in these cases.
+
+  * Add `Data.SBV.List.delete`, removing the first occurrence of an element from a list. Proofs
+    about `delete` and `\\` are in `Documentation/SBV/Examples/TP/Lists.hs`.
 
   * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
     rejects the classic false proof that all horses are the same color. The inductive

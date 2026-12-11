@@ -57,6 +57,9 @@ tests =
     , testCase         "listMaxOne"    $ assertIsThm $ \(x :: SInteger)   -> L.maximum (L.singleton x) .== x
     , testCase         "listMinTwo"    $ assertIsThm $ \(x :: SInteger) y -> L.minimum (L.singleton x ++ L.singleton y) .== x `smin` y
     , testCase         "listMaxTwo"    $ assertIsThm $ \(x :: SInteger) y -> L.maximum (L.singleton x ++ L.singleton y) .== x `smax` y
+    , testCase         "listDelFirst"  $ assertIsThm $ \(xs :: SList Integer)    -> xs .== [1, 2, 1] .=> L.delete 1 xs .== [2, 1]
+    , testCase         "listDiffFirst" $ assertIsThm $ \(xs :: SList Integer)    -> xs .== [1, 2, 1] .=> xs L.\\ [1] .== [2, 1]
+    , testCase         "listDiffDups"  $ assertIsThm $ \(xs :: SList Integer) ys -> xs .== [1, 1, 1, 2] .&& ys .== [1, 1] .=> xs L.\\ ys .== [1, 2]
     ]
 
 checkWith :: SMTConfig -> Symbolic () -> CheckSatResult -> IO ()

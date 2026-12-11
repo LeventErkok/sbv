@@ -51,7 +51,9 @@ module Documentation.SBV.Examples.TP.Lists (
    , destutter, destutterIdempotent
 
      -- * Difference
-   , appendDiff, diffAppend, diffDiff
+   , deleteNotElem, deleteAppendIn, deleteAppendOut, deleteDelete, deleteDiff
+   , consDiffIn, consDiffOut
+   , appendDiff, appendDiffCancel, appendDiffDisjoint, diffAppend, diffDiff
 
      -- * Partition
    , partition1, partition2
@@ -70,7 +72,7 @@ module Documentation.SBV.Examples.TP.Lists (
    , count, countOneStep, countAppend, takeDropCount, countNonNeg, countElem, elemCount
 
    -- * Disjointness
-   , disjoint, disjointDiff
+   , disjoint, disjointCons, disjointDiff, disjointDiffFlip
 
    -- * Interleaving
    , interleave, uninterleave, interleaveLen, interleaveRoundTrip
@@ -1264,123 +1266,433 @@ destutterIdempotent = do
           (\(Forall xs) -> destutter (destutter xs) .== destutter xs)
           [proofOf helper2, proofOf helper3]
 
--- | @(as ++ bs) \\ cs == (as \\ cs) ++ (bs \\ cs)@
+-- | @x `notElem` xs ==> delete x xs == xs@
 --
--- >>> runTP $ appendDiff @Integer
--- Inductive lemma: appendDiff
+-- >>> runTP $ deleteNotElem @Integer
+-- Inductive lemma: deleteNotElem
+--   Step: Base                      Q.E.D.
+--   Step: 1                         Q.E.D.
+--   Step: 2                         Q.E.D.
+--   Result:                         Q.E.D.
+-- Functions proven terminating: sbv.delete
+-- [Proven] deleteNotElem :: Ɐxs ∷ [Integer] → Ɐx ∷ Integer → Bool
+deleteNotElem :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "xs" [a] -> Forall "x" a -> SBool))
+deleteNotElem = induct "deleteNotElem"
+                       (\(Forall xs) (Forall x) -> x `notElem` xs .=> delete x xs .== xs) $
+                       \ih (a, as) x -> [x `notElem` (a .: as)]
+                                     |- delete x (a .: as)
+                                     =: a .: delete x as
+                                     ?? ih
+                                     =: a .: as
+                                     =: qed
+
+-- | @c `elem` as ==> delete c (as ++ bs) == delete c as ++ bs@
+--
+-- >>> runTP $ deleteAppendIn @Integer
+-- Inductive lemma: deleteAppendIn
+--   Step: Base                       Q.E.D.
+--   Step: 1                          Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                    Q.E.D.
+--     Step: 2.1.2                    Q.E.D.
+--     Step: 2.2.1                    Q.E.D.
+--     Step: 2.2.2                    Q.E.D.
+--     Step: 2.2.3                    Q.E.D.
+--     Step: 2.Completeness           Q.E.D.
+--   Result:                          Q.E.D.
+-- Functions proven terminating: sbv.delete
+-- [Proven] deleteAppendIn :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐc ∷ Integer → Bool
+deleteAppendIn :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "c" a -> SBool))
+deleteAppendIn = induct "deleteAppendIn"
+                        (\(Forall as) (Forall bs) (Forall c) -> c `elem` as .=> delete c (as ++ bs) .== delete c as ++ bs) $
+                        \ih (a, as) bs c -> [c `elem` (a .: as)]
+                                         |- delete c ((a .: as) ++ bs)
+                                         =: delete c (a .: (as ++ bs))
+                                         =: cases [ c .== a ==> as ++ bs
+                                                             =: delete c (a .: as) ++ bs
+                                                             =: qed
+                                                  , c ./= a ==> a .: delete c (as ++ bs)
+                                                             ?? ih
+                                                             =: a .: (delete c as ++ bs)
+                                                             =: delete c (a .: as) ++ bs
+                                                             =: qed
+                                                  ]
+
+-- | @c `notElem` as ==> delete c (as ++ bs) == as ++ delete c bs@
+--
+-- >>> runTP $ deleteAppendOut @Integer
+-- Inductive lemma: deleteAppendOut
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2                           Q.E.D.
+--   Step: 3                           Q.E.D.
+--   Step: 4                           Q.E.D.
+--   Result:                           Q.E.D.
+-- Functions proven terminating: sbv.delete
+-- [Proven] deleteAppendOut :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐc ∷ Integer → Bool
+deleteAppendOut :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "c" a -> SBool))
+deleteAppendOut = induct "deleteAppendOut"
+                         (\(Forall as) (Forall bs) (Forall c) -> c `notElem` as .=> delete c (as ++ bs) .== as ++ delete c bs) $
+                         \ih (a, as) bs c -> [c `notElem` (a .: as)]
+                                          |- delete c ((a .: as) ++ bs)
+                                          =: delete c (a .: (as ++ bs))
+                                          =: a .: delete c (as ++ bs)
+                                          ?? ih
+                                          =: a .: (as ++ delete c bs)
+                                          =: (a .: as) ++ delete c bs
+                                          =: qed
+
+-- | @delete x (delete y as) == delete y (delete x as)@
+--
+-- >>> runTP $ deleteDelete @Integer
+-- Inductive lemma: deleteDelete
+--   Step: Base                     Q.E.D.
+--   Step: 1 (3 way case split)
+--     Step: 1.1.1                  Q.E.D.
+--     Step: 1.1.2                  Q.E.D.
+--     Step: 1.2.1                  Q.E.D.
+--     Step: 1.2.2                  Q.E.D.
+--     Step: 1.3.1                  Q.E.D.
+--     Step: 1.3.2                  Q.E.D.
+--     Step: 1.3.3                  Q.E.D.
+--     Step: 1.Completeness         Q.E.D.
+--   Result:                        Q.E.D.
+-- Functions proven terminating: sbv.delete
+-- [Proven] deleteDelete :: Ɐas ∷ [Integer] → Ɐx ∷ Integer → Ɐy ∷ Integer → Bool
+deleteDelete :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "x" a -> Forall "y" a -> SBool))
+deleteDelete = induct "deleteDelete"
+                      (\(Forall as) (Forall x) (Forall y) -> delete x (delete y as) .== delete y (delete x as)) $
+                      \ih (a, as) x y -> [] |- delete x (delete y (a .: as))
+                                            =: cases [ y .== a             ==> delete x as
+                                                                            =: delete y (delete x (a .: as))
+                                                                            =: qed
+                                                     , y ./= a .&& x .== a ==> delete y as
+                                                                            =: delete y (delete x (a .: as))
+                                                                            =: qed
+                                                     , y ./= a .&& x ./= a ==> a .: delete x (delete y as)
+                                                                            ?? ih
+                                                                            =: a .: delete y (delete x as)
+                                                                            =: delete y (delete x (a .: as))
+                                                                            =: qed
+                                                     ]
+
+-- | @delete x (as \\ bs) == delete x as \\ bs@
+--
+-- >>> runTP $ deleteDiff @Integer
+-- Inductive lemma: deleteDelete
+--   Step: Base                     Q.E.D.
+--   Step: 1 (3 way case split)
+--     Step: 1.1.1                  Q.E.D.
+--     Step: 1.1.2                  Q.E.D.
+--     Step: 1.2.1                  Q.E.D.
+--     Step: 1.2.2                  Q.E.D.
+--     Step: 1.3.1                  Q.E.D.
+--     Step: 1.3.2                  Q.E.D.
+--     Step: 1.3.3                  Q.E.D.
+--     Step: 1.Completeness         Q.E.D.
+--   Result:                        Q.E.D.
+-- Inductive lemma: deleteDiffH
+--   Step: Base                     Q.E.D.
+--   Step: 1                        Q.E.D.
+--   Step: 2                        Q.E.D.
+--   Step: 3                        Q.E.D.
+--   Step: 4                        Q.E.D.
+--   Result:                        Q.E.D.
+-- Lemma: deleteDiff                Q.E.D.
+-- Functions proven terminating: sbv.delete, sbv.diff
+-- [Proven] deleteDiff :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐx ∷ Integer → Bool
+deleteDiff :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "x" a -> SBool))
+deleteDiff = do
+   dd <- deleteDelete @a
+
+   -- Induction is on the list we take away, so that goes first
+   h <- induct "deleteDiffH"
+               (\(Forall @"bs" (bs :: SList a)) (Forall @"as" as) (Forall @"x" x) -> delete x (as \\ bs) .== delete x as \\ bs) $
+               \ih (b, bs) as x -> [] |- delete x (as \\ (b .: bs))
+                                      =: delete x (delete b as \\ bs)
+                                      ?? ih `at` (Inst @"as" (delete b as), Inst @"x" x)
+                                      =: delete x (delete b as) \\ bs
+                                      ?? dd `at` (Inst @"as" as, Inst @"x" x, Inst @"y" b)
+                                      =: delete b (delete x as) \\ bs
+                                      =: delete x as \\ (b .: bs)
+                                      =: qed
+
+   lemma "deleteDiff"
+         (\(Forall as) (Forall bs) (Forall x) -> delete x (as \\ bs) .== delete x as \\ bs)
+         [proofOf h]
+
+-- | @c `elem` as ==> (c : cs) \\ as == cs \\ delete c as@
+--
+-- >>> runTP $ consDiffIn @Integer
+-- Inductive lemma: consDiffIn
 --   Step: Base                   Q.E.D.
 --   Step: 1                      Q.E.D.
 --   Step: 2 (2 way case split)
 --     Step: 2.1.1                Q.E.D.
 --     Step: 2.1.2                Q.E.D.
---     Step: 2.1.3                Q.E.D.
 --     Step: 2.2.1                Q.E.D.
 --     Step: 2.2.2                Q.E.D.
 --     Step: 2.2.3                Q.E.D.
+--     Step: 2.2.4                Q.E.D.
 --     Step: 2.Completeness       Q.E.D.
 --   Result:                      Q.E.D.
--- Functions proven terminating: sbv.diff
+-- Functions proven terminating: sbv.delete, sbv.diff
+-- [Proven] consDiffIn :: Ɐas ∷ [Integer] → Ɐcs ∷ [Integer] → Ɐc ∷ Integer → Bool
+consDiffIn :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "cs" [a] -> Forall "c" a -> SBool))
+consDiffIn = induct "consDiffIn"
+                    (\(Forall as) (Forall cs) (Forall c) -> c `elem` as .=> (c .: cs) \\ as .== cs \\ delete c as) $
+                    \ih (a, as) cs c -> [c `elem` (a .: as)]
+                                     |- (c .: cs) \\ (a .: as)
+                                     =: delete a (c .: cs) \\ as
+                                     =: cases [ c .== a ==> cs \\ as
+                                                         =: cs \\ delete c (a .: as)
+                                                         =: qed
+                                              , c ./= a ==> (c .: delete a cs) \\ as
+                                                         ?? ih `at` (Inst @"cs" (delete a cs), Inst @"c" c)
+                                                         =: delete a cs \\ delete c as
+                                                         =: cs \\ (a .: delete c as)
+                                                         =: cs \\ delete c (a .: as)
+                                                         =: qed
+                                              ]
+
+-- | @c `notElem` as ==> (c : cs) \\ as == c : (cs \\ as)@
+--
+-- >>> runTP $ consDiffOut @Integer
+-- Inductive lemma: consDiffOut
+--   Step: Base                    Q.E.D.
+--   Step: 1                       Q.E.D.
+--   Step: 2                       Q.E.D.
+--   Step: 3                       Q.E.D.
+--   Step: 4                       Q.E.D.
+--   Result:                       Q.E.D.
+-- Functions proven terminating: sbv.delete, sbv.diff
+-- [Proven] consDiffOut :: Ɐas ∷ [Integer] → Ɐcs ∷ [Integer] → Ɐc ∷ Integer → Bool
+consDiffOut :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "cs" [a] -> Forall "c" a -> SBool))
+consDiffOut = induct "consDiffOut"
+                     (\(Forall as) (Forall cs) (Forall c) -> c `notElem` as .=> (c .: cs) \\ as .== c .: (cs \\ as)) $
+                     \ih (a, as) cs c -> [c `notElem` (a .: as)]
+                                      |- (c .: cs) \\ (a .: as)
+                                      =: delete a (c .: cs) \\ as
+                                      =: (c .: delete a cs) \\ as
+                                      ?? ih `at` (Inst @"cs" (delete a cs), Inst @"c" c)
+                                      =: c .: (delete a cs \\ as)
+                                      =: c .: (cs \\ (a .: as))
+                                      =: qed
+
+-- | @(as ++ bs) \\ cs == (as \\ cs) ++ (bs \\ (cs \\ as))@
+--
+-- Each element of @cs@ deletes only once, and it tries @as@ first. So, what is deleted from @bs@ is
+-- what is left of @cs@ after @as@ takes its share, which is @cs \\\\ as@. In particular, the simpler looking
+-- @(as ++ bs) \\\\ cs == (as \\\\ cs) ++ (bs \\\\ cs)@ does not hold: Take all three lists to be @[1]@.
+--
+-- >>> runTP $ appendDiff @Integer
+-- Inductive lemma: deleteNotElem
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2                           Q.E.D.
+--   Result:                           Q.E.D.
+-- Inductive lemma: deleteAppendIn
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                     Q.E.D.
+--     Step: 2.1.2                     Q.E.D.
+--     Step: 2.2.1                     Q.E.D.
+--     Step: 2.2.2                     Q.E.D.
+--     Step: 2.2.3                     Q.E.D.
+--     Step: 2.Completeness            Q.E.D.
+--   Result:                           Q.E.D.
+-- Inductive lemma: deleteAppendOut
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2                           Q.E.D.
+--   Step: 3                           Q.E.D.
+--   Step: 4                           Q.E.D.
+--   Result:                           Q.E.D.
+-- Inductive lemma: consDiffIn
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                     Q.E.D.
+--     Step: 2.1.2                     Q.E.D.
+--     Step: 2.2.1                     Q.E.D.
+--     Step: 2.2.2                     Q.E.D.
+--     Step: 2.2.3                     Q.E.D.
+--     Step: 2.2.4                     Q.E.D.
+--     Step: 2.Completeness            Q.E.D.
+--   Result:                           Q.E.D.
+-- Inductive lemma: consDiffOut
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2                           Q.E.D.
+--   Step: 3                           Q.E.D.
+--   Step: 4                           Q.E.D.
+--   Result:                           Q.E.D.
+-- Inductive lemma: appendDiffH
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                     Q.E.D.
+--     Step: 2.1.2                     Q.E.D.
+--     Step: 2.1.3                     Q.E.D.
+--     Step: 2.1.4                     Q.E.D.
+--     Step: 2.1.5                     Q.E.D.
+--     Step: 2.2.1                     Q.E.D.
+--     Step: 2.2.2                     Q.E.D.
+--     Step: 2.2.3                     Q.E.D.
+--     Step: 2.2.4                     Q.E.D.
+--     Step: 2.2.5                     Q.E.D.
+--     Step: 2.2.6                     Q.E.D.
+--     Step: 2.2.7                     Q.E.D.
+--     Step: 2.Completeness            Q.E.D.
+--   Result:                           Q.E.D.
+-- Lemma: appendDiff                   Q.E.D.
+-- Functions proven terminating: sbv.delete, sbv.diff
 -- [Proven] appendDiff :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐcs ∷ [Integer] → Bool
 appendDiff :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "cs" [a] -> SBool))
-appendDiff = induct "appendDiff"
-                    (\(Forall as) (Forall bs) (Forall cs) -> (as ++ bs) \\ cs .== (as \\ cs) ++ (bs \\ cs)) $
-                    \ih (a, as) bs cs -> [] |- (a .: as ++ bs) \\ cs
-                                            =: (a .: (as ++ bs)) \\ cs
-                                            =: cases [ a `elem` cs        ==> (as ++ bs) \\ cs
-                                                                           ?? ih
-                                                                           =: (as \\ cs) ++ (bs \\ cs)
-                                                                           =: ((a .: as) \\ cs) ++ (bs \\ cs)
-                                                                           =: qed
-                                                     , sNot (a `elem` cs) ==> a .: ((as ++ bs) \\ cs)
-                                                                           ?? ih
-                                                                           =: a .: ((as \\ cs) ++ (bs \\ cs))
-                                                                           =: ((a .: as) \\ cs) ++ (bs \\ cs)
-                                                                           =: qed
-                                                     ]
+appendDiff = do
+   dne <- deleteNotElem   @a
+   dai <- deleteAppendIn  @a
+   dao <- deleteAppendOut @a
+   cdi <- consDiffIn      @a
+   cdo <- consDiffOut     @a
+
+   -- Induction is on the list we take away, so that goes first
+   h <- induct "appendDiffH"
+               (\(Forall @"cs" (cs :: SList a)) (Forall @"as" as) (Forall @"bs" bs) -> (as ++ bs) \\ cs .== (as \\ cs) ++ (bs \\ (cs \\ as))) $
+               \ih (c, cs) as bs ->
+                   [] |- (as ++ bs) \\ (c .: cs)
+                      =: delete c (as ++ bs) \\ cs
+                      =: cases [ c `elem` as    ==> delete c (as ++ bs) \\ cs
+                                                 ?? dai `at` (Inst @"as" as, Inst @"bs" bs, Inst @"c" c)
+                                                 =: (delete c as ++ bs) \\ cs
+                                                 ?? ih `at` (Inst @"as" (delete c as), Inst @"bs" bs)
+                                                 =: (delete c as \\ cs) ++ (bs \\ (cs \\ delete c as))
+                                                 ?? cdi `at` (Inst @"as" as, Inst @"cs" cs, Inst @"c" c)
+                                                 =: (delete c as \\ cs) ++ (bs \\ ((c .: cs) \\ as))
+                                                 =: (as \\ (c .: cs)) ++ (bs \\ ((c .: cs) \\ as))
+                                                 =: qed
+                               , c `notElem` as ==> delete c (as ++ bs) \\ cs
+                                                 ?? dao `at` (Inst @"as" as, Inst @"bs" bs, Inst @"c" c)
+                                                 =: (as ++ delete c bs) \\ cs
+                                                 ?? ih `at` (Inst @"as" as, Inst @"bs" (delete c bs))
+                                                 =: (as \\ cs) ++ (delete c bs \\ (cs \\ as))
+                                                 =: (as \\ cs) ++ (bs \\ (c .: (cs \\ as)))
+                                                 ?? cdo `at` (Inst @"as" as, Inst @"cs" cs, Inst @"c" c)
+                                                 =: (as \\ cs) ++ (bs \\ ((c .: cs) \\ as))
+                                                 ?? dne `at` (Inst @"xs" as, Inst @"x" c)
+                                                 =: (delete c as \\ cs) ++ (bs \\ ((c .: cs) \\ as))
+                                                 =: (as \\ (c .: cs)) ++ (bs \\ ((c .: cs) \\ as))
+                                                 =: qed
+                               ]
+
+   lemma "appendDiff"
+         (\(Forall as) (Forall bs) (Forall cs) -> (as ++ bs) \\ cs .== (as \\ cs) ++ (bs \\ (cs \\ as)))
+         [proofOf h]
+
+-- | @(as ++ bs) \\ as == bs@
+--
+-- >>> runTP $ appendDiffCancel @Integer
+-- Inductive lemma: appendDiffCancel
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Functions proven terminating: sbv.delete, sbv.diff
+-- [Proven] appendDiffCancel :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Bool
+appendDiffCancel :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> SBool))
+appendDiffCancel = induct "appendDiffCancel"
+                          (\(Forall as) (Forall bs) -> (as ++ bs) \\ as .== bs) $
+                          \ih (a, as) bs -> [] |- ((a .: as) ++ bs) \\ (a .: as)
+                                               =: delete a (a .: (as ++ bs)) \\ as
+                                               =: (as ++ bs) \\ as
+                                               ?? ih
+                                               =: bs
+                                               =: qed
 
 -- | @as \\ (bs ++ cs) == (as \\ bs) \\ cs@
 --
 -- >>> runTP $ diffAppend @Integer
--- Inductive lemma: diffAppend
---   Step: Base                   Q.E.D.
---   Step: 1                      Q.E.D.
---   Step: 2                      Q.E.D.
---   Step: 3                      Q.E.D.
---   Step: 4                      Q.E.D.
---   Result:                      Q.E.D.
--- Functions proven terminating: sbv.diff
+-- Inductive lemma: diffAppendH
+--   Step: Base                    Q.E.D.
+--   Step: 1                       Q.E.D.
+--   Step: 2                       Q.E.D.
+--   Step: 3                       Q.E.D.
+--   Step: 4                       Q.E.D.
+--   Result:                       Q.E.D.
+-- Lemma: diffAppend               Q.E.D.
+-- Functions proven terminating: sbv.delete, sbv.diff
 -- [Proven] diffAppend :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐcs ∷ [Integer] → Bool
 diffAppend :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "cs" [a] -> SBool))
-diffAppend = induct "diffAppend"
-                    (\(Forall as) (Forall bs) (Forall cs) -> as \\ (bs ++ cs) .== (as \\ bs) \\ cs) $
-                    \ih (a, as) bs cs -> [] |- (a .: as) \\ (bs ++ cs)
-                                            =: ite (a `elem` (bs ++ cs)) (as \\ (bs ++ cs)) (a .: (as \\ (bs ++ cs)))
-                                            ?? ih `at` (Inst @"bs" bs, Inst @"cs" cs)
-                                            =: ite (a `elem` (bs ++ cs)) ((as \\ bs) \\ cs) (a .: (as \\ (bs ++ cs)))
-                                            ?? ih `at` (Inst @"bs" bs, Inst @"cs" cs)
-                                            =: ite (a `elem` (bs ++ cs)) ((as \\ bs) \\ cs) (a .: ((as \\ bs) \\ cs))
-                                            =: ((a .: as) \\ bs) \\ cs
-                                            =: qed
+diffAppend = do
+   -- Induction is on the list we take away first, so that goes first
+   h <- induct "diffAppendH"
+               (\(Forall @"bs" (bs :: SList a)) (Forall @"as" as) (Forall @"cs" cs) -> as \\ (bs ++ cs) .== (as \\ bs) \\ cs) $
+               \ih (b, bs) as cs -> [] |- as \\ ((b .: bs) ++ cs)
+                                       =: as \\ (b .: (bs ++ cs))
+                                       =: delete b as \\ (bs ++ cs)
+                                       ?? ih `at` (Inst @"as" (delete b as), Inst @"cs" cs)
+                                       =: (delete b as \\ bs) \\ cs
+                                       =: (as \\ (b .: bs)) \\ cs
+                                       =: qed
+
+   lemma "diffAppend"
+         (\(Forall as) (Forall bs) (Forall cs) -> as \\ (bs ++ cs) .== (as \\ bs) \\ cs)
+         [proofOf h]
 
 -- | @(as \\ bs) \\ cs == (as \\ cs) \\ bs@
 --
 -- >>> runTP $ diffDiff @Integer
--- Inductive lemma: diffDiff
---   Step: Base                      Q.E.D.
---   Step: 1 (2 way case split)
---     Step: 1.1.1                   Q.E.D.
---     Step: 1.1.2                   Q.E.D.
---     Step: 1.1.3 (2 way case split)
---       Step: 1.1.3.1               Q.E.D.
---       Step: 1.1.3.2.1             Q.E.D.
---       Step: 1.1.3.2.2 (a ∉ cs)    Q.E.D.
---       Step: 1.1.3.Completeness    Q.E.D.
---     Step: 1.2.1                   Q.E.D.
---     Step: 1.2.2 (2 way case split)
---       Step: 1.2.2.1.1             Q.E.D.
---       Step: 1.2.2.1.2             Q.E.D.
---       Step: 1.2.2.1.3 (a ∈ cs)    Q.E.D.
---       Step: 1.2.2.2.1             Q.E.D.
---       Step: 1.2.2.2.2             Q.E.D.
---       Step: 1.2.2.2.3 (a ∉ bs)    Q.E.D.
---       Step: 1.2.2.2.4 (a ∉ cs)    Q.E.D.
---       Step: 1.2.2.Completeness    Q.E.D.
---     Step: 1.Completeness          Q.E.D.
---   Result:                         Q.E.D.
--- Functions proven terminating: sbv.diff
+-- Inductive lemma: deleteDelete
+--   Step: Base                     Q.E.D.
+--   Step: 1 (3 way case split)
+--     Step: 1.1.1                  Q.E.D.
+--     Step: 1.1.2                  Q.E.D.
+--     Step: 1.2.1                  Q.E.D.
+--     Step: 1.2.2                  Q.E.D.
+--     Step: 1.3.1                  Q.E.D.
+--     Step: 1.3.2                  Q.E.D.
+--     Step: 1.3.3                  Q.E.D.
+--     Step: 1.Completeness         Q.E.D.
+--   Result:                        Q.E.D.
+-- Inductive lemma: deleteDiffH
+--   Step: Base                     Q.E.D.
+--   Step: 1                        Q.E.D.
+--   Step: 2                        Q.E.D.
+--   Step: 3                        Q.E.D.
+--   Step: 4                        Q.E.D.
+--   Result:                        Q.E.D.
+-- Lemma: deleteDiff                Q.E.D.
+-- Inductive lemma: diffDiffH
+--   Step: Base                     Q.E.D.
+--   Step: 1                        Q.E.D.
+--   Step: 2                        Q.E.D.
+--   Step: 3                        Q.E.D.
+--   Step: 4                        Q.E.D.
+--   Result:                        Q.E.D.
+-- Lemma: diffDiff                  Q.E.D.
+-- Functions proven terminating: sbv.delete, sbv.diff
 -- [Proven] diffDiff :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐcs ∷ [Integer] → Bool
 diffDiff :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "cs" [a] -> SBool))
-diffDiff = induct "diffDiff"
-                  (\(Forall as) (Forall bs) (Forall cs) -> (as \\ bs) \\ cs .== (as \\ cs) \\ bs) $
-                  \ih (a, as) bs cs ->
-                      [] |- ((a .: as) \\ bs) \\ cs
-                         =: cases [ a `elem`    bs ==> (as \\ bs) \\ cs
-                                                    ?? ih
-                                                    =: (as \\ cs) \\ bs
-                                                    =: cases [ a `elem`    cs ==> ((a .: as) \\ cs) \\ bs
-                                                                               =: qed
-                                                             , a `notElem` cs ==> (a .: (as \\ cs)) \\ bs
-                                                                               ?? "a ∉ cs"
-                                                                               =: ((a .: as) \\ cs) \\ bs
-                                                                               =: qed
-                                                             ]
-                                  , a `notElem` bs ==> (a .: (as \\ bs)) \\ cs
-                                                    =: cases [ a `elem`    cs ==> (as \\ bs) \\ cs
-                                                                               ?? ih
-                                                                               =: (as \\ cs) \\ bs
-                                                                               ?? "a ∈ cs"
-                                                                               =: ((a .: as) \\ cs) \\ bs
-                                                                               =: qed
-                                                             , a `notElem` cs ==> a .: ((as \\ bs) \\ cs)
-                                                                               ?? ih
-                                                                               =: a .: ((as \\ cs) \\ bs)
-                                                                               ?? "a ∉ bs"
-                                                                               =: (a .: (as \\ cs)) \\ bs
-                                                                               ?? "a ∉ cs"
-                                                                               =: ((a .: as) \\ cs) \\ bs
-                                                                               =: qed
-                                                             ]
-                                  ]
+diffDiff = do
+   dd <- deleteDiff @a
+
+   -- Induction is on the list we take away last, so that goes first
+   h <- induct "diffDiffH"
+               (\(Forall @"cs" (cs :: SList a)) (Forall @"as" as) (Forall @"bs" bs) -> (as \\ bs) \\ cs .== (as \\ cs) \\ bs) $
+               \ih (c, cs) as bs -> [] |- (as \\ bs) \\ (c .: cs)
+                                       =: delete c (as \\ bs) \\ cs
+                                       ?? dd `at` (Inst @"as" as, Inst @"bs" bs, Inst @"x" c)
+                                       =: (delete c as \\ bs) \\ cs
+                                       ?? ih `at` (Inst @"as" (delete c as), Inst @"bs" bs)
+                                       =: (delete c as \\ cs) \\ bs
+                                       =: (as \\ (c .: cs)) \\ bs
+                                       =: qed
+
+   lemma "diffDiff"
+         (\(Forall as) (Forall bs) (Forall cs) -> (as \\ bs) \\ cs .== (as \\ cs) \\ bs)
+         [proofOf h]
 
 -- | Are the two lists disjoint?
 disjoint :: (Eq a, SymVal a) => SList a -> SList a -> SBool
@@ -1390,25 +1702,221 @@ disjoint = smtFunction "disjoint"
                         a : as -> a `notElem` ys .&& disjoint as ys
                      |]
 
--- | @disjoint as bs .=> as \\ bs == as@
+-- | @disjoint as (c : cs) == (c `notElem` as && disjoint as cs)@
 --
--- >>> runTP $ disjointDiff @Integer
--- Inductive lemma: disjointDiff
+-- >>> runTP $ disjointCons @Integer
+-- Inductive lemma: disjointCons
 --   Step: Base                     Q.E.D.
 --   Step: 1                        Q.E.D.
 --   Step: 2                        Q.E.D.
+--   Step: 3                        Q.E.D.
 --   Result:                        Q.E.D.
--- Functions proven terminating: disjoint, sbv.diff
+-- Functions proven terminating: disjoint
+-- [Proven] disjointCons :: Ɐas ∷ [Integer] → Ɐcs ∷ [Integer] → Ɐc ∷ Integer → Bool
+disjointCons :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "cs" [a] -> Forall "c" a -> SBool))
+disjointCons = induct "disjointCons"
+                      (\(Forall as) (Forall cs) (Forall c) -> disjoint as (c .: cs) .== (c `notElem` as .&& disjoint as cs)) $
+                      \ih (a, as) cs c -> [] |- disjoint (a .: as) (c .: cs)
+                                             =: (a `notElem` (c .: cs) .&& disjoint as (c .: cs))
+                                             ?? ih
+                                             =: (a `notElem` (c .: cs) .&& c `notElem` as .&& disjoint as cs)
+                                             =: (c `notElem` (a .: as) .&& disjoint (a .: as) cs)
+                                             =: qed
+
+-- | @disjoint as bs ==> as \\ bs == as@
+--
+-- >>> runTP $ disjointDiff @Integer
+-- Inductive lemma: disjointCons
+--   Step: Base                      Q.E.D.
+--   Step: 1                         Q.E.D.
+--   Step: 2                         Q.E.D.
+--   Step: 3                         Q.E.D.
+--   Result:                         Q.E.D.
+-- Inductive lemma: deleteNotElem
+--   Step: Base                      Q.E.D.
+--   Step: 1                         Q.E.D.
+--   Step: 2                         Q.E.D.
+--   Result:                         Q.E.D.
+-- Inductive lemma: disjointDiffH
+--   Step: Base                      Q.E.D.
+--   Step: 1                         Q.E.D.
+--   Step: 2                         Q.E.D.
+--   Step: 3                         Q.E.D.
+--   Result:                         Q.E.D.
+-- Lemma: disjointDiff               Q.E.D.
+-- Functions proven terminating: disjoint, sbv.delete, sbv.diff
 -- [Proven] disjointDiff :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Bool
 disjointDiff :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> SBool))
-disjointDiff = induct "disjointDiff"
-                      (\(Forall as) (Forall bs) -> disjoint as bs .=> as \\ bs .== as) $
-                      \ih (a, as) bs -> [disjoint (a .: as) bs]
-                                     |- (a .: as) \\ bs
-                                     =: a .: (as \\ bs)
-                                     ?? ih
-                                     =: a .: as
-                                     =: qed
+disjointDiff = do
+   dc  <- disjointCons  @a
+   dne <- deleteNotElem @a
+
+   -- Induction is on the list we take away, so that goes first
+   h <- induct "disjointDiffH"
+               (\(Forall @"bs" (bs :: SList a)) (Forall @"as" as) -> disjoint as bs .=> as \\ bs .== as) $
+               \ih (b, bs) as -> [disjoint as (b .: bs)]
+                              |- as \\ (b .: bs)
+                              =: delete b as \\ bs
+                              ?? dc  `at` (Inst @"as" as, Inst @"cs" bs, Inst @"c" b)
+                              ?? dne `at` (Inst @"xs" as, Inst @"x" b)
+                              =: as \\ bs
+                              ?? dc `at` (Inst @"as" as, Inst @"cs" bs, Inst @"c" b)
+                              ?? ih
+                              =: as
+                              =: qed
+
+   lemma "disjointDiff"
+         (\(Forall as) (Forall bs) -> disjoint as bs .=> as \\ bs .== as)
+         [proofOf h]
+
+-- | @disjoint as bs ==> bs \\ as == bs@
+--
+-- >>> runTP $ disjointDiffFlip @Integer
+-- Inductive lemma: deleteNotElem
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: disjointDiffFlip
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Functions proven terminating: disjoint, sbv.delete, sbv.diff
+-- [Proven] disjointDiffFlip :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Bool
+disjointDiffFlip :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> SBool))
+disjointDiffFlip = do
+   dne <- deleteNotElem @a
+
+   induct "disjointDiffFlip"
+          (\(Forall as) (Forall bs) -> disjoint as bs .=> bs \\ as .== bs) $
+          \ih (a, as) bs -> [disjoint (a .: as) bs]
+                         |- bs \\ (a .: as)
+                         =: delete a bs \\ as
+                         ?? dne `at` (Inst @"xs" bs, Inst @"x" a)
+                         =: bs \\ as
+                         ?? ih
+                         =: bs
+                         =: qed
+
+-- | @disjoint as cs ==> (as ++ bs) \\ cs == as ++ (bs \\ cs)@
+--
+-- >>> runTP $ appendDiffDisjoint @Integer
+-- Inductive lemma: deleteNotElem
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: deleteAppendIn
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                      Q.E.D.
+--     Step: 2.1.2                      Q.E.D.
+--     Step: 2.2.1                      Q.E.D.
+--     Step: 2.2.2                      Q.E.D.
+--     Step: 2.2.3                      Q.E.D.
+--     Step: 2.Completeness             Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: deleteAppendOut
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Step: 4                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: consDiffIn
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                      Q.E.D.
+--     Step: 2.1.2                      Q.E.D.
+--     Step: 2.2.1                      Q.E.D.
+--     Step: 2.2.2                      Q.E.D.
+--     Step: 2.2.3                      Q.E.D.
+--     Step: 2.2.4                      Q.E.D.
+--     Step: 2.Completeness             Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: consDiffOut
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Step: 4                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: appendDiffH
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1.1                      Q.E.D.
+--     Step: 2.1.2                      Q.E.D.
+--     Step: 2.1.3                      Q.E.D.
+--     Step: 2.1.4                      Q.E.D.
+--     Step: 2.1.5                      Q.E.D.
+--     Step: 2.2.1                      Q.E.D.
+--     Step: 2.2.2                      Q.E.D.
+--     Step: 2.2.3                      Q.E.D.
+--     Step: 2.2.4                      Q.E.D.
+--     Step: 2.2.5                      Q.E.D.
+--     Step: 2.2.6                      Q.E.D.
+--     Step: 2.2.7                      Q.E.D.
+--     Step: 2.Completeness             Q.E.D.
+--   Result:                            Q.E.D.
+-- Lemma: appendDiff                    Q.E.D.
+-- Inductive lemma: disjointCons
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: deleteNotElem
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: disjointDiffH
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Lemma: disjointDiff                  Q.E.D.
+-- Inductive lemma: deleteNotElem
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Inductive lemma: disjointDiffFlip
+--   Step: Base                         Q.E.D.
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Lemma: appendDiffDisjoint
+--   Step: 1                            Q.E.D.
+--   Step: 2                            Q.E.D.
+--   Step: 3                            Q.E.D.
+--   Result:                            Q.E.D.
+-- Functions proven terminating: disjoint, sbv.delete, sbv.diff
+-- [Proven] appendDiffDisjoint :: Ɐas ∷ [Integer] → Ɐbs ∷ [Integer] → Ɐcs ∷ [Integer] → Bool
+appendDiffDisjoint :: forall a. (Eq a, SymVal a) => TP (Proof (Forall "as" [a] -> Forall "bs" [a] -> Forall "cs" [a] -> SBool))
+appendDiffDisjoint = do
+   ad <- appendDiff       @a
+   dd <- disjointDiff     @a
+   df <- disjointDiffFlip @a
+
+   calc "appendDiffDisjoint"
+        (\(Forall as) (Forall bs) (Forall cs) -> disjoint as cs .=> (as ++ bs) \\ cs .== as ++ (bs \\ cs)) $
+        \as bs cs -> [disjoint as cs]
+                  |- (as ++ bs) \\ cs
+                  ?? ad `at` (Inst @"as" as, Inst @"bs" bs, Inst @"cs" cs)
+                  =: (as \\ cs) ++ (bs \\ (cs \\ as))
+                  ?? dd `at` (Inst @"as" as, Inst @"bs" cs)
+                  =: as ++ (bs \\ (cs \\ as))
+                  ?? df `at` (Inst @"as" as, Inst @"bs" cs)
+                  =: as ++ (bs \\ cs)
+                  =: qed
 
 -- | @fst (partition f xs) == filter f xs@
 --
