@@ -1,0 +1,10 @@
+
+REJECTED:
+
+*** Data.SBV: Unsupported recursive call in the definition of: hiddenInArrayMsr @(SBV Integer -> SBV Integer)
+***
+*** The function is called recursively from inside an array defined by a lambda.
+***
+*** SBV cannot check the termination of such a definition, hence it is rejected.
+*** Please make the recursive call directly in the body of the function.
+

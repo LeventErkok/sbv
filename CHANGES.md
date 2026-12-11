@@ -18,7 +18,8 @@
       - Termination: Measures, contracts, and measure helpers that refer to the function they
         are for, or rely on anything unchecked (`smtFunctionNoTermination`, `sorry`, quick-check);
         contracts that only hold if assumed for all recursive calls; shared recursive calls that
-        do not decrease the measure at each use.
+        do not decrease the measure at each use; recursive calls made from inside a `lambdaArray`
+        or a quantified formula.
       - Infinite lists: Productive functions outside of TP, including `[n ..]` and `[n, m ..]`
         over integers and reals, and all enumerations over floats. In TP, proofs using them are
         marked `[Modulo: f is infinite]` instead of `[Proven]`. Productive functions must have

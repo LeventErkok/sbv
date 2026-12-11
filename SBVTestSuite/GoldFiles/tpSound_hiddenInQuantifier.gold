@@ -1,0 +1,10 @@
+
+REJECTED:
+
+*** Data.SBV: Unsupported recursive call in the definition of: liar @(SBV Integer -> SBV Bool)
+***
+*** The function is called recursively from inside a quantified formula.
+***
+*** SBV cannot check the termination of such a definition, hence it is rejected.
+*** Please make the recursive call directly in the body of the function.
+

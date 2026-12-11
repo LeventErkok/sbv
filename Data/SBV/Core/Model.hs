@@ -4369,6 +4369,10 @@ class SMTDefinable a where
 -- | Define an SMT function. If the function is recursive, SBV will automatically try to
 -- prove termination by guessing a measure based on argument types. If the guess fails,
 -- use 'smtFunctionWithMeasure' to provide an explicit measure.
+--
+-- Recursive calls must be made in the body of the function itself, possibly through other functions
+-- or the higher-order list functions. A recursive call from inside a 'lambdaArray' or a quantified
+-- formula is rejected, since the termination checker cannot see it.
 smtFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
 smtFunction nm = smtFunctionDef nm AutoMeasure
 
@@ -4471,11 +4475,16 @@ retrieveUICode (UIADT   _)  _  _  _                = pure $ UINone True
 retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
   claimName st DefinedName nm
   compilingFuncs <- readIORef (rCompilingFuncs st)
-  if nm `Set.member` compilingFuncs
-    then -- This name is currently being compiled, so this is a recursive (or mutually recursive) self-call.
-         -- Break the cycle by skipping code generation.
-         pure $ UINone True
-    else do userFuncs <- readIORef (rUserFuncs st)
+  case break (== CompilingFunction nm) compilingFuncs of
+    (inner, _ : _)
+       -- This name is currently being compiled, so this is a recursive (or mutually recursive) self-call.
+       -- If the call is made from an anonymous piece, then the termination checker would not see it: Reject.
+       | what : _ <- [w | CompilingNested w <- inner]
+       -> hiddenRecursionError nm what [f' | CompilingFunction f' <- inner]
+       -- Otherwise, break the cycle by skipping code generation.
+       | True
+       -> pure $ UINone True
+    _ -> do userFuncs <- readIORef (rUserFuncs st)
             sn <- hashStableName <$> makeStableName f
             case Map.lookup nm userFuncs of
               Just (knownHashes, origLevel, _)
@@ -4489,7 +4498,7 @@ retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
                       -- We use the SAME lambda level as the original compilation so that SV names
                       -- in the body text match exactly; this avoids fragile string normalization.
                       throwaway <- mkNewState ((stCfg st) {verbose = False}) (LambdaGen origLevel)
-                      modifyIORef' (rCompilingFuncs throwaway) (Set.insert nm)
+                      modifyIORef' (rCompilingFuncs throwaway) (CompilingFunction nm :)
                       -- If the body captures SVals from the live state's context, the throwaway
                       -- compilation will throw (e.g., context-mismatch). That is a definite conflict:
                       -- the body references different state-bound variables.
@@ -4522,15 +4531,30 @@ retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
                       -- regardless of where and when the function is used. This is only run on demand.
                       let canonical cfg = do
                                          throwaway <- mkNewState (cfg {verbose = False}) (LambdaGen (Just 0))
-                                         modifyIORef' (rCompilingFuncs throwaway) (Set.insert nm)
+                                         modifyIORef' (rCompilingFuncs throwaway) (CompilingFunction nm :)
                                          f throwaway fk
 
                       modifyState st rUserFuncs      (Map.insert nm (Set.singleton sn, ll, canonical)) (pure ())
-                      modifyState st rCompilingFuncs (Set.insert nm) (pure ())
+                      modifyState st rCompilingFuncs (CompilingFunction nm :) (pure ())
                       d <- UISMT <$> f st fk
-                      modifyState st rCompilingFuncs (Set.delete nm) (pure ())
+                      modifyState st rCompilingFuncs (drop 1) (pure ())
                       pure d
 retrieveUICode (UIGiven nm) st _  (UICodeC (_, c)) = claimName st FreeName nm >> pure (UICgC c)
+
+-- | A recursive call that is made from inside an array defined by a lambda, or from a quantified formula. The termination
+-- checker only sees the calls in the body of a function, so it cannot vouch for these.
+hiddenRecursionError :: String -> String -> [String] -> a
+hiddenRecursionError nm what via = error $ unlines $
+     [ ""
+     , "*** Data.SBV: Unsupported recursive call in the definition of: " ++ nm
+     , "***"
+     , "*** The function is called recursively from inside " ++ what ++ "."
+     ]
+  ++ [ "*** The call is made through: " ++ intercalate ", " (reverse via) | not (null via)]
+  ++ [ "***"
+     , "*** SBV cannot check the termination of such a definition, hence it is rejected."
+     , "*** Please make the recursive call directly in the body of the function."
+     ]
 
 -- Get the constant value associated with the UI
 retrieveConstCode :: UIKind a -> Maybe a

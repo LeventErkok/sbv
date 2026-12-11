@@ -85,6 +85,10 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_hypothesisDisplay"   hypothesisDisplay
    , exploit "tpSound_axiomDirect"         axiomDirect
    , exploit "tpSound_axiomIndirect"       axiomIndirect
+   , exploit "tpSound_hiddenInArray"       hiddenInArray
+   , exploit "tpSound_hiddenInArrayMsr"    hiddenInArrayMsr
+   , exploit "tpSound_hiddenViaHelper"     hiddenViaHelper
+   , exploit "tpSound_hiddenInQuantifier"  hiddenInQuantifier
    ]
 
 -- | Are all the elements of the list the same?
@@ -517,3 +521,44 @@ axiomIndirect _ = do
    oneIsThree <- lemma "oneIsThree" ((1 :: SInteger) .== 3) [proofOf bad2]
 
    lemma "twoIsThree" ((2 :: SInteger) .== 3) [proofOf oneIsTwo, proofOf oneIsThree]
+
+-- | The termination checker used to look for recursive calls only in the body of the function itself. A call made
+-- from inside an array defined by a lambda is in a separate piece of the definition, which was not inspected. So the
+-- function was taken to be non-recursive, and its inconsistent defining equation was accepted with no checks.
+hiddenInArray :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+hiddenInArray _ = bothWays (hidden 0 .== 5) >>= horses
+  where hidden :: SInteger -> SInteger
+        hidden = smtFunction "hiddenInArray"
+               $ \x -> 1 + readArray (lambdaArray hidden :: SArray Integer Integer) x
+
+-- | Same, with an explicit measure. Since no recursive call was seen, the measure was not even looked at.
+hiddenInArrayMsr :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+hiddenInArrayMsr _ = bothWays (hidden 0 .== 5) >>= horses
+  where hidden :: SInteger -> SInteger
+        hidden = smtFunctionWithMeasure "hiddenInArrayMsr" (abs, [])
+               $ \x -> 1 + readArray (lambdaArray hidden :: SArray Integer Integer) x
+
+-- | Same, where the array refers to a helper that calls the function back. The helper has a visible call to the
+-- function, but the function has no visible call to the helper: The cycle must still be noticed.
+hiddenViaHelper :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+hiddenViaHelper _ = bothWays (hidden 0 .== 5) >>= horses
+  where hidden, helper :: SInteger -> SInteger
+        hidden = smtFunction "hiddenViaHelper"
+               $ \x -> 1 + readArray (lambdaArray helper :: SArray Integer Integer) x
+        helper = smtFunction "hiddenHelper" hidden
+
+-- | Same, where the recursive call is inside a quantified formula. Here the function says that it is true exactly
+-- when it is false everywhere.
+hiddenInQuantifier :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+hiddenInQuantifier _ = bothWays (liar 0) >>= horses
+  where liar :: SInteger -> SBool
+        liar = smtFunction "liar" $ \_ -> quantifiedBool (\(Forall y) -> sNot (liar y))
+
+-- | If the solver was given an inconsistent definition, then anything follows from any statement about the function
+-- so defined. We derive an absurdity from a condition, and from its negation.
+bothWays :: SBool -> TP (Proof Falsehood)
+bothWays cond = do
+   yes <- lemma "yes" (\(Forall @"b" (b :: SInteger)) ->      cond .=> b .== b + 1) []
+   no  <- lemma "no"  (\(Forall @"b" (b :: SInteger)) -> sNot cond .=> b .== b + 1) []
+
+   lemma "false" (\(Forall @"b" (_ :: SInteger)) -> sFalse) [proofOf yes, proofOf no]

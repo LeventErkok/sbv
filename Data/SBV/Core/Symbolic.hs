@@ -60,7 +60,7 @@ module Data.SBV.Core.Symbolic
   , MonadQuery(..), QueryT(..), Query, QueryState(..), QueryContext(..)
   , SMTScript(..), Solver(..), SMTSolver(..), SMTResult(..), SMTModel(..), SMTConfig(..), TPOptions(..), SMTEngine
   , validationRequested, outputSVal, ProgInfo(..), mustIgnoreVar, getRootState, checkMeasureContext, Unchecked(..), uncheckedFunctions
-  , LambdaInfo(..), showNROp
+  , LambdaInfo(..), CompileFrame(..), showNROp
   ) where
 
 import Control.DeepSeq             (NFData(..))
@@ -1282,6 +1282,14 @@ instance NFData LambdaInfo where
   rnf LambdaInfo{liAssignments, liParams, liOutput, liConsts, liTables}
     = rnf liAssignments `seq` rnf liParams `seq` rnf liOutput `seq` rnf liConsts `seq` rnf liTables
 
+-- | What we are in the middle of compiling. We keep a stack of these, to recognize a recursive call when we see
+-- the name of a function whose definition is still being compiled. The body of a function is what the termination
+-- checker inspects. An anonymous piece, i.e., an array given by a lambda or a quantified formula, is rendered
+-- separately, and what it calls is not visible to the checker. So, a recursive call must not cross one.
+data CompileFrame = CompilingFunction String -- ^ The body of the function with this name
+                  | CompilingNested   String -- ^ An anonymous piece, with a description of what it is
+                  deriving Eq
+
 -- | The state of the symbolic interpreter
 data State  = State { sbvContext            :: SBVContext
                     , pathCond              :: SVal                             -- ^ kind KBool
@@ -1311,7 +1319,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rNameRoles            :: IORef (Map.Map String NameRole) -- What each user given name stands for. See 'claimName'.
                     , rRelations            :: IORef (Map.Map String SV)       -- Special relations, by internal name, with the node defining them
                     , rInfiniteCases        :: IORef [(String, SVal)]          -- Values that would be infinite if the condition holds, with a description
-                    , rCompilingFuncs       :: IORef (Set.Set String)     -- Functions currently being compiled (used to detect recursive self-calls vs. genuine conflicts)
+                    , rCompilingFuncs       :: IORef [CompileFrame]       -- What we are in the middle of compiling, innermost first. See 'CompileFrame'.
                     , rCgMap                :: IORef CgMap
                     , rDefns                :: IORef (Map.Map String (SMTDef, SBVType))
                     , rMeasureChecks        :: IORef [(String, Bool, SMTConfig -> IO ())]  -- Measure checks for recursive functions. Bool is True for productive (guarded), False for terminating.
@@ -1959,7 +1967,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      outs               <- newIORef []
      tables             <- newIORef Map.empty
      userFuncs          <- newIORef Map.empty
-     compilingFuncs     <- newIORef Set.empty
+     compilingFuncs     <- newIORef []
      nameRoles          <- newIORef Map.empty
      relations          <- newIORef Map.empty
      infiniteCases      <- newIORef []

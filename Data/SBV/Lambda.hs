@@ -244,10 +244,22 @@ extractLambdaInfo st = do
    where arrange (i, (indexKind, resultKind, elements)) = ((i, indexKind, resultKind), elements)
          swap (a, b) = (b, a)
 
+-- | Run a computation that compiles an anonymous piece: An array defined by a lambda, or a quantified formula. These are
+-- rendered separately from the body of the function they appear in, so the termination checker does not see the calls
+-- they make. We note that we are inside one, so that a recursive call from there can be rejected. See 'CompileFrame'.
+-- (A lambda passed to a higher-order function does not need this: The function it is passed to is specialized
+-- to it, and the body of the specialized function makes the calls in plain sight.)
+nestedPiece :: MonadIO m => State -> String -> m a -> m a
+nestedPiece st what act = do
+   liftIO $ modifyIORef' (rCompilingFuncs st) (CompilingNested what :)
+   r <- act
+   liftIO $ modifyIORef' (rCompilingFuncs st) (drop 1)
+   pure r
+
 -- | Create an anonymous lambda, rendered as n SMTLib string. The kind passed is the kind of the final result.
 lambdaStr :: (MonadIO m, Lambda (SymbolicT m) a) => State -> LambdaScope -> Kind -> a -> m SMTLambda
 lambdaStr inState HigherOrderArg fk f = SMTLambda <$> lambdaGen HigherOrderArg renderLambdaDefn inState fk f
-lambdaStr inState TopLevel       fk f = inSubState TopLevel inState $ \st -> do
+lambdaStr inState TopLevel       fk f = nestedPiece inState "an array defined by a lambda" $ inSubState TopLevel inState $ \st -> do
   defn <- convert st fk (mkLambda st f)
   let rendered = handleLambdaDefn renderLambdaDefn defn
   rendered `seq` do lambdaInfo <- liftIO $ extractLambdaInfo st
@@ -278,7 +290,7 @@ constraintGen scope trans inState@State{rProgInfo} f = do
        restrict op [r] = " (" <> op <> " " <> r
        restrict op rs  = " (" <> op <> " (and " <> T.unwords rs <> ")"
 
-   inSubState scope inState $ \st -> mkDef <$> convert st KBool (mkConstraint st f >>= output >> pure ())
+   nestedPiece inState "a quantified formula" $ inSubState scope inState $ \st -> mkDef <$> convert st KBool (mkConstraint st f >>= output >> pure ())
 
 -- | A constraint can be turned into a boolean
 instance Constraint Symbolic a => QuantifiedBool a where
