@@ -155,9 +155,9 @@ genE = sat $ do e1 :: SExpr String Integer <- free "e1"
 -- | Query mode example.
 --
 -- >>> queryE
--- e1: (let p = (-3 * -1) in (1 * p))
+-- e1: (let a = (-1 * 1) in ((((0 + a) + (a + a)) + 2) * (3 * a)))
 -- e2: -2
--- e3: (let a = 9 % 8 in a)
+-- e3: (let d = 4 % 1 in d)
 queryE :: IO ()
 queryE = runSMT $ do
            e1 :: SExpr String Integer <- free "e1"
