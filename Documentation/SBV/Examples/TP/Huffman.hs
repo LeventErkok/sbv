@@ -1240,8 +1240,14 @@ aboveWeaken = inductiveLemma "aboveWeaken" (\(Forall xs) (Forall lo) (Forall hi)
 -- Lemma: aboveWeaken                Q.E.D.
 -- Inductive lemma: insertOrdered
 --   Step: Base                      Q.E.D.
---   Step: 1                         Q.E.D.
---   Step: 2                         Q.E.D.
+--   Step: 1 (2 way case split)
+--     Step: 1.1.1                   Q.E.D.
+--     Step: 1.1.2                   Q.E.D.
+--     Step: 1.1.3                   Q.E.D.
+--     Step: 1.2.1                   Q.E.D.
+--     Step: 1.2.2                   Q.E.D.
+--     Step: 1.2.3                   Q.E.D.
+--     Step: 1.Completeness          Q.E.D.
 --   Result:                         Q.E.D.
 -- Functions proven terminating: above, insert, ordered
 -- [Proven] insertOrdered :: Ɐxs ∷ [Integer] → Ɐe ∷ Integer → Bool
@@ -1253,13 +1259,18 @@ insertOrdered = do
   inductWith cvc5 "insertOrdered"
     (\(Forall xs) (Forall e) -> ordered xs .&& e .> 0 .=> ordered (insert e xs)) $ \ih (x, xs) e ->
       [ordered (x .: xs), e .> 0] |- ordered (insert e (x .: xs))
-                                  =: ite (e .<= x) (e .> 0 .&& above e (x .: xs) .&& ordered (x .: xs))
-                                                   (x .> 0 .&& above x (insert e xs) .&& ordered (insert e xs))
-                                  ?? aw `at` (Inst @"xs" xs, Inst @"lo" e, Inst @"hi" x)
-                                  ?? ia `at` (Inst @"xs" xs, Inst @"e" e, Inst @"lo" x)
-                                  ?? ih `at` Inst @"e" e
-                                  =: sTrue
-                                  =: qed
+                                  =: cases [ e .<= x ==> ordered (e .: x .: xs)
+                                                      =: e .> 0 .&& above e (x .: xs) .&& ordered (x .: xs)
+                                                      ?? aw `at` (Inst @"xs" xs, Inst @"lo" e, Inst @"hi" x)
+                                                      =: sTrue
+                                                      =: qed
+                                           , e .> x  ==> ordered (x .: insert e xs)
+                                                      =: x .> 0 .&& above x (insert e xs) .&& ordered (insert e xs)
+                                                      ?? ia `at` (Inst @"xs" xs, Inst @"e" e, Inst @"lo" x)
+                                                      ?? ih `at` Inst @"e" e
+                                                      =: sTrue
+                                                      =: qed
+                                           ]
 
 -- | Any frequency occurring in a bounded queue satisfies its lower bound.
 --
