@@ -26,7 +26,7 @@ def extract_links_from_file(filepath):
         url_patterns = [
             r'\[([^\]]*)\]\((https?://[^\)]+)\)',  # Markdown links
             r'<(https?://[^>]+)>',  # URLs in angle brackets
-            r'https?://[^\s\)\]\>\'"]+',  # Plain URLs
+            r'https?://[^\s\)\]\>\'"`]+',  # Plain URLs
         ]
 
         links = []
@@ -53,7 +53,7 @@ def extract_links_from_file(filepath):
                         text = url
 
                     # Clean up the URL (remove trailing punctuation and quotes)
-                    url = url.rstrip('.,;:!?)\'"')
+                    url = url.rstrip('.,;:!?)\'"`')
                     links.append((url, text, line_num, match.start()))
 
         return links
@@ -64,8 +64,10 @@ def extract_links_from_file(filepath):
 def check_link(url, timeout=15, max_retries=3):
     """Check if a URL is accessible with retry logic"""
     # List of user agents to rotate through
+    # The second one says what we are: Some sites (Wikipedia, for one) turn away automated requests that pose as a browser.
     user_agents = [
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'link-checker/1.0 (documentation link validation)',
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.1 Safari/605.1.15',
         'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
@@ -116,6 +118,14 @@ def check_link(url, timeout=15, max_retries=3):
                 return False, e.code, f"HTTP {e.code}: {e.reason}"
             elif e.code == 403 and attempt < max_retries - 1:
                 # Retry 403 errors as they might be rate limiting
+                continue
+            elif e.code == 429 and attempt < max_retries - 1:
+                # We are being rate limited: Wait as long as the server asks for, within reason, and retry
+                try:
+                    wait = float(e.headers.get('Retry-After', ''))
+                except (TypeError, ValueError):
+                    wait = 10 * (attempt + 1)
+                time.sleep(min(max(wait, 1), 30))
                 continue
             else:
                 if attempt == max_retries - 1:
@@ -249,8 +259,8 @@ def main():
     special_files = ['COPYRIGHT', 'INSTALL', 'LICENSE', 'COPYING', 'NOTICE', 'AUTHORS']
 
     for root, dirs, files in os.walk('.'):
-        # Skip hidden directories and build directories
-        dirs[:] = [d for d in dirs if not d.startswith('.') and d != 'dist-newstyle']
+        # Skip hidden directories, build directories, and third-party code we carry along
+        dirs[:] = [d for d in dirs if not d.startswith('.') and d not in ('dist-newstyle', 'vendor')]
 
         for file in files:
             # Include files with specified extensions
