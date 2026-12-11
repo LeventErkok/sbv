@@ -379,7 +379,7 @@ pre `isPrefixOf` l
 listEq :: forall a. SymVal a => SList a -> SList a -> SBool
 listEq
   | containsFloats (kindOf (Proxy @a))
-  = smtFunction "listEq"
+  = smtFunction "sbv.listEq"
   $ \x y -> [sCase| x of
                 []   -> null y
                 a:xs -> case y of
