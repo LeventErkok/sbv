@@ -27,7 +27,7 @@
 [GOOD] (define-fun s3 () (Seq Int) (as seq.empty (Seq Int)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (SBVTuple2 (Seq Int) (Seq Int))) ; tracks user variable "arg"
-[GOOD] (declare-fun s19 () (Seq Int)) ; tracks user variable "__internal_sbv_s19"
+[GOOD] (declare-fun s19 () (Seq Int)) ; tracks user variable "sbv.internal.s19"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -82,7 +82,7 @@
 [GOOD] (define-fun s3 () (Seq Int) (as seq.empty (Seq Int)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (SBVTuple2 (Seq Int) (Seq Int))) ; tracks user variable "arg"
-[GOOD] (declare-fun s19 () (Seq Int)) ; tracks user variable "__internal_sbv_s19"
+[GOOD] (declare-fun s19 () (Seq Int)) ; tracks user variable "sbv.internal.s19"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

@@ -35,6 +35,7 @@ module Data.SBV.Core.Model (
     Mergeable(..), Equality(..), EqSymbolic(..), OrdSymbolic(..)
   , Zero(..), MeasureOf, Measure(..), MeasureHelper(..)
   , ContractOf, smtFunction, smtFunctionWithMeasure, smtFunctionWithContract, smtProductiveFunction, smtFunctionNoTermination
+  , sbvFunction, sbvFunctionWithMeasure, sbvProductiveFunction, sbvHOFunction, sbvSome, sbvUninterpret
   , checkMutualGroup
   , SDivisible(..), SMTDefinable(..), QSaturate, qSaturateSavingObservables
   , Metric(..), minimize, maximize, assertWithPenalty, SIntegral, SFiniteBits(..)
@@ -122,6 +123,7 @@ import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
 import Data.SBV.Core.Concrete (checkedChar, checkedString)
+import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Sized
 import Data.SBV.Core.SizedFloats
@@ -4165,7 +4167,15 @@ instance {-# OVERLAPPING #-} Bounded SChar where
 -- element will be one of those that do. The returned element is not guaranteed to be unique, least, greatest etc, unless
 -- there happens to be exactly one satisfying element.
 some :: forall a. (SymVal a, HasKind a) => String -> (SBV a -> SBool) -> SBV a
-some inpName cond = mk f
+some = someGen UIGiven
+
+-- | Same as 'some', for the values SBV itself picks. The name gets the prefix SBV reserves for itself.
+sbvSome :: forall a. (SymVal a, HasKind a) => String -> (SBV a -> SBool) -> SBV a
+sbvSome = someGen UIInternal . sbvName
+
+-- | Common implementation of 'some' and 'sbvSome'.
+someGen :: forall a. (SymVal a, HasKind a) => (String -> UIName) -> String -> (SBV a -> SBool) -> SBV a
+someGen mkName inpName cond = mk f
   where mk = SBV . SVal k . Right . cache
 
         k = kindOf (Proxy @a)
@@ -4176,7 +4186,7 @@ some inpName cond = mk f
                       nm  | ctr == 0 = pre
                           | True     = pre ++ "_" ++ show ctr
                   claimName st ChosenName nm
-                  op <- newUninterpreted st (UIGiven nm) Nothing (SBVType [k]) (UINone False)
+                  op <- newUninterpreted st (mkName nm) Nothing (SBVType [k]) (UINone False)
                   chosen <- newExpr st k $ SBVApp op []
                   let ifExists  = quantifiedBool $ \(Exists ex) -> cond ex
                   internalConstraint st False [] (unSBV (ifExists .=> cond (mk (pure (pure chosen)))))
@@ -4233,7 +4243,7 @@ class SMTDefinable a where
   --
   -- Additionally, the function argument must not capture any non-constant variables in the context.
   -- You can also define higher-order functions, see 'smtHOFunction' for that purpose.
-  smtFunctionDef :: (Typeable a, Lambda Symbolic a) => String -> Measure a -> a -> a
+  smtFunctionDef :: (Typeable a, Lambda Symbolic a) => (String -> UIName) -> String -> Measure a -> a -> a
 
   -- | Register a function eagerly. This function is typically not needed, since SBV registers functions
   -- automatically upon first use, including uses first encountered in query mode. Use it to include an
@@ -4277,7 +4287,7 @@ class SMTDefinable a where
   -- | Like 'sym', but appends the type's kind to the name, ensuring uniqueness across
   -- different type instantiations of the same polymorphic definition. Used internally by sCase.
   symWithKind :: String -> a
-  symWithKind = sym
+  symWithKind nm = sbvDefineValue (UIInternal (sbvName nm)) Nothing $ UIFree True
 
   -- | Render an uninterpreted value as an SMTLib definition
   sbv2smt :: ExtractIO m => a -> m String
@@ -4306,7 +4316,7 @@ class SMTDefinable a where
   mkADTTester      nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTTester      (T.pack nm) k)) Nothing $ UIFree True in v
   mkADTAccessor    nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTAccessor    (T.pack nm) k)) Nothing $ UIFree True in v
 
-  smtFunctionDef nm msr v = sbvDefineValue (UIGiven (atProxy (Proxy @a) nm)) Nothing
+  smtFunctionDef mkName nm msr v = sbvDefineValue (mkName (atProxy (Proxy @a) nm)) Nothing
                        $ UIFun (v, \st fk -> do
                           let funcNm = atProxy (Proxy @a) nm
                           (def, info) <- lambdaWithInfo st TopLevel fk v
@@ -4375,7 +4385,7 @@ class SMTDefinable a where
 -- or the higher-order list functions. A recursive call from inside a 'lambdaArray' or a quantified
 -- formula is rejected, since the termination checker cannot see it.
 smtFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
-smtFunction nm = smtFunctionDef nm AutoMeasure
+smtFunction nm = smtFunctionDef UIGiven nm AutoMeasure
 
 -- | Define an SMT function with an explicit termination measure. Use this when 'smtFunction'
 -- cannot automatically determine a suitable measure. The measure function takes the same
@@ -4394,7 +4404,7 @@ smtFunction nm = smtFunctionDef nm AutoMeasure
 -- 'smtFunctionNoTermination' cannot be used there at all.
 smtFunctionWithMeasure :: forall f r. (SMTDefinable f, Typeable f, Lambda Symbolic f, Zero r, OrdSymbolic (SBV r), SymVal r, ApplyMeasure f r)
                        => String -> (MeasureOf f r, [MeasureHelper]) -> f -> f
-smtFunctionWithMeasure nm (mf, helpers) = smtFunctionDef nm (HasMeasure (MeasureEval (applyMeasure @f @r mf)) helpers)
+smtFunctionWithMeasure nm (mf, helpers) = smtFunctionDef UIGiven nm (HasMeasure (MeasureEval (applyMeasure @f @r mf)) helpers)
 
 -- | Define an SMT function with a termination measure and a contract (post-condition).
 -- Use this for nested recursive functions (like McCarthy's 91 function) where the termination
@@ -4424,7 +4434,7 @@ smtFunctionWithMeasure nm (mf, helpers) = smtFunctionDef nm (HasMeasure (Measure
 -- in order to verify that the measure decreases.
 smtFunctionWithContract :: forall f r. (SMTDefinable f, Typeable f, Lambda Symbolic f, Zero r, OrdSymbolic (SBV r), SymVal r, ApplyMeasure f r, ApplyContract f)
                         => String -> (MeasureOf f r, ContractOf f, [MeasureHelper]) -> f -> f
-smtFunctionWithContract nm (mf, cf, helpers) = smtFunctionDef nm (HasContract (MeasureEval (applyMeasure @f @r mf))
+smtFunctionWithContract nm (mf, cf, helpers) = smtFunctionDef UIGiven nm (HasContract (MeasureEval (applyMeasure @f @r mf))
                                                                               (ContractEval (applyContract @f cf))
                                                                               helpers)
 
@@ -4452,14 +4462,32 @@ smtFunctionWithContract nm (mf, cf, helpers) = smtFunctionDef nm (HasContract (M
 -- go = smtProductiveFunction \"go\" $ \\start delta -> start .: go (start + delta) delta
 -- @
 smtProductiveFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
-smtProductiveFunction nm = smtFunctionDef nm Productive
+smtProductiveFunction nm = smtFunctionDef UIGiven nm Productive
 
 -- | Define a recursive SMT function without any termination check. The function
 -- is emitted as @define-fun-rec@ and the user takes responsibility for well-definedness.
 -- Use this for functions where termination is believed but cannot be proven, such as
 -- the Collatz function. See "Documentation.SBV.Examples.TP.Collatz" for an example use case.
 smtFunctionNoTermination :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
-smtFunctionNoTermination nm = smtFunctionDef nm Unverified
+smtFunctionNoTermination nm = smtFunctionDef UIGiven nm Unverified
+
+-- | Same as 'uninterpret', for the values SBV itself needs. The name is used as is, and it must already have the prefix SBV
+-- reserves for itself.
+sbvUninterpret :: SMTDefinable a => String -> a
+sbvUninterpret nm = sbvDefineValue (UIInternal nm) Nothing $ UIFree True
+
+-- | Same as 'smtFunction', for the functions SBV itself defines. The name gets the prefix SBV reserves for itself.
+sbvFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
+sbvFunction nm = smtFunctionDef UIInternal (sbvName nm) AutoMeasure
+
+-- | Same as 'smtFunctionWithMeasure', for the functions SBV itself defines.
+sbvFunctionWithMeasure :: forall f r. (SMTDefinable f, Typeable f, Lambda Symbolic f, Zero r, OrdSymbolic (SBV r), SymVal r, ApplyMeasure f r)
+                       => String -> (MeasureOf f r, [MeasureHelper]) -> f -> f
+sbvFunctionWithMeasure nm (mf, helpers) = smtFunctionDef UIInternal (sbvName nm) (HasMeasure (MeasureEval (applyMeasure @f @r mf)) helpers)
+
+-- | Same as 'smtProductiveFunction', for the functions SBV itself defines.
+sbvProductiveFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
+sbvProductiveFunction nm = smtFunctionDef UIInternal (sbvName nm) Productive
 
 -- | Kind of uninterpretation
 data UIKind a = UIFree  Bool                            -- ^ completely uninterpreted. If Bool is true, then this is curried.
@@ -4470,10 +4498,17 @@ data UIKind a = UIFree  Bool                            -- ^ completely uninterp
 
 -- Get the code associated with the UI, unless we've already did this once. (To support recursive defs.)
 retrieveUICode :: UIName -> State -> Kind -> UIKind a -> IO UICodeKind
-retrieveUICode (UIGiven nm) st _  (UIFree  c)      = claimName st FreeName nm >> pure (UINone c)
-retrieveUICode (UIADT   _)  _  _  (UIFree  c)      = pure $ UINone c
-retrieveUICode (UIADT   _)  _  _  _                = pure $ UINone True
-retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
+retrieveUICode (UIADT _) _  _  (UIFree c) = pure $ UINone c
+retrieveUICode (UIADT _) _  _  _          = pure $ UINone True
+retrieveUICode uiName    st fk uiKind     = retrieveNamedUICode (uiGivenName uiName) st fk uiKind
+  where uiGivenName (UIGiven    n) = n
+        uiGivenName (UIInternal n) = n
+        uiGivenName (UIADT      _) = error "Data.SBV.retrieveUICode: Impossible happened: ADT name"
+
+-- Same as 'retrieveUICode', for the names the user gave, or we picked.
+retrieveNamedUICode :: String -> State -> Kind -> UIKind a -> IO UICodeKind
+retrieveNamedUICode nm st _  (UIFree  c)      = claimName st FreeName nm >> pure (UINone c)
+retrieveNamedUICode nm st fk (UIFun   (_, f)) = do
   claimName st DefinedName nm
   compilingFuncs <- readIORef (rCompilingFuncs st)
   case break (== CompilingFunction nm) compilingFuncs of
@@ -4540,7 +4575,7 @@ retrieveUICode (UIGiven nm) st fk (UIFun   (_, f)) = do
                       d <- UISMT <$> f st fk
                       modifyState st rCompilingFuncs (drop 1) (pure ())
                       pure d
-retrieveUICode (UIGiven nm) st _  (UICodeC (_, c)) = claimName st FreeName nm >> pure (UICgC c)
+retrieveNamedUICode nm st _  (UICodeC (_, c)) = claimName st FreeName nm >> pure (UICgC c)
 
 -- | A recursive call that is made from inside an array defined by a lambda, or from a quantified formula. The termination
 -- checker only sees the calls in the body of a function, so it cannot vouch for these.
@@ -4594,7 +4629,7 @@ instance SymVal a => SMTDefinable (SBV a) where
   registerFunction x = do st <- symbolicEnv
                           liftIO $ sbvToSV st x >>= forceSVArg
 
-  symWithKind nm = sym (nm ++ "_" ++ show (kindOf (Proxy @a)))
+  symWithKind nm = sbvDefineValue (UIInternal (sbvName (nm ++ "_" ++ show (kindOf (Proxy @a))))) Nothing $ UIFree True
 
 
 instance (SymVal a, SMTDefinable b) => SMTDefinable (SBV a -> b) where
@@ -5128,7 +5163,20 @@ smtHOFunction :: forall a b f.
                    -> f            -- The higher-order argument. We're very generic here!
                    -> (a -> SBV b) -- The ho-function we're modeling
                    ->  a -> SBV b  -- The resulting function, that can be used as is, and will be rendered in SMTLib without unfolding
-smtHOFunction nm f = smtHOFunctionGen nm f AutoMeasure
+smtHOFunction nm f = smtHOFunctionGen UIGiven nm f AutoMeasure
+
+-- | Same as 'smtHOFunction', for the functions SBV itself defines. The name gets the prefix SBV reserves for itself.
+sbvHOFunction :: forall a b f.
+                 ( SMTDefinable (a -> SBV b)
+                 , Lambda Symbolic f
+                 , Lambda Symbolic (a -> SBV b)
+                 , HasKind b
+                 , HasKind f
+                 , Typeable a
+                 , Typeable b
+                 , Typeable f
+                 ) => String -> f -> (a -> SBV b) -> a -> SBV b
+sbvHOFunction nm f = smtHOFunctionGen UIInternal (sbvName nm) f AutoMeasure
 
 -- | Like 'smtHOFunction', but with an explicit termination measure. Use this when the
 -- auto-guess measure doesn't work for a higher-order recursive function.
@@ -5148,7 +5196,7 @@ smtHOFunctionWithMeasure :: forall a b f r.
                    -> MeasureOf (a -> SBV b) r    -- ^ Termination measure
                    -> (a -> SBV b)                -- ^ The ho-function we're modeling
                    ->  a -> SBV b                 -- ^ The resulting function
-smtHOFunctionWithMeasure nm f msr = smtHOFunctionGen nm f (HasMeasure (MeasureEval (applyMeasure @(a -> SBV b) @r msr)) [])
+smtHOFunctionWithMeasure nm f msr = smtHOFunctionGen UIGiven nm f (HasMeasure (MeasureEval (applyMeasure @(a -> SBV b) @r msr)) [])
 
 -- | Common implementation for higher-order SMT function definitions.
 smtHOFunctionGen :: forall a b f.
@@ -5160,15 +5208,16 @@ smtHOFunctionGen :: forall a b f.
                  , Typeable a
                  , Typeable b
                  , Typeable f
-                 ) => String               -- ^ prefix to use
+                 ) => (String -> UIName)   -- ^ whose name is it: the user's, or one of ours?
+                   -> String               -- ^ prefix to use
                    -> f                    -- ^ The higher-order argument
                    -> Measure (a -> SBV b) -- ^ Termination measure
                    -> (a -> SBV b)         -- ^ The ho-function we're modeling
                    ->  a -> SBV b          -- ^ The resulting function
-smtHOFunctionGen nm f measure hof arg = SBV $ SVal (kindOf (Proxy @(SBV b))) $ Right $ cache r
+smtHOFunctionGen mkName nm f measure hof arg = SBV $ SVal (kindOf (Proxy @(SBV b))) $ Right $ cache r
   where r st = do lambdaDef <- lambdaStr st HigherOrderArg (arrayResultKind (kindOf (Proxy @f))) f
                   let uniq = lambdaFingerprint st (T.unpack (smtLambdaText lambdaDef))
-                  sbvToSV st (smtFunctionDef (atProxy (Proxy @f) nm <> "_" <> uniq) measure hof arg)
+                  sbvToSV st (smtFunctionDef mkName (atProxy (Proxy @f) nm <> "_" <> uniq) measure hof arg)
 
 -- | Chase through nested array kinds to find the final result kind. Higher-order
 -- arguments are firstified into arrays, so we peel off the array wrappers.

@@ -45,7 +45,7 @@
 [GOOD] (define-fun s65 () Int 210)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int)
-[GOOD] (declare-fun s67 () Int) ; tracks user variable "__internal_sbv_s67"
+[GOOD] (declare-fun s67 () Int) ; tracks user variable "sbv.internal.s67"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

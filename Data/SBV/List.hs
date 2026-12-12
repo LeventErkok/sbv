@@ -338,7 +338,7 @@ e `elem` l
   = def e l
   | True
   = [e] `isInfixOf` l
-  where def = smtFunction "sbv.elem"
+  where def = sbvFunction "elem"
             $ \x xs -> [sCase| xs of
                           []    -> sFalse
                           h : t -> x .== h .|| def x t
@@ -370,7 +370,7 @@ sub `isInfixOf` l
   | True
   = lift2 True (SeqContains (kindOf (Proxy @a))) (Just (flip L.isInfixOf)) l sub -- NB. flip, since `SeqContains` takes args in rev order!
   where -- See the note at 'isPrefixOf' regarding floats.
-        def = smtFunction "sbv.isInfixOf"
+        def = sbvFunction "isInfixOf"
             $ \n h -> n `isPrefixOf` h .|| [sCase| h of
                                               []    -> sFalse
                                               _ : t -> def n t
@@ -403,7 +403,7 @@ pre `isPrefixOf` l
   = def pre l
   | True
   = lift2 True (SeqPrefixOf (kindOf (Proxy @a))) (Just L.isPrefixOf) pre l
-  where def = smtFunction "sbv.isPrefixOf"
+  where def = sbvFunction "isPrefixOf"
             $ \x y -> [sCase| x of
                          []     -> sTrue
                          a : xs -> case y of
@@ -420,7 +420,7 @@ pre `isPrefixOf` l
 listEq :: forall a. SymVal a => SList a -> SList a -> SBool
 listEq
   | containsFloats (kindOf (Proxy @a))
-  = smtFunction "sbv.listEq"
+  = sbvFunction "listEq"
   $ \x y -> [sCase| x of
                 []   -> null y
                 a:xs -> case y of
@@ -545,7 +545,7 @@ replace l src dst
   = ite (null src) (dst ++ l) (def l src dst)
   | True
   = lift3 True (SeqReplace ka) Nothing l src dst
-  where def = smtFunction "sbv.replace"
+  where def = sbvFunction "replace"
             $ \h n d -> [sCase| h of
                            []     -> []
                            c : cs -> ite (n `isPrefixOf` h) (d ++ drop (length n) h) (c .: def cs n d)
@@ -601,7 +601,7 @@ offsetIndexOf s sub offset
   where ka = kindOf (Proxy @a)
 
         -- Position of the first match in the first argument, which starts at the given position of the original list
-        def = smtFunction "sbv.indexOf"
+        def = sbvFunction "indexOf"
             $ \h n i -> ite (n `isPrefixOf` h) i [sCase| h of
                                                     []    -> -1
                                                     _ : t -> def t n (i + 1)
@@ -629,7 +629,7 @@ reverse l
   = literal (P.reverse l')
   | True
   = def l
-  where def = smtFunction "sbv.reverse"
+  where def = sbvFunction "reverse"
             $ \xs -> [sCase| xs of
                         []   -> []
                         h:ts -> def ts ++ [h]
@@ -675,7 +675,7 @@ instance (SymVal a, SymVal b) => SMap (SBV a -> SBV b) a b where
     = literal concResult
     | True
     = sbvMap l
-    where sbvMap = smtHOFunction "sbv.map" f
+    where sbvMap = sbvHOFunction "map" f
                  $ \xs -> [sCase| xs of
                              []    -> []
                              h : t -> f h .: sbvMap t
@@ -688,7 +688,7 @@ instance (SymVal env, SymVal a, SymVal b) => SMap (Closure (SBV env) (SBV a -> S
     = literal concResult
     | True
     = sbvMap (tuple (closureEnv, l))
-    where sbvMap = smtHOFunction "sbv.closureMap" closureFun
+    where sbvMap = sbvHOFunction "closureMap" closureFun
                  $ \envxs -> [sCase| envxs of
                                 (_,    [])    -> []
                                 (cEnv, h : t) -> closureFun cEnv h .: sbvMap (tuple (cEnv, t))
@@ -740,7 +740,7 @@ instance (SymVal a, SymVal b) => SFoldL (SBV b -> SBV a -> SBV b) a b where
     = literal concResult
     | True
     = sbvFoldl $ tuple (base, l)
-    where sbvFoldl = smtHOFunction "sbv.foldl" (uncurry f)
+    where sbvFoldl = sbvHOFunction "foldl" (uncurry f)
                    $ \exs -> [sCase| exs of
                                 (e, [])    -> e
                                 (e, h : t) -> sbvFoldl (tuple (e `f` h, t))
@@ -753,7 +753,7 @@ instance (SymVal env, SymVal a, SymVal b) => SFoldL (Closure (SBV env) (SBV b ->
     = literal concResult
     | True
     = sbvFoldl $ tuple (closureEnv, base, l)
-    where sbvFoldl = smtHOFunction "sbv.closureFoldl" closureFun
+    where sbvFoldl = sbvHOFunction "closureFoldl" closureFun
                    $ \envxs -> [sCase| envxs of
                                   (_,    e, [])    -> e
                                   (cEnv, e, h : t) -> sbvFoldl (tuple (cEnv, closureFun closureEnv e h, t))
@@ -792,7 +792,7 @@ instance (SymVal a, SymVal b) => SFoldR (SBV a -> SBV b -> SBV b) a b where
     = literal concResult
     | True
     = sbvFoldr $ tuple (base, l)
-    where sbvFoldr = smtHOFunction "sbv.foldr" (uncurry f)
+    where sbvFoldr = sbvHOFunction "foldr" (uncurry f)
                    $ \exs -> [sCase| exs of
                                 (e, [])    -> e
                                 (e, h : t) -> h `f` sbvFoldr (tuple (e, t))
@@ -805,7 +805,7 @@ instance (SymVal env, SymVal a, SymVal b) => SFoldR (Closure (SBV env) (SBV a ->
     = literal concResult
     | True
     = sbvFoldr $ tuple (closureEnv, base, l)
-    where sbvFoldr = smtHOFunction "sbv.closureFoldr" closureFun
+    where sbvFoldr = sbvHOFunction "closureFoldr" closureFun
                    $ \envxs -> [sCase| envxs of
                                   (_,    e, [])    -> e
                                   (cEnv, e, h : t) -> closureFun closureEnv h (sbvFoldr (tuple (cEnv, e, t)))
@@ -825,7 +825,7 @@ zip xs ys
  = literal $ P.zip xs' ys'
  | True
  = def xs ys
- where def = smtFunction "sbv.zip"
+ where def = sbvFunction "zip"
            $ \x y -> [sCase| tuple (x, y) of
                          ([],   _   ) -> []
                          (_,    []  ) -> []
@@ -863,7 +863,7 @@ instance (SymVal a, SymVal b, SymVal c) => SZipWith (SBV a -> SBV b -> SBV c) a 
     = literal concResult
     | True
     = sbvZipWith $ tuple (xs, ys)
-    where sbvZipWith = smtHOFunction "sbv.zipWith" (uncurry f)
+    where sbvZipWith = sbvHOFunction "zipWith" (uncurry f)
                      $ \asbs -> [sCase| asbs of
                                    ([],   _   ) -> []
                                    (_,    []  ) -> []
@@ -877,7 +877,7 @@ instance (SymVal env, SymVal a, SymVal b, SymVal c) => SZipWith (Closure (SBV en
     = literal concResult
     | True
     = sbvZipWith $ tuple (closureEnv, xs, ys)
-    where sbvZipWith = smtHOFunction "sbv.closureZipWith" closureFun
+    where sbvZipWith = sbvHOFunction "closureZipWith" closureFun
                      $ \envasbs -> [sCase| envasbs of
                                       (_,    [],   _   ) -> []
                                       (_,    _,    []  ) -> []
@@ -941,7 +941,7 @@ replicate c e
  = literal (genericReplicate c' e')
  | True
  = def c e
- where def = smtFunction "sbv.replicate"
+ where def = sbvFunction "replicate"
            $ \count elt -> [sCase| count of
                                _ | count .<= 0 -> []
                                _               -> elt .: def (count - 1) elt
@@ -959,7 +959,7 @@ inits xs
  = literal (L.inits xs')
  | True
  = def xs
- where def = smtFunction "sbv.inits"
+ where def = sbvFunction "inits"
            $ \l -> [sCase| l of
                       []    -> [[]]
                       _ : _ -> def (init l) ++ [l]
@@ -977,7 +977,7 @@ tails xs
  = literal (L.tails xs')
  | True
  = def xs
- where def = smtFunction "sbv.tails"
+ where def = sbvFunction "tails"
            $ \l -> [sCase| l of
                       []      -> [[]]
                       _ : tl  -> l .: def tl
@@ -990,13 +990,13 @@ tails xs
 -- 1 :: SInteger
 -- >>> sat $ 512 .== minimum (literal [] :: SList Integer)
 -- Satisfiable. Model:
---   SList.minimum @Integer = 512 :: Integer
+--   sbv.minimum @Integer = 512 :: Integer
 minimum :: forall a. (SymVal a, Ord a, OrdSymbolic (SBV a)) => SList a -> SBV a
 minimum xs
   | Just lxs@(_:_) <- unliteral xs
   = literal (P.minimum lxs)
   | True
-  = ite (null xs) (some "SList.minimum" (const sTrue)) (foldl (smin @(SBV a)) h t)
+  = ite (null xs) (sbvSome "minimum" (const sTrue)) (foldl (smin @(SBV a)) h t)
   where (h, t) = uncons xs
 
 -- | Maximum of a list that has symbolic-ordering. If the list is empty, then
@@ -1006,13 +1006,13 @@ minimum xs
 -- 3 :: SInteger
 -- >>> sat $ 512 .== maximum (literal [] :: SList Integer)
 -- Satisfiable. Model:
---   SList.maximum @Integer = 512 :: Integer
+--   sbv.maximum @Integer = 512 :: Integer
 maximum :: forall a. (SymVal a, Ord a, OrdSymbolic (SBV a)) => SList a -> SBV a
 maximum xs
   | Just lxs@(_:_) <- unliteral xs
   = literal (P.maximum lxs)
   | True
-  = ite (null xs) (some "SList.maximum" (const sTrue)) (foldl (smax @(SBV a)) h t)
+  = ite (null xs) (sbvSome "maximum" (const sTrue)) (foldl (smax @(SBV a)) h t)
   where (h, t) = uncons xs
 
 -- | Delete the first occurrence of an element from a list, if there is one.
@@ -1027,7 +1027,7 @@ delete e l
  = literal (L.delete e' l')
  | True
  = def e l
- where def = smtFunction "sbv.delete"
+ where def = sbvFunction "delete"
            $ \x xs -> [sCase| xs of
                          []    -> []
                          h : t -> ite (x .== h) t (h .: def x t)
@@ -1049,7 +1049,7 @@ xs \\ ys
  = xs
  | True
  = def xs ys
- where def = smtFunction "sbv.diff"
+ where def = sbvFunction "diff"
            $ \x y -> [sCase| y of
                         []    -> x
                         h : t -> def (delete h x) t
@@ -1137,7 +1137,7 @@ instance SymVal a => SFilter (SBV a -> SBool) a where
     = literal concResult
     | True
     = sbvFilter l
-    where sbvFilter = smtHOFunction "sbv.filter" f
+    where sbvFilter = sbvHOFunction "filter" f
                     $ \xs -> [sCase| xs of
                                 []    -> []
                                 h : t -> let r = sbvFilter t
@@ -1151,7 +1151,7 @@ instance SymVal a => SFilter (SBV a -> SBool) a where
     = literal concResult
     | True
     = sbvPartition l
-    where sbvPartition = smtHOFunction "sbv.partition" f
+    where sbvPartition = sbvHOFunction "partition" f
                        $ \xs -> [sCase| xs of
                                    []    -> tuple ([], [])
                                    h : t -> case sbvPartition t of
@@ -1165,7 +1165,7 @@ instance SymVal a => SFilter (SBV a -> SBool) a where
     = literal concResult
     | True
     = sbvTakeWhile l
-    where sbvTakeWhile = smtHOFunction "sbv.takeWhile" f
+    where sbvTakeWhile = sbvHOFunction "takeWhile" f
                        $ \xs -> [sCase| xs of
                                    []           -> []
                                    h : t | f h  -> h .: sbvTakeWhile t
@@ -1178,7 +1178,7 @@ instance SymVal a => SFilter (SBV a -> SBool) a where
     = literal concResult
     | True
     = sbvDropWhile l
-    where sbvDropWhile = smtHOFunction "sbv.dropWhile" f
+    where sbvDropWhile = sbvHOFunction "dropWhile" f
                        $ \xs -> [sCase| xs of
                                    []           -> []
                                    h : t | f h  -> sbvDropWhile t
@@ -1192,7 +1192,7 @@ instance (SymVal env, SymVal a) => SFilter (Closure (SBV env) (SBV a -> SBool)) 
     = literal concResult
     | True
     = sbvFilter (tuple (closureEnv, l))
-    where sbvFilter = smtHOFunction "sbv.closureFilter" closureFun
+    where sbvFilter = sbvHOFunction "closureFilter" closureFun
                     $ \envxs -> [sCase| envxs of
                                    (_,    [])    -> []
                                    (cEnv, h : t) -> let r = sbvFilter (tuple (cEnv, t))
@@ -1204,7 +1204,7 @@ instance (SymVal env, SymVal a) => SFilter (Closure (SBV env) (SBV a -> SBool)) 
     = literal concResult
     | True
     = sbvPartition (tuple (closureEnv, l))
-    where sbvPartition = smtHOFunction "sbv.closurePartition" closureFun
+    where sbvPartition = sbvHOFunction "closurePartition" closureFun
                        $ \envxs -> [sCase| envxs of
                                       (_, [])       -> tuple ([], [])
                                       (cEnv, h : t) -> case sbvPartition (tuple (cEnv, t)) of
@@ -1217,7 +1217,7 @@ instance (SymVal env, SymVal a) => SFilter (Closure (SBV env) (SBV a -> SBool)) 
     = literal concResult
     | True
     = sbvTakeWhile (tuple (closureEnv, l))
-    where sbvTakeWhile = smtHOFunction "sbv.closureTakeWhile" closureFun
+    where sbvTakeWhile = sbvHOFunction "closureTakeWhile" closureFun
                        $ \envxs -> [sCase| envxs of
                                       (_,    [])                        -> []
                                       (cEnv, h : t) | closureFun cEnv h -> h .: sbvTakeWhile (tuple (cEnv, t))
@@ -1229,7 +1229,7 @@ instance (SymVal env, SymVal a) => SFilter (Closure (SBV env) (SBV a -> SBool)) 
     = literal concResult
     | True
     = sbvDropWhile (tuple (closureEnv, l))
-    where sbvDropWhile = smtHOFunction "sbv.closureDropWhile" closureFun
+    where sbvDropWhile = sbvHOFunction "closureDropWhile" closureFun
                        $ \envxs -> [sCase| envxs of
                                       (_,    [])                              -> []
                                       (cEnv, lst@(h : t)) | closureFun cEnv h -> sbvDropWhile (tuple (cEnv, t))
@@ -1325,12 +1325,12 @@ class EnumSymbolic a where
 
 -- | 'EnumSymbolic' instance for words
 instance {-# OVERLAPPABLE #-} (SymVal a, Bounded a, Integral a, Num a, Num (SBV a)) => EnumSymbolic a where
-  succ = smtFunction "EnumSymbolic.succ" (\x -> ite (x .== maxBound) (some "EnumSymbolic.succ.maxBound" (const sTrue)) (x+1))
-  pred = smtFunction "EnumSymbolic.pred" (\x -> ite (x .== minBound) (some "EnumSymbolic.pred.minBound" (const sTrue)) (x-1))
+  succ = sbvFunction "enum.succ" (\x -> ite (x .== maxBound) (sbvSome "enum.succ.maxBound" (const sTrue)) (x+1))
+  pred = sbvFunction "enum.pred" (\x -> ite (x .== minBound) (sbvSome "enum.pred.minBound" (const sTrue)) (x-1))
 
-  toEnum = smtFunction "EnumSymbolic.toEnum" $ \x ->
-                         ite (x .< sFromIntegral (minBound @(SBV a))) (some "EnumSymbolic.toEnum.<minBound" (const sTrue))
-                       $ ite (x .> sFromIntegral (maxBound @(SBV a))) (some "EnumSymbolic.toEnum.>maxBound" (const sTrue))
+  toEnum = sbvFunction "enum.toEnum" $ \x ->
+                         ite (x .< sFromIntegral (minBound @(SBV a))) (sbvSome "enum.toEnum.<minBound" (const sTrue))
+                       $ ite (x .> sFromIntegral (maxBound @(SBV a))) (sbvSome "enum.toEnum.>maxBound" (const sTrue))
                        $ sFromIntegral x
 
   fromEnum = sFromIntegral
@@ -1356,7 +1356,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic Integer where
    enumFromTo n m = enumFromThenToInteger n m 1
 
    enumFromThen x y = go x (y-x)
-     where go = smtProductiveFunction "EnumSymbolic.Integer.enumFromThen" $ \start delta -> start .: go (start+delta) delta
+     where go = sbvProductiveFunction "enum.Integer.enumFromThen" $ \start delta -> start .: go (start+delta) delta
 
    enumFromThenTo x y z = enumFromThenToInteger x z (y - x)
 
@@ -1403,10 +1403,10 @@ enumFromThenToIntegerNZ x z delta = ite (delta .> 0) (up x delta z) (down x delt
         -- puts @d>0@/@d<0@ into the reaching condition, so measure verification never sees d==0.
         -- (The integer measure does not divide by d, so there's no zero-denominator to worry about.)
         up, down :: SInteger -> SInteger -> SInteger -> SList Integer
-        up    = smtFunctionWithMeasure "EnumSymbolic.Integer.enumFromThenTo.up"
+        up    = sbvFunctionWithMeasure "enum.Integer.enumFromThenTo.up"
                                        (\start _d end -> 0 `smax` (end - start + 1), [])
               $ \start d end -> ite (start .> end .|| d .<= 0) [] (start .: up   (start + d) d end)
-        down  = smtFunctionWithMeasure "EnumSymbolic.Integer.enumFromThenTo.down"
+        down  = sbvFunctionWithMeasure "enum.Integer.enumFromThenTo.down"
                                        (\start _d end -> 0 `smax` (start - end + 1), [])
               $ \start d end -> ite (start .< end .|| d .>= 0) [] (start .: down (start + d) d end)
 
@@ -1434,7 +1434,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic Float where
    enumFromTo n m = enumFromThenToFloat n m 1
 
    enumFromThen x y = go 0 x (y-x)
-     where go = smtProductiveFunction "EnumSymbolic.Float.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
+     where go = sbvProductiveFunction "enum.Float.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
 
    enumFromThenTo x y zIn = enumFromThenToFloat x zIn (y - x)
 
@@ -1458,9 +1458,9 @@ enumFromThenToFloat x zIn delta = ite (delta .== 0)
         -- enumeration terminates, infinite when it saturates). The d==0 case never reaches here:
         -- it is routed to the infinite-list branch above.
         up, down :: SFloat -> SFloat -> SFloat -> SFloat -> SList Float
-        up   = smtProductiveFunction "EnumSymbolic.Float.enumFromThenTo.up"
+        up   = sbvProductiveFunction "enum.Float.enumFromThenTo.up"
              $ \k n d end -> let c = n + k * d in ite (c .> end) [] (c .: up   (k+1) n d end)
-        down = smtProductiveFunction "EnumSymbolic.Float.enumFromThenTo.down"
+        down = sbvProductiveFunction "enum.Float.enumFromThenTo.down"
              $ \k n d end -> let c = n + k * d in ite (c .< end) [] (c .: down (k+1) n d end)
 
 -- | 'EnumSymbolic instance for 'Double'
@@ -1475,7 +1475,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic Double where
    enumFromTo n m = enumFromThenToDouble n m 1
 
    enumFromThen x y = go 0 x (y-x)
-     where go = smtProductiveFunction "EnumSymbolic.Double.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
+     where go = sbvProductiveFunction "enum.Double.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
 
    enumFromThenTo x y zIn = enumFromThenToDouble x zIn (y - x)
 
@@ -1493,9 +1493,9 @@ enumFromThenToDouble x zIn delta = ite (delta .== 0)
         -- termination measure would be unsound. Each recursive call is guarded by a cons, so the
         -- definition is well-formed corecursion. The d==0 case is routed to the branch above.
         up, down :: SDouble -> SDouble -> SDouble -> SDouble -> SList Double
-        up   = smtProductiveFunction "EnumSymbolic.Double.enumFromThenTo.up"
+        up   = sbvProductiveFunction "enum.Double.enumFromThenTo.up"
              $ \k n d end -> let c = n + k * d in ite (c .> end) [] (c .: up   (k+1) n d end)
-        down = smtProductiveFunction "EnumSymbolic.Double.enumFromThenTo.down"
+        down = sbvProductiveFunction "enum.Double.enumFromThenTo.down"
              $ \k n d end -> let c = n + k * d in ite (c .< end) [] (c .: down (k+1) n d end)
 
 -- | 'EnumSymbolic instance for arbitrary floats
@@ -1510,7 +1510,7 @@ instance {-# OVERLAPPING #-} ValidFloat eb sb => EnumSymbolic (FloatingPoint eb 
    enumFromTo n m = enumFromThenToFloatingPoint  n m 1
 
    enumFromThen x y = go 0 x (y-x)
-     where go = smtProductiveFunction "EnumSymbolic.FloatingPoint.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
+     where go = sbvProductiveFunction "enum.FloatingPoint.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
 
    enumFromThenTo x y zIn = enumFromThenToFloatingPoint x zIn (y - x)
 
@@ -1528,9 +1528,9 @@ enumFromThenToFloatingPoint x zIn delta = ite (delta .== 0)
         -- termination measure would be unsound. Each recursive call is guarded by a cons, so the
         -- definition is well-formed corecursion. The d==0 case is routed to the branch above.
         up, down :: SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SList (FloatingPoint eb sb)
-        up   = smtProductiveFunction "EnumSymbolic.FloatingPoint.enumFromThenTo.up"
+        up   = sbvProductiveFunction "enum.FloatingPoint.enumFromThenTo.up"
              $ \k n d end -> let c = n + k * d in ite (c .> end) [] (c .: up   (k+1) n d end)
-        down = smtProductiveFunction "EnumSymbolic.FloatingPoint.enumFromThenTo.down"
+        down = sbvProductiveFunction "enum.FloatingPoint.enumFromThenTo.down"
              $ \k n d end -> let c = n + k * d in ite (c .< end) [] (c .: down (k+1) n d end)
 
 -- | 'EnumSymbolic instance for arbitrary AlgReal. We don't have to use the multiplicative trick here
@@ -1546,7 +1546,7 @@ instance {-# OVERLAPPING #-} EnumSymbolic AlgReal where
    enumFromTo n m = enumFromThenToAlgReal n m 1
 
    enumFromThen x y = go x (y-x)
-     where go = smtProductiveFunction "EnumSymbolic.AlgReal.enumFromThen" $ \start delta -> start .: go (start+delta) delta
+     where go = sbvProductiveFunction "enum.AlgReal.enumFromThen" $ \start delta -> start .: go (start+delta) delta
 
    enumFromThenTo x y zIn = enumFromThenToAlgReal x zIn (y - x)
 
@@ -1574,9 +1574,9 @@ enumFromThenToAlgReal x zIn delta = ite (delta .== 0)
         -- obligation never sees d==0; the @0 `smax`@ keeps non-negativity vacuously true even for
         -- the unreachable zero-denominator value of @(end - start) / d@.
         up, down :: SReal -> SReal -> SReal -> SList AlgReal
-        up   = smtFunctionWithMeasure "EnumSymbolic.AlgReal.enumFromThenTo.up"   (\start d end -> 0 `smax` (sRealToSIntegerFloor ((end - start) / d) + 1), [])
+        up   = sbvFunctionWithMeasure "enum.AlgReal.enumFromThenTo.up"   (\start d end -> 0 `smax` (sRealToSIntegerFloor ((end - start) / d) + 1), [])
              $ \start d end -> ite (start .> end .|| d .<= 0) [] (start .: up   (start + d) d end)
-        down = smtFunctionWithMeasure "EnumSymbolic.AlgReal.enumFromThenTo.down" (\start d end -> 0 `smax` (sRealToSIntegerFloor ((end - start) / d) + 1), [])
+        down = sbvFunctionWithMeasure "enum.AlgReal.enumFromThenTo.down" (\start d end -> 0 `smax` (sRealToSIntegerFloor ((end - start) / d) + 1), [])
              $ \start d end -> ite (start .< end .|| d .>= 0) [] (start .: down (start + d) d end)
 
 -- | Lookup. If we can't find, then the result is unspecified.
@@ -1588,9 +1588,9 @@ enumFromThenToAlgReal x zIn delta = ite (delta .== 0)
 --   sbv.lookup_notFound @Integer = 0 :: Integer
 --   s0                           = 1 :: Integer
 lookup :: (SymVal k, SymVal v) => SBV k -> SList (k, v) -> SBV v
-lookup = smtFunction "sbv.lookup"
+lookup = sbvFunction "lookup"
        $ \k lst -> [sCase| lst of
-                       []                        -> some "sbv.lookup_notFound" (const sTrue)
+                       []                        -> sbvSome "lookup_notFound" (const sTrue)
                        (k', v) : rest | k .== k' -> v
                                       | True     -> lookup k rest
                    |]

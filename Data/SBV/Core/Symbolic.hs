@@ -1433,8 +1433,9 @@ data UICodeKind = UINone Bool     -- no code. If bool is true, then curried.
                 | UICgC  [String] -- Code-gen, currently only C
 
 -- | A newtype wrapper for uninterpreted function names. We distinguish between user names and those of constructors
-data UIName = UIGiven String -- ^ Full name
-            | UIADT   ADTOp  -- ^ The name of an ADT operation based on the constructor
+data UIName = UIGiven    String -- ^ Full name, given by the user. Cannot start with 'sbvPrefix'.
+            | UIInternal String -- ^ Full name, of something SBV itself defines. Must start with 'sbvPrefix'.
+            | UIADT      ADTOp  -- ^ The name of an ADT operation based on the constructor
 
 -- | Uninterpreted constants and functions. An uninterpreted constant is
 -- a value that is indexed by its name. The only property the prover assumes
@@ -1465,8 +1466,9 @@ newUninterpreted st uiName mbArgNames t uiCode = do
   let rootState = getRootState st
 
       (adtOp, candName) = case uiName of
-                            UIGiven n -> (False, n)
-                            UIADT   o -> case o of
+                            UIGiven    n -> (False, n)
+                            UIInternal n -> (False, n)
+                            UIADT      o -> case o of
                                            ADTConstructor n _ -> (True, T.unpack n)
                                            ADTTester      n _ -> (True, T.unpack n)
                                            ADTAccessor    n _ -> (True, T.unpack n)
@@ -1477,8 +1479,25 @@ newUninterpreted st uiName mbArgNames t uiCode = do
                 | True                                    -> barify candName -- surround with bars if not legitimate in SMTLib
 
       extraComment = case uiName of
-                      UIGiven  n | nm /= n -> " (Given: " ++ n ++ ")"
+                      UIGiven    n | nm /= n -> " (Given: " ++ n ++ ")"
+                      UIInternal n | nm /= n -> " (Given: " ++ n ++ ")"
                       _                    -> ""
+
+  -- The names SBV uses and the names users pick must be kept apart:
+  case uiName of
+    UIGiven n    | hasSBVPrefix n
+                 -> error $ unlines [ ""
+                                    , "*** Data.SBV: User given name " ++ show n ++ " starts with " ++ show sbvPrefix ++ "."
+                                    , "***"
+                                    , "*** Names starting with " ++ show sbvPrefix ++ " are reserved for the functions and values SBV itself defines."
+                                    , "*** Please use a different name to avoid collisions."
+                                    ]
+    UIInternal n | not (hasSBVPrefix n)
+                 -> error $ unlines [ ""
+                                    , "*** Data.SBV: Impossible happened: Internal name " ++ show n ++ " does not start with " ++ show sbvPrefix ++ "."
+                                    , "*** Please report this as a bug."
+                                    ]
+    _            -> pure ()
 
   -- Check if reserved:
   when (isReserved nm) $
@@ -1534,6 +1553,7 @@ newUninterpreted st uiName mbArgNames t uiCode = do
   pure $ let tnm = T.pack nm
          in case uiName of
               UIGiven{}                  -> Uninterpreted tnm
+              UIInternal{}               -> Uninterpreted tnm
               UIADT (ADTConstructor _ k) -> ADTOp (ADTConstructor tnm k)
               UIADT (ADTTester      _ k) -> ADTOp (ADTTester      tnm k)
               UIADT (ADTAccessor    _ k) -> ADTOp (ADTAccessor    tnm k)
@@ -1551,7 +1571,7 @@ addAssertion st cs msg cond = modifyState st rAsserts ((msg, cs, cond):)
 -- in a proof context.
 newInternalVariable :: State -> Kind -> IO SV
 newInternalVariable st k = do NamedSymVar sv nm <- newSV st k
-                              let n = "__internal_sbv_" <> nm
+                              let n = T.pack sbvHiddenPrefix <> nm
                                   v = NamedSymVar sv n
                               modifyState st rinps (addUserInput sv n) $ modifyIncState st rNewInps (v :)
                               pure sv
@@ -1650,6 +1670,8 @@ registerLabel :: String -> State -> String -> IO ()
 registerLabel whence st nm
   | isReserved nm
   = err "is a reserved string; please use a different name."
+  | hasSBVPrefix nm
+  = err $ "starts with " ++ show sbvPrefix ++ ", which is reserved for SBV; please use a different name."
   | '|' `elem` nm
   = err "contains the character `|', which is not allowed!"
   | '\\' `elem` nm
@@ -2473,7 +2495,7 @@ checkMeasureContext SMTConfig{tpOptions = TPOptions{measuresBeingVerified}} st
 
 -- | Ignore internal names and those the user told us to
 mustIgnoreVar :: SMTConfig -> T.Text -> Bool
-mustIgnoreVar cfg s = "__internal_sbv" `T.isPrefixOf` s || isNonModelVar cfg (T.unpack s)
+mustIgnoreVar cfg s = T.pack sbvHiddenPrefix `T.isPrefixOf` T.dropWhile (== '|') s || isNonModelVar cfg (T.unpack s)
 
 -- | We show the name of the solver for the config. Arguably this is misleading, but better than nothing.
 instance Show SMTConfig where

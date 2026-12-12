@@ -25,6 +25,7 @@ import Utils.SBVTestFramework
 
 import Prelude hiding (map)
 import Data.SBV.List (map)
+import qualified Data.SBV.List as L
 
 import Control.Exception (try, SomeException)
 
@@ -91,7 +92,7 @@ tests = testGroup "Basics.NameCapture"
    , capture "nameCapture_inject"         $ let f = c ("f| () Int)" ++ padding ++ payload) in f .== f + 1
 
      -- Same, with a name that has the form of the ones SBV uses internally. These were not quoted at all.
-   , capture "nameCapture_injectInternal" $ let f = c ("__internal_sbv_f () Int)" ++ padding ++ payload) in f .== f + 1
+   , capture "nameCapture_injectInternal" $ let f = c ("sbv.internal.f () Int)" ++ padding ++ payload) in f .== f + 1
 
      -- Same, with a function that has a definition
    , capture "nameCapture_injectDefined"  $ let f :: SInteger -> SInteger
@@ -106,6 +107,22 @@ tests = testGroup "Basics.NameCapture"
    , capture "nameCapture_injectSome"     $ some "c|) (assert false) (push 0 ; " (.== (1 :: SInteger)) .== 2
    , capture "nameCapture_injectClosure"  $ \x y -> mkTransitiveClosure "tc|) (assert false) (push 0 ; " lt (x, y) .== sNot (mkTransitiveClosure "tc|) (assert false) (push 0 ; " lt (x, y))
    , capture "nameCapture_injectOrder"    $ isPartialOrder "po|) (assert false) (push 0 ; " leq .== sNot (isPartialOrder "po|) (assert false) (push 0 ; " leq)
+
+     -- Names starting with "sbv." are for the functions and values SBV itself defines. A user given name of that form could
+     -- stand for one of those, or hide from the models. So, they are rejected wherever a name is taken.
+   , capture "nameCapture_sbvFree"        $ c "sbv.x" .== c "sbv.x"
+   , capture "nameCapture_sbvFreeBars"    $ c "|sbv.x|" .== c "|sbv.x|"
+   , capture "nameCapture_sbvHidden"      $ c "sbv.internal.s0" .== c "sbv.internal.s0"
+   , capture "nameCapture_sbvDefined"     $ let f :: SList Integer -> SList Integer
+                                                f = smtFunction "sbv.reverse" id
+                                            in \xs -> f xs .== xs
+   , capture "nameCapture_sbvSome"        $ some "sbv.minimum" (.== (1 :: SInteger)) .== 1
+   , capture "nameCapture_sbvClosure"     $ \x y -> mkTransitiveClosure "sbv.tc" lt (x, y) .== mkTransitiveClosure "sbv.tc" lt (x, y)
+   , capture "nameCapture_sbvOrder"       $ isPartialOrder "sbv.po" leq .== isPartialOrder "sbv.po" leq
+   , capture "nameCapture_sbvLabel"         (namedConstraint "sbv.label" sTrue >> pure sTrue :: Symbolic SBool)
+
+     -- The functions SBV defines are not affected. This must remain provable.
+   , capture "nameCapture_sbvOwn"         $ \(xs :: SList Integer) -> xs .== literal [1, 2, 3] .=> L.reverse xs .== literal [3, 2, 1]
 
      -- Names that need quotes are fine, so long as they stay in them. These must remain provable.
    , capture "nameCapture_quoted"         $ c "a name; with (parens) and \"quotes\"" .== c "a name; with (parens) and \"quotes\""

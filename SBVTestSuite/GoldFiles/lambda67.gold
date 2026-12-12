@@ -14,14 +14,14 @@
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] (declare-fun U ((_ BitVec 8) (_ BitVec 8)) Bool)
-[GOOD] (declare-fun __internal_sbv__TransitiveClosure_tcU_ ((_ BitVec 8) (_ BitVec 8)) Bool)
+[GOOD] (declare-fun |sbv.internal._TransitiveClosure_tcU_| ((_ BitVec 8) (_ BitVec 8)) Bool)
 [GOOD] (declare-fun tcU ((_ BitVec 8) (_ BitVec 8)) Bool)
-[GOOD] (assert (forall ((x (_ BitVec 8)) (y (_ BitVec 8))) (= (tcU x y) ((_ transitive-closure __internal_sbv__TransitiveClosure_tcU_) x y))))
+[GOOD] (assert (forall ((x (_ BitVec 8)) (y (_ BitVec 8))) (= (tcU x y) ((_ transitive-closure |sbv.internal._TransitiveClosure_tcU_|) x y))))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s0 () Bool (forall ((l1_s0 (_ BitVec 8)) (l1_s1 (_ BitVec 8)))
                                  (let ((l1_s2 (U l1_s0 l1_s1)))
-                                 (let ((l1_s3 (__internal_sbv__TransitiveClosure_tcU_ l1_s0 l1_s1)))
+                                 (let ((l1_s3 (|sbv.internal._TransitiveClosure_tcU_| l1_s0 l1_s1)))
                                  (let ((l1_s4 (= l1_s2 l1_s3)))
                                  l1_s4)))))
 [GOOD] (define-fun s1 () Bool (forall ((l1_s0 (_ BitVec 8)) (l1_s1 (_ BitVec 8)) (l1_s2 (_ BitVec 8)))

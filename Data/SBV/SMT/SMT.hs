@@ -547,7 +547,7 @@ showSMTResult unsatMsg unkMsg satMsg satMsgModel dSatMsgModel satExtMsg result =
        showUnsatCore (Just xs) = ". Unsat core:\n" ++ intercalate "\n" ["    " ++ x | x <- xs]
 
 -- | Show a model in human readable form. Ignore bindings to those variables that start
--- with "__internal_sbv_" and also those marked as "nonModelVar" in the config; as these are only for internal purposes
+-- with "sbv.internal." and also those marked as "nonModelVar" in the config; as these are only for internal purposes
 showModel :: SMTConfig -> SMTModel -> String
 showModel cfg model
    | null uiFuncs

@@ -11,9 +11,10 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLibNames (isReserved, isSBVInternalName) where
+module Data.SBV.SMT.SMTLibNames (isReserved, isSBVInternalName, sbvPrefix, sbvHiddenPrefix, hasSBVPrefix, sbvName, sbvHiddenName) where
 
 import Data.Char (toLower, isDigit)
+import Data.List (isPrefixOf)
 
 -- | Names reserved by SMTLib, all lower-case. This list is current as of Dec 6 2015; but of course
 -- there's no guarantee it'll stay that way.
@@ -48,3 +49,25 @@ isSBVInternalName nm = case unBar nm of
 
         unBar ('|' : r@(_ : _)) | last r == '|' = init r
         unBar r                                 = r
+
+-- | Every name SBV itself gives to a function, an uninterpreted value, or a chosen value starts with this prefix. These live
+-- in the same namespace as the names users pick, and two entities with the same name are the same symbol for the solver.
+-- So, users are not allowed to pick a name with this prefix. See 'hasSBVPrefix'.
+sbvPrefix :: String
+sbvPrefix = "sbv."
+
+-- | Names with this prefix are for values that are of no interest to the user: They are not shown in models.
+sbvHiddenPrefix :: String
+sbvHiddenPrefix = sbvPrefix ++ "internal."
+
+-- | Is this a name that is reserved for SBV? Note that SMTLib considers @|x|@ and @x@ to be the same symbol, so we ignore the bars.
+hasSBVPrefix :: String -> Bool
+hasSBVPrefix nm = sbvPrefix `isPrefixOf` dropWhile (== '|') nm
+
+-- | The name SBV uses for an entity it defines itself.
+sbvName :: String -> String
+sbvName = (sbvPrefix ++)
+
+-- | The name SBV uses for an entity it defines itself, which should not be shown in models.
+sbvHiddenName :: String -> String
+sbvHiddenName = (sbvHiddenPrefix ++)

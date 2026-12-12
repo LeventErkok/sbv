@@ -25,8 +25,8 @@
 [GOOD] (define-fun s3 () (SBVTuple2 Bool Bool) (mkSBVTuple2 true false))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () (SBVTuple2 Bool Bool)) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s9 () (SBVTuple2 Bool Bool)) ; tracks user variable "__internal_sbv_s9"
+[GOOD] (declare-fun s6 () (SBVTuple2 Bool Bool)) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s9 () (SBVTuple2 Bool Bool)) ; tracks user variable "sbv.internal.s9"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -79,8 +79,8 @@
 [GOOD] (define-fun s3 () (SBVTuple2 Bool Bool) (mkSBVTuple2 true false))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () (SBVTuple2 Bool Bool)) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s9 () (SBVTuple2 Bool Bool)) ; tracks user variable "__internal_sbv_s9"
+[GOOD] (declare-fun s6 () (SBVTuple2 Bool Bool)) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s9 () (SBVTuple2 Bool Bool)) ; tracks user variable "sbv.internal.s9"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

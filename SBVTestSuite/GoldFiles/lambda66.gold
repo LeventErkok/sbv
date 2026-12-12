@@ -14,14 +14,14 @@
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] (declare-fun U (Int Int) Bool)
-[GOOD] (declare-fun __internal_sbv__TransitiveClosure_tcU_ (Int Int) Bool)
+[GOOD] (declare-fun |sbv.internal._TransitiveClosure_tcU_| (Int Int) Bool)
 [GOOD] (declare-fun tcU (Int Int) Bool)
-[GOOD] (assert (forall ((x Int) (y Int)) (= (tcU x y) ((_ transitive-closure __internal_sbv__TransitiveClosure_tcU_) x y))))
+[GOOD] (assert (forall ((x Int) (y Int)) (= (tcU x y) ((_ transitive-closure |sbv.internal._TransitiveClosure_tcU_|) x y))))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s0 () Bool (forall ((l1_s0 Int) (l1_s1 Int))
                                  (let ((l1_s2 (U l1_s0 l1_s1)))
-                                 (let ((l1_s3 (__internal_sbv__TransitiveClosure_tcU_ l1_s0 l1_s1)))
+                                 (let ((l1_s3 (|sbv.internal._TransitiveClosure_tcU_| l1_s0 l1_s1)))
                                  (let ((l1_s4 (= l1_s2 l1_s3)))
                                  l1_s4)))))
 [GOOD] (define-fun s1 () Bool (forall ((l1_s0 Int) (l1_s1 Int) (l1_s2 Int))

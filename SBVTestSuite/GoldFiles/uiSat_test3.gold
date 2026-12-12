@@ -10,9 +10,9 @@
 [GOOD] ; --- sums ---
 [GOOD] ; --- literal constants ---
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () Bool) ; tracks user variable "__internal_sbv_s0"
-[GOOD] (declare-fun s2 () Bool) ; tracks user variable "__internal_sbv_s2"
-[GOOD] (declare-fun s3 () Bool) ; tracks user variable "__internal_sbv_s3"
+[GOOD] (declare-fun s0 () Bool) ; tracks user variable "sbv.internal.s0"
+[GOOD] (declare-fun s2 () Bool) ; tracks user variable "sbv.internal.s2"
+[GOOD] (declare-fun s3 () Bool) ; tracks user variable "sbv.internal.s3"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

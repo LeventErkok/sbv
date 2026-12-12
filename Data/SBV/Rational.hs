@@ -31,6 +31,7 @@ import Data.SBV.Core.Data
 import Data.SBV.Core.Model
 import Data.SBV.Core.Operations (svDivide)
 import Data.SBV.Core.Symbolic (State(..), getRootState, UIName(..), UICodeKind(..))
+import Data.SBV.SMT.SMTLibNames (sbvHiddenName)
 
 import Control.Monad (unless)
 import Data.IORef    (readIORef)
@@ -71,7 +72,7 @@ top .% bot
 zeroDenominator :: SInteger -> SRational
 zeroDenominator top = SBV $ SVal KRational $ Right $ cache res
   where res st = do t  <- sbvToSV st top
-                    op <- newUninterpreted st (UIGiven "__internal_sbv_zeroDenominator") Nothing (SBVType [KUnbounded, KRational]) (UINone True)
+                    op <- newUninterpreted st (UIInternal (sbvHiddenName "zeroDenominator")) Nothing (SBVType [KUnbounded, KRational]) (UINone True)
                     newExpr st KRational (SBVApp op [t])
 
 -- | Convert an SRational to an SInteger, @floor@ version. That is, it computes
@@ -260,14 +261,14 @@ sRealToSRational x
 
 -- | The name of the function that converts reals to rationals.
 realToRationalName :: String
-realToRationalName = "__internal_sbv_realToRational"
+realToRationalName = sbvHiddenName "realToRational"
 
 -- | The function that converts reals to rationals, for the solver. This is an uninterpreted function; what we
 -- know about it is asserted separately, see 'sRealToSRational'.
 realToRational :: SReal -> SRational
 realToRational x = SBV $ SVal KRational $ Right $ cache res
   where res st = do xv <- sbvToSV st x
-                    op <- newUninterpreted st (UIGiven realToRationalName) Nothing (SBVType [KReal, KRational]) (UINone True)
+                    op <- newUninterpreted st (UIInternal realToRationalName) Nothing (SBVType [KReal, KRational]) (UINone True)
                     newExpr st KRational (SBVApp op [xv])
 
 -- | Fractional instance for SRational. If the divisor is zero, then the result is unspecified: It is some rational that only
@@ -299,5 +300,5 @@ instance {-# OVERLAPPING #-} Fractional SRational where
 divisionByZero :: SRational -> SRational
 divisionByZero a = SBV $ SVal KRational $ Right $ cache res
   where res st = do av <- sbvToSV st a
-                    op <- newUninterpreted st (UIGiven "__internal_sbv_rationalDivisionByZero") Nothing (SBVType [KRational, KRational]) (UINone True)
+                    op <- newUninterpreted st (UIInternal (sbvHiddenName "rationalDivisionByZero")) Nothing (SBVType [KRational, KRational]) (UINone True)
                     newExpr st KRational (SBVApp op [av])

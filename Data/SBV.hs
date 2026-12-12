@@ -530,7 +530,7 @@ import Data.SBV.Either
 import Data.SBV.Core.Floating
 import Data.SBV.Core.Symbolic   ( MonadSymbolic(..), SymbolicT, registerKind
                                 , ProgInfo(..), rProgInfo, SpecialRelOp(..), UICodeKind(UINone)
-                                , getRootState, UIName(UIGiven), rRelations
+                                , getRootState, UIName(UIInternal), rRelations
                                 )
 
 import Data.SBV.Provers.Prover hiding (prove, proveWith, sat, satWith, allSat,
@@ -567,6 +567,7 @@ import GHC.TypeLits (KnownNat, type (<=), type (+), type (-))
 import Data.Char (isAscii, isAlphaNum)
 
 import Data.SBV.Utils.Lib (barify)
+import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvPrefix, hasSBVPrefix)
 import Data.SBV.List (EnumSymbolic(..))
 import Data.SBV.SEnum (sEnum)
 import Data.SBV.SCase (sCase, pCase)
@@ -1725,7 +1726,7 @@ isPiecewiseLinearOrder = checkSpecialRelation . IsPiecewiseLinearOrder
 
 -- | Make sure it's internally acceptable
 sanitizeRelName :: String -> String
-sanitizeRelName s = "__internal_sbv_" ++ map sanitize s
+sanitizeRelName s = sbvHiddenName (map sanitize s)
   where sanitize c | isAscii c && isAlphaNum c = c
                    | True                      = '_'
 
@@ -1736,6 +1737,14 @@ sanitizeRelName s = "__internal_sbv_" ++ map sanitize s
 -- The first argument is the function the user called, the second is the name they gave, and the third is the internal name.
 registerRelation :: State -> String -> String -> String -> SBool -> IO Bool
 registerRelation st what userName internalName defn = do
+   when (hasSBVPrefix userName) $
+      error $ unlines [ ""
+                      , "*** Data.SBV." ++ what ++ ": The name " ++ show userName ++ " starts with " ++ show sbvPrefix ++ "."
+                      , "***"
+                      , "*** Names starting with " ++ show sbvPrefix ++ " are reserved for the functions and values SBV itself defines."
+                      , "*** Please use a different name to avoid collisions."
+                      ]
+
    let root = getRootState st
    sv   <- sbvToSV root defn
    rels <- readIORef (rRelations root)
@@ -1757,7 +1766,7 @@ mkTransitiveClosure nm rel = res
 
         -- The internal name of this relation
         inm = sanitizeRelName $ "_TransitiveClosure_" ++ nm ++ "_"
-        key = (inm, bnm)
+        key = (barify inm, bnm)   -- The solver sees the internal name with bars, since it has dots in it
 
         -- The name of the closure, as the solver will see it
         bnm = barify nm
@@ -1769,7 +1778,7 @@ mkTransitiveClosure nm rel = res
                                registerKind st ka
 
                                -- Equate it to the relation we are given. We want to do this in the root state
-                               let defn@(SBV eq) = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== uninterpret inm x y
+                               let defn@(SBV eq) = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== sbvUninterpret inm x y
 
                                isNew <- registerRelation st "mkTransitiveClosure" nm inm defn
 
@@ -1816,14 +1825,14 @@ checkSpecialRelation op rel = SBV $ SVal KBool $ Right $ cache result
                        ProgInfo{progSpecialRels = curSpecialRels} <- readIORef (rProgInfo st)
 
                        registerKind st ka
-                       uop <- newUninterpreted st (UIGiven nm) Nothing (SBVType [ka, ka, KBool]) (UINone True)
+                       uop <- newUninterpreted st (UIInternal nm) Nothing (SBVType [ka, ka, KBool]) (UINone True)
 
                        let nm' = case uop of
                                    Uninterpreted s -> T.unpack s
                                    _               -> error $ "Data.SBV: Impossible happened: checkSpecialRelation received: " ++ show op
 
                        -- Equate it to the relation we are given. We want to do this in the parent state
-                       let defn@(SBV eq) = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== uninterpret nm' x y
+                       let defn@(SBV eq) = quantifiedBool $ \(Forall x) (Forall y) -> rel (x, y) .== sbvUninterpret nm' x y
 
                        isNew <- registerRelation st (relFunction op) (relName op) nm defn
 

@@ -20,8 +20,8 @@
 [GOOD] (define-fun s13 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (_ BitVec 8)) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -59,8 +59,8 @@
 [GOOD] (define-fun s3 () (_ BitVec 8) #x02)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (_ BitVec 8)) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -125,8 +125,8 @@
 [GOOD] (define-fun s13 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (_ BitVec 8)) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -164,8 +164,8 @@
 [GOOD] (define-fun s3 () (_ BitVec 8) #x02)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (_ BitVec 8)) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () (_ BitVec 8)) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

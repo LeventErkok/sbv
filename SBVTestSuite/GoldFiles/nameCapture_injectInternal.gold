@@ -1,2 +1,7 @@
-RESULT: Falsifiable. Counterexample:
-[There are no model-variables bound by the model.]
+REJECTED:
+
+*** Data.SBV: User given name "sbv.internal.f () Int)(set-info :a 1)(set-info :a 1)(set-info :a 1)(assert false)(check-sat)(exit) ;" starts with "sbv.".
+***
+*** Names starting with "sbv." are reserved for the functions and values SBV itself defines.
+*** Please use a different name to avoid collisions.
+

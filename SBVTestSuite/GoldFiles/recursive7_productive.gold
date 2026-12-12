@@ -18,8 +18,8 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s2 () Int 0)
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () Int) ; tracks user variable "__internal_sbv_s0"
-[GOOD] (declare-fun s1 () Int) ; tracks user variable "__internal_sbv_s1"
+[GOOD] (declare-fun s0 () Int) ; tracks user variable "sbv.internal.s0"
+[GOOD] (declare-fun s1 () Int) ; tracks user variable "sbv.internal.s1"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

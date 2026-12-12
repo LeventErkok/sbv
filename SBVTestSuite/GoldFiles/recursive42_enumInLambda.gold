@@ -3,7 +3,7 @@ EXCEPTION:
 
 *** Data.SBV: Productive functions can only be used in TP proofs.
 ***
-***   Function: EnumSymbolic.Integer.enumFromThen
+***   Function: sbv.enum.Integer.enumFromThen
 ***
 *** A productive function (smtProductiveFunction, or an enumeration that might
 *** be infinite, such as [n ..]) stands for a value that can be infinite. SBV can

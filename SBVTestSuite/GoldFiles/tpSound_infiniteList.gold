@@ -2,15 +2,15 @@ Inductive lemma: fromLen
   Step: Base                       Q.E.D.
   Step: 1                          Q.E.D.
   Step: 2                          Q.E.D.
-  Result:                          Q.E.D. [Modulo: EnumSymbolic.Integer.enumFromThen is infinite]
+  Result:                          Q.E.D. [Modulo: sbv.enum.Integer.enumFromThen is infinite]
 Lemma: false
-  Step: 1                          Q.E.D. [Modulo: EnumSymbolic.Integer.enumFromThen is infinite]
-  Result:                          Q.E.D. [Modulo: EnumSymbolic.Integer.enumFromThen is infinite]
-Lemma: allHorsesAreTheSameColor    Q.E.D. [Modulo: EnumSymbolic.Integer.enumFromThen is infinite]
+  Step: 1                          Q.E.D. [Modulo: sbv.enum.Integer.enumFromThen is infinite]
+  Result:                          Q.E.D. [Modulo: sbv.enum.Integer.enumFromThen is infinite]
+Lemma: allHorsesAreTheSameColor    Q.E.D. [Modulo: sbv.enum.Integer.enumFromThen is infinite]
 Functions proven terminating: allSame
-Functions that are infinite: EnumSymbolic.Integer.enumFromThen
+Functions that are infinite: sbv.enum.Integer.enumFromThen
   These describe infinite lists, which SBV can only approximate.
   Read results that depend on them with care.
 
 NOT TRUSTED:
-[Modulo: EnumSymbolic.Integer.enumFromThen is infinite] allHorsesAreTheSameColor :: Ɐxs ∷ [Integer] → Bool
+[Modulo: sbv.enum.Integer.enumFromThen is infinite] allHorsesAreTheSameColor :: Ɐxs ∷ [Integer] → Bool

@@ -19,8 +19,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -58,8 +58,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -123,8 +123,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -163,8 +163,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -213,8 +213,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -253,8 +253,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -303,8 +303,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -343,8 +343,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -393,8 +393,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -433,8 +433,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -490,8 +490,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -529,8 +529,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -581,8 +581,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -620,8 +620,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -672,8 +672,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -711,8 +711,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -763,8 +763,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -802,8 +802,8 @@
 [GOOD] (define-fun s3 () Int 2)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s6 () Int) ; tracks user variable "__internal_sbv_s6"
-[GOOD] (declare-fun s8 () Int) ; tracks user variable "__internal_sbv_s8"
+[GOOD] (declare-fun s6 () Int) ; tracks user variable "sbv.internal.s6"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

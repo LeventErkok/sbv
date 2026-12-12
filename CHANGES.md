@@ -30,6 +30,8 @@
         uninterpreted value, a defined function, or a value picked by `some`; a relation name
         (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations; a name
         containing `|`, `\`, or a control character, which could pass commands to the solver.
+        Names starting with `sbv.` are now reserved: All the names SBV itself uses for the
+        functions and values it defines start with this prefix, and user given names cannot.
       - Weakest preconditions: Loop measures with a component that can go negative.
       - Quantifiers: Quantified characters that are not a single character. (Free variables
         were already restricted.)

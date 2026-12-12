@@ -1,0 +1,7 @@
+REJECTED:
+
+*** Data.SBV: User given name "sbv.internal.s0" starts with "sbv.".
+***
+*** Names starting with "sbv." are reserved for the functions and values SBV itself defines.
+*** Please use a different name to avoid collisions.
+

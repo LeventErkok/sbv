@@ -293,11 +293,11 @@ isAsciiLower = liftPredL1 C.isAsciiLower
 
 -- | Symbolic enum instance for symbolic characters
 instance EnumSymbolic Char where
-   succ     = smtFunction "EnumSymbolic.Char.succ"   (\x -> ite (x .== maxBound) (some "EnumSymbolic.Char.succ_maxBound" (const sTrue)) (chr (ord x + 1)))
-   pred     = smtFunction "EnumSymbolic.Char.pred"   (\x -> ite (x .== minBound) (some "EnumSymbolic.Char.pred_minBound" (const sTrue)) (chr (ord x - 1)))
-   toEnum   = smtFunction "EnumSymbolic.Char.toEnum" (\x ->
-                            ite (x .< ord (minBound :: SChar)) (some "EnumSymbolic.Char.toEnum.<minBound" (const sTrue))
-                          $ ite (x .> ord (maxBound :: SChar)) (some "EnumSymbolic.Char.toEnum.>maxBound" (const sTrue))
+   succ     = sbvFunction "enum.Char.succ"   (\x -> ite (x .== maxBound) (sbvSome "enum.Char.succ_maxBound" (const sTrue)) (chr (ord x + 1)))
+   pred     = sbvFunction "enum.Char.pred"   (\x -> ite (x .== minBound) (sbvSome "enum.Char.pred_minBound" (const sTrue)) (chr (ord x - 1)))
+   toEnum   = sbvFunction "enum.Char.toEnum" (\x ->
+                            ite (x .< ord (minBound :: SChar)) (sbvSome "enum.Char.toEnum.<minBound" (const sTrue))
+                          $ ite (x .> ord (maxBound :: SChar)) (sbvSome "enum.Char.toEnum.>maxBound" (const sTrue))
                           $ chr x)
 
    fromEnum = ord

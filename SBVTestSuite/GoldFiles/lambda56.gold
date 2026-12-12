@@ -18,7 +18,7 @@
 [GOOD] (define-fun s5 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -49,7 +49,7 @@
 [GOOD] (define-fun s1 () Int 1)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -95,7 +95,7 @@
 [GOOD] (define-fun s4 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -128,7 +128,7 @@
 [GOOD] (define-fun s4 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -175,7 +175,7 @@
 [GOOD] (define-fun s5 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -210,7 +210,7 @@
 [GOOD] (define-fun s5 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -265,7 +265,7 @@
 [GOOD] (define-fun s5 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -310,7 +310,7 @@
 [GOOD] (define-fun s5 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -367,7 +367,7 @@
 [GOOD] (define-fun s4 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -412,7 +412,7 @@
 [GOOD] (define-fun s4 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "arg"
-[GOOD] (declare-fun s2 () Int) ; tracks user variable "__internal_sbv_s2"
+[GOOD] (declare-fun s2 () Int) ; tracks user variable "sbv.internal.s2"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
