@@ -60,6 +60,7 @@ tests =
     , testCase         "listDelFirst"  $ assertIsThm $ \(xs :: SList Integer)    -> xs .== [1, 2, 1] .=> L.delete 1 xs .== [2, 1]
     , testCase         "listDiffFirst" $ assertIsThm $ \(xs :: SList Integer)    -> xs .== [1, 2, 1] .=> xs L.\\ [1] .== [2, 1]
     , testCase         "listDiffDups"  $ assertIsThm $ \(xs :: SList Integer) ys -> xs .== [1, 1, 1, 2] .&& ys .== [1, 1] .=> xs L.\\ ys .== [1, 2]
+    , testGroup "floats" [ testCase nm (assertIsThm p) | (nm, p) <- listFloatProps ]
     , testCase "listCharRange1" $ rejected $ prove $ \(s :: SString) -> s .== literal "\x30000" .=> L.length s .== 9
     , testCase "listCharRange2" $ rejected $ prove $ \(c :: SChar)   -> c ./= literal '\x30000'
     , testCase "listCharRange3" $ assertIsThm   $ \(c :: SChar)   -> c .<= literal '\x2FFFF'
@@ -70,6 +71,35 @@ tests =
                             Left (C.ErrorCall msg) | "out of range" `isInfixOf` msg -> pure ()
                             Left e                                                  -> C.throwIO e
                             Right res                                               -> error $ "Expected a rejection, got: " P.++ show res
+
+-- | Functions that compare elements must follow Haskell on floats: NaN is not equal to itself, and the two zeros
+-- are equal. The solver compares elements of sequences as objects, which differs on both counts.
+listFloatProps :: [(String, SDouble -> SDouble -> SBool)]
+listFloatProps =
+   [ ("listFloatElemNaN",      \x _ -> fpIsNaN x .=> sNot (x `L.elem` one x))
+   , ("listFloatNotElemNaN",   \x _ -> fpIsNaN x .=> x `L.notElem` one x)
+   , ("listFloatElemZero",     \x y -> zeros x y .=> x `L.elem` one y)
+   , ("listFloatElem",         \x y -> sNot (fpIsNaN x) .=> x `L.elem` (one y ++ one x))
+   , ("listFloatPrefixNaN",    \x _ -> fpIsNaN x .=> sNot (one x `L.isPrefixOf` one x))
+   , ("listFloatPrefixZero",   \x y -> zeros x y .=> one x `L.isPrefixOf` (one y ++ one 1))
+   , ("listFloatSuffixNaN",    \x _ -> fpIsNaN x .=> sNot (one x `L.isSuffixOf` one x))
+   , ("listFloatSuffixZero",   \x y -> zeros x y .=> one x `L.isSuffixOf` (one 1 ++ one y))
+   , ("listFloatInfixNaN",     \x _ -> fpIsNaN x .=> sNot (one x `L.isInfixOf` (one 1 ++ one x ++ one 2)))
+   , ("listFloatInfixZero",    \x y -> zeros x y .=> one x `L.isInfixOf` (one 1 ++ one y ++ one 2))
+   , ("listFloatIndexNaN",     \x _ -> fpIsNaN x .=> L.indexOf (one x) (one x) .== -1)
+   , ("listFloatIndexZero",    \x y -> zeros x y .=> L.indexOf (one 1 ++ one y) (one x) .== 1)
+   , ("listFloatOffIdxZero",   \x y -> zeros x y .=> L.offsetIndexOf (one y ++ one y) (one x) 1 .== 1)
+   , ("listFloatOffIdxBad",    \x y -> L.offsetIndexOf (one y) (one x) 2 .== -1 .&& L.offsetIndexOf (one y) (one x) (-1) .== -1)
+   , ("listFloatOffIdxEmpty",  \x y -> L.offsetIndexOf (one y ++ one x) L.nil 2 .== 2)
+   , ("listFloatReplaceNaN",   \x _ -> fpIsNaN x .=> L.length (L.replace (one x) (one x) L.nil) .== 1)
+   , ("listFloatReplaceZero",  \x y -> let r = L.replace (one 1 ++ one y) (one x) (one 2 ++ one 3)
+                                       in zeros x y .=> L.head r .== 1 .&& L.length r .== 3)
+   , ("listFloatReplaceEmpty", \x y -> L.length (L.replace (one y) (L.tail (one x)) (one 2)) .== 2)
+   ]
+  where one :: SDouble -> SList Double
+        one = L.singleton
+
+        zeros x y = fpIsPositiveZero x .&& fpIsNegativeZero y
 
 checkWith :: SMTConfig -> Symbolic () -> CheckSatResult -> IO ()
 checkWith cfg props csExpected = runSMTWith cfg{verbose=True} $ do

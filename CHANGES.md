@@ -40,7 +40,10 @@
         is rational; it is now a function that is unspecified for other reals.
       - Lists: `minimum` and `maximum` of a symbolic list could be a value that is not in
         the list. `\\` on symbolic lists removed all occurrences of each element, instead of
-        just the first, as Haskell does. (These are fixes, nothing is rejected.)
+        just the first, as Haskell does. Over lists with float elements, `elem`, `notElem`,
+        `isInfixOf`, `isPrefixOf`, `isSuffixOf`, `replace`, `indexOf`, `offsetIndexOf` compared
+        elements as the solver does, taking `NaN` to be equal to itself, and the two zeros to
+        be different. (These are fixes, nothing is rejected.)
       - Characters: Character and string constants beyond `'\x2FFFF'`, the largest character
         SMTLib has. In a string, such a character was silently taken as several characters.
 

@@ -326,8 +326,23 @@ x ++ y | isConcretelyEmpty x = y
 --
 -- >>> prove $ \(xs :: SList Integer) x -> x `elem` xs .=> length xs .>= 1
 -- Q.E.D.
-elem :: (Eq a, SymVal a) => SBV a -> SList a -> SBool
-e `elem` l = [e] `isInfixOf` l
+--
+-- Elements are compared as Haskell does. In particular, for floats @NaN@ is never an element, and the two zeros
+-- are the same:
+--
+-- >>> prove $ \(x :: SDouble) -> fpIsNaN x .=> x `notElem` singleton x
+-- Q.E.D.
+elem :: forall a. (Eq a, SymVal a) => SBV a -> SList a -> SBool
+e `elem` l
+  | containsFloats (kindOf (Proxy @a))
+  = def e l
+  | True
+  = [e] `isInfixOf` l
+  where def = smtFunction "sbv.elem"
+            $ \x xs -> [sCase| xs of
+                          []    -> sFalse
+                          h : t -> x .== h .|| def x t
+                       |]
 
 -- | @`notElem` e l@. Does @l@ not contain the element @e@?
 --
@@ -350,8 +365,16 @@ isInfixOf :: forall a. (Eq a, SymVal a) => SList a -> SList a -> SBool
 sub `isInfixOf` l
   | isConcretelyEmpty sub
   = literal True
+  | containsFloats (kindOf (Proxy @a))
+  = def sub l
   | True
   = lift2 True (SeqContains (kindOf (Proxy @a))) (Just (flip L.isInfixOf)) l sub -- NB. flip, since `SeqContains` takes args in rev order!
+  where -- See the note at 'isPrefixOf' regarding floats.
+        def = smtFunction "sbv.isInfixOf"
+            $ \n h -> n `isPrefixOf` h .|| [sCase| h of
+                                              []    -> sFalse
+                                              _ : t -> def n t
+                                           |]
 
 -- | @`isPrefixOf` pre l@. Is @pre@ a prefix of @l@?
 --
@@ -363,12 +386,30 @@ sub `isInfixOf` l
 -- Q.E.D.
 -- >>> prove $ \(s1 :: SString) s2 -> s1 `isPrefixOf` s2 .=> subList s2 0 (length s1) .== s1
 -- Q.E.D.
+--
+-- NB. The solver compares the elements of a sequence as objects, which is not how Haskell compares floats: @NaN@ is
+-- not equal to itself, and the two zeros are equal. So, if the elements contain floats, the functions that compare
+-- elements ('elem', 'notElem', 'isInfixOf', 'isPrefixOf', 'isSuffixOf', 'replace', 'indexOf', 'offsetIndexOf')
+-- use recursive definitions instead of the native operations of the solver, comparing elements with '.=='. These
+-- are harder for the solver to reason with.
+--
+-- >>> prove $ \(x :: SDouble) -> fpIsNaN x .=> sNot (singleton x `isPrefixOf` singleton x)
+-- Q.E.D.
 isPrefixOf :: forall a. (Eq a, SymVal a) => SList a -> SList a -> SBool
 pre `isPrefixOf` l
   | isConcretelyEmpty pre
   = literal True
+  | containsFloats (kindOf (Proxy @a))
+  = def pre l
   | True
   = lift2 True (SeqPrefixOf (kindOf (Proxy @a))) (Just L.isPrefixOf) pre l
+  where def = smtFunction "sbv.isPrefixOf"
+            $ \x y -> [sCase| x of
+                         []     -> sTrue
+                         a : xs -> case y of
+                                     []     -> sFalse
+                                     b : ys -> a .== b .&& def xs ys
+                      |]
 
 -- | @listEq@ is a variant of equality that you can use for lists of floats. It respects @NaN /= NaN@. The reason
 -- we do not do this automatically is that it complicates proof objectives usually, as it does not simply resolve to
@@ -403,6 +444,8 @@ isSuffixOf :: forall a. (Eq a, SymVal a) => SList a -> SList a -> SBool
 suf `isSuffixOf` l
   | isConcretelyEmpty suf
   = literal True
+  | containsFloats (kindOf (Proxy @a))   -- See the note at 'isPrefixOf' regarding floats.
+  = let d = length l - length suf in d .>= 0 .&& suf `listEq` drop d l
   | True
   = lift2 True (SeqSuffixOf (kindOf (Proxy @a))) (Just L.isSuffixOf) suf l
 
@@ -498,9 +541,17 @@ replace l src dst
   , Just b <- unliteral src
   , Just c <- unliteral dst
   = literal $ walk a b c
+  | containsFloats ka                   -- See the note at 'isPrefixOf' regarding floats.
+  = ite (null src) (dst ++ l) (def l src dst)
   | True
   = lift3 True (SeqReplace ka) Nothing l src dst
-  where walk haystack needle newNeedle = go haystack   -- note that needle is guaranteed non-empty here.
+  where def = smtFunction "sbv.replace"
+            $ \h n d -> [sCase| h of
+                           []     -> []
+                           c : cs -> ite (n `isPrefixOf` h) (d ++ drop (length n) h) (c .: def cs n d)
+                        |]
+
+        walk haystack needle newNeedle = go haystack   -- note that needle is guaranteed non-empty here.
            where go []       = []
                  go i@(c:cs)
                   | needle `L.isPrefixOf` i = newNeedle P.++ genericDrop (genericLength needle :: Integer) i
@@ -543,9 +594,18 @@ offsetIndexOf s sub offset
   = case [i | (i, t) <- P.zip [o ..] (L.tails (genericDrop o c)), n `L.isPrefixOf` t] of
       (i:_) -> literal i
       _     -> -1
+  | containsFloats ka                   -- See the note at 'isPrefixOf' regarding floats.
+  = ite (offset .< 0 .|| offset .> length s) (-1) (def (drop offset s) sub offset)
   | True
   = lift3 True (SeqIndexOf ka) Nothing s sub offset
   where ka = kindOf (Proxy @a)
+
+        -- Position of the first match in the first argument, which starts at the given position of the original list
+        def = smtFunction "sbv.indexOf"
+            $ \h n i -> ite (n `isPrefixOf` h) i [sCase| h of
+                                                    []    -> -1
+                                                    _ : t -> def t n (i + 1)
+                                                 |]
 
 -- | @`reverse` s@ reverses the sequence.
 --
