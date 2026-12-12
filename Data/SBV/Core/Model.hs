@@ -121,6 +121,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
+import Data.SBV.Core.Concrete (checkedChar, checkedString)
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Sized
 import Data.SBV.Core.SizedFloats
@@ -334,7 +335,7 @@ sCaseRoundingMode fRNE fRNA fRTP fRTN fRTZ rm =
 
 instance SymVal Char where
   mkSymVal                = genMkSymVar KChar
-  literal c               = SBV . SVal KChar . Left . CV KChar $ CChar c
+  literal c               = SBV . SVal KChar . Left . CV KChar $ CChar (checkedChar c)
   fromCV (CV _ (CChar a)) = a
   fromCV c                = error $ "SymVal.String: Unexpected non-char value: " ++ show c
 
@@ -345,7 +346,7 @@ instance SymVal a => SymVal [a] where
 
   literal as
     | isKString @[a] undefined = case fromDynamic (toDyn as) of
-                                   Just s  -> SBV . SVal KString . Left . CV KString . CString $ s
+                                   Just s  -> SBV . SVal KString . Left . CV KString . CString $ checkedString s
                                    Nothing -> error "SString: Cannot construct literal string!"
     | True                     = let k = KList (kindOf (Proxy @a))
                                  in SBV $ SVal k $ Left $ CV k $ CList $ map toCV as

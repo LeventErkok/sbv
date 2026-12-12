@@ -26,7 +26,7 @@ import Control.DeepSeq (NFData)
 import Data.Bits
 import System.Random (randomIO, randomRIO)
 
-import Data.Char (chr, isSpace)
+import Data.Char (chr, ord, isSpace)
 import Data.List (intercalate)
 import qualified Data.Text as T
 
@@ -46,6 +46,26 @@ import qualified Data.Generics as G
 import GHC.Generics
 
 import Test.QuickCheck (Arbitrary(..))
+
+-- | The largest character SMTLib has. Haskell characters go up to @0x10FFFF@, but symbolic ones stop here.
+maxSMTChar :: Char
+maxSMTChar = chr 0x2FFFF
+
+-- | Make sure a character constant is one that SMTLib has. There is no way to pass a larger one to the solver: Inside
+-- a string, the escape sequence for it is not recognized, and is taken as a sequence of characters instead.
+checkedChar :: Char -> Char
+checkedChar c
+  | c <= maxSMTChar = c
+  | True            = error $ unlines [ ""
+                                      , "*** Data.SBV: Character constant is out of range: " ++ show c
+                                      , "***"
+                                      , "*** Symbolic characters range from " ++ show (chr 0) ++ " to " ++ show maxSMTChar ++ ", following SMTLib."
+                                      , "*** The code point of this one is " ++ show (ord c) ++ ", which is larger than " ++ show (ord maxSMTChar) ++ "."
+                                      ]
+
+-- | Make sure all the characters of a string constant are ones that SMTLib has. See 'checkedChar'.
+checkedString :: String -> String
+checkedString = map checkedChar
 
 -- | A 'RCSet' is either a regular set or a set given by its complement from the corresponding universal set.
 data RCSet a = RegularSet    (Set a)

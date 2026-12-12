@@ -117,11 +117,11 @@ svRoundingMode s = SVal kRoundingMode $ Left $ CV kRoundingMode $ CADT (show s, 
 
 -- | Convert from a String
 svString :: String -> SVal
-svString s = SVal KString (Left $! CV KString (CString s))
+svString s = SVal KString (Left $! CV KString (CString (checkedString s)))
 
 -- | Convert from a Char
 svChar :: Char -> SVal
-svChar c = SVal KChar (Left $! CV KChar (CChar c))
+svChar c = SVal KChar (Left $! CV KChar (CChar (checkedChar c)))
 
 -- | Convert from a Rational
 svReal :: Rational -> SVal

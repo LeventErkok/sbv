@@ -31,7 +31,7 @@ import qualified Data.SBV.List as L
 
 import Control.Monad (unless)
 import Data.Maybe (catMaybes)
-import Data.List (sort)
+import Data.List (sort, isInfixOf)
 
 -- Test suite
 tests :: TestTree
@@ -60,7 +60,16 @@ tests =
     , testCase         "listDelFirst"  $ assertIsThm $ \(xs :: SList Integer)    -> xs .== [1, 2, 1] .=> L.delete 1 xs .== [2, 1]
     , testCase         "listDiffFirst" $ assertIsThm $ \(xs :: SList Integer)    -> xs .== [1, 2, 1] .=> xs L.\\ [1] .== [2, 1]
     , testCase         "listDiffDups"  $ assertIsThm $ \(xs :: SList Integer) ys -> xs .== [1, 1, 1, 2] .&& ys .== [1, 1] .=> xs L.\\ ys .== [1, 2]
+    , testCase "listCharRange1" $ rejected $ prove $ \(s :: SString) -> s .== literal "\x30000" .=> L.length s .== 9
+    , testCase "listCharRange2" $ rejected $ prove $ \(c :: SChar)   -> c ./= literal '\x30000'
+    , testCase "listCharRange3" $ assertIsThm   $ \(c :: SChar)   -> c .<= literal '\x2FFFF'
     ]
+  where rejected :: IO ThmResult -> Assertion
+        rejected act = do r <- C.try act
+                          case r of
+                            Left (C.ErrorCall msg) | "out of range" `isInfixOf` msg -> pure ()
+                            Left e                                                  -> C.throwIO e
+                            Right res                                               -> error $ "Expected a rejection, got: " P.++ show res
 
 checkWith :: SMTConfig -> Symbolic () -> CheckSatResult -> IO ()
 checkWith cfg props csExpected = runSMTWith cfg{verbose=True} $ do

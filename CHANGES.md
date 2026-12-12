@@ -41,6 +41,8 @@
       - Lists: `minimum` and `maximum` of a symbolic list could be a value that is not in
         the list. `\\` on symbolic lists removed all occurrences of each element, instead of
         just the first, as Haskell does. (These are fixes, nothing is rejected.)
+      - Characters: Character and string constants beyond `'\x2FFFF'`, the largest character
+        SMTLib has. In a string, such a character was silently taken as several characters.
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
