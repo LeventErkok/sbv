@@ -47,8 +47,13 @@ showTDiff diff
    = show diff
    | True
    = intercalate ":" fields
-   where total, denom :: Integer
-         total :% denom = (picoFactor % 1) * toRational diff
+   where exact, total, denom :: Integer
+         exact :% denom = (picoFactor % 1) * toRational diff
+
+         -- We display milliseconds. Round to that precision first, so that a carry ends up where
+         -- it belongs: 0.9999s is 1.000s, not 0.000s.
+         total = ((exact + milli `div` 2) `div` milli) * milli
+           where milli = picoFactor `div` 1000
 
          -- there are 10^12 pico-seconds in a second
          picoFactor :: Integer

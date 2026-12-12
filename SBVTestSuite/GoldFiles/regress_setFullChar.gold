@@ -1,0 +1,11 @@
+REJECTED:
+
+*** Data.SBV: The universal set, or the complement of a set, is not available for the type {SChar}
+***
+*** The solver represents characters by strings and rationals by reals, and the complement
+*** of a set would contain values that are not characters or rationals. See:
+***
+***     https://github.com/LeventErkok/sbv/issues/601
+***
+*** for a discussion.
+

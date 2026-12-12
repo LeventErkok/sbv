@@ -16,7 +16,7 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions) where
+module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions) where
 
 import Data.List  (intercalate, partition, nub, elemIndex)
 import Data.Maybe (listToMaybe, catMaybes)
@@ -520,12 +520,28 @@ declUI :: ProgInfo -> (String, (Bool, Maybe [String], SBVType)) -> [Text]
 declUI ProgInfo{progTransClosures} (i, (_, _, t)) = declareName (T.pack i) t Nothing <> declClosure
   where declClosure | Just external <- lookup i progTransClosures
                     =  declareName (T.pack external) t Nothing
-                    <> ["(assert " <> mkRelEq (T.pack external) ("transitive-closure", T.pack i) (argKind t) <> ")"]
+                    <> closureAxiom i external t
                     | True
                     = []
 
-        argKind (SBVType [ka, _, KBool]) = ka
-        argKind _                        = error $ "declUI: Unexpected type for name: " <> show (i, t)
+-- | The assertion that ties a transitive closure to the relation it is the closure of
+closureAxiom :: String -> String -> SBVType -> [Text]
+closureAxiom i external t = ["(assert " <> mkRelEq (T.pack external) ("transitive-closure", T.pack i) argKind <> ")"]
+  where argKind = case t of
+                    SBVType [ka, _, KBool] -> ka
+                    _                      -> error $ "declUI: Unexpected type for name: " <> show (i, t)
+
+-- | The assertions we make when we declare inputs and uninterpreted functions: The restrictions on the values they
+-- can take, and the definitions of transitive closures. These are assertions like any other for the solver, so they are lost when
+-- the assertion frame they were made in is popped, or when the assertions are reset, while the declarations
+-- themselves survive. This function reproduces them, so they can be put back.
+declAssertions :: ProgInfo -> [SV] -> [(String, (Bool, Maybe [String], SBVType))] -> [Text]
+declAssertions ProgInfo{progTransClosures} svs uis = concatMap inp svs <> concatMap ui uis
+  where inp sv = nameRestrictions (showText sv) (SBVType [kindOf sv])
+
+        ui (i, (_, _, t)) = nameRestrictions (T.pack i) t <> closure
+          where closure | Just external <- lookup i progTransClosures = nameRestrictions (T.pack external) t <> closureAxiom i external t
+                        | True                                        = []
 
 -- Note that even though we get all user defined-functions here (i.e., lambda and axiom), we can only have defined-functions
 -- and axioms. We spit axioms as is; and topologically sort the definitions.
@@ -1070,10 +1086,13 @@ declareFun sv = declareName (showText sv)
 -- If we have a rational, we have to make sure the underlying real is the ratio of two integers
 -- Otherwise, we just declare the name
 declareName :: Text -> SBVType -> Maybe Text -> [Text]
-declareName s t@(SBVType inputKS) mbCmnt = decl : restrict
+declareName s t mbCmnt = decl : nameRestrictions s t
   where decl = "(declare-fun " <> s <> " " <> cvtType t <> ")" <> maybe "" (" ; " <>) mbCmnt
 
-        (args, result) = case inputKS of
+-- | The assertions that restrict a declared name to the values of its type, see 'kindRestrictions'.
+nameRestrictions :: Text -> SBVType -> [Text]
+nameRestrictions s (SBVType inputKS) = restrict
+  where (args, result) = case inputKS of
                           [] -> error $ "SBV.declareName: Unexpected empty type for: " ++ T.unpack s
                           _  -> (init inputKS, last inputKS)
 
@@ -1146,7 +1165,8 @@ kindRestrictions nm0 = walk 0 nm0 cstr
         walk  d  nm f (KSet k)
           | charRatFree k                 = []
           | True                          = let fnm    = "set" <> showText d
-                                                cstrs  = walk (d+1) nm (\sk snm -> ["(=> (select " <> snm <> " " <> fnm <> ") " <> c <> ")" | c <- f sk fnm]) k
+                                                -- the restrictions are those of the element, and they apply to the members of the set
+                                                cstrs  = ["(=> (select " <> nm <> " " <> fnm <> ") " <> c <> ")" | c <- walk (d+1) fnm f k]
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType k <> ")) " <> hole <> ")"]
         walk  d  nm  f (KTuple ks)        = let tt        = "SBVTuple" <> showText (length ks)
                                                 project i = "(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")"

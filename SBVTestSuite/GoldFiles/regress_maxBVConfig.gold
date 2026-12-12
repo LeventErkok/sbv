@@ -1,0 +1,4 @@
+RESULT:
+printBase = 16
+Satisfiable. Model:
+  x = 0x04 :: Word8

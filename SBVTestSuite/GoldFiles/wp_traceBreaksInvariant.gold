@@ -1,0 +1,4 @@
+Program is stuck.
+Invariant for loop "loop" is not maintained by the body:
+  Before: S {i = 0 :: SInteger, j = 0 :: SInteger}
+  After : S {i = 1 :: SInteger, j = 0 :: SInteger}

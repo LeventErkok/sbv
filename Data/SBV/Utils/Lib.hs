@@ -147,11 +147,14 @@ showText :: Show a => a -> Text
 showText = T.pack . show
 
 -- | Given a Haskell string, convert it to SMTLib. if ord is 0x00020 to 0x0007E, then we print it as is
--- to cover the printable ASCII range.
+-- to cover the printable ASCII range. The exception is the backslash: SMTLib reads a backslash followed
+-- by @u@ as the start of an escape sequence, so a literal backslash must itself be escaped. (Otherwise the
+-- six characters @\\u{41}@ would be read as the single character @A@.)
 stringToQFS :: String -> String
 stringToQFS = concatMap cvt
   where cvt c
          | c == '"'                 = "\"\""
+         | c == '\\'                = "\\u{5c}"
          | oc >= 0x20 && oc <= 0x7E = [c]
          | True                     = "\\u{" ++ showHex oc "" ++ "}"
          where oc = ord c

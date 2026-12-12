@@ -1,0 +1,4 @@
+Proof failure. Failing verification condition:
+  Postcondition fails:
+    Start: S {i = 0, j = 0}
+    End  : S {i = 0, j = 0}

@@ -92,7 +92,7 @@ import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual)
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
-import Data.SBV.SMT.SMTLib2 (setSMTOption)
+import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, addAnnotations, alignPlain, debug
                             , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
                             )
@@ -190,9 +190,17 @@ syncUpSolver st progInfo rGlobalConsts is = do
                            uis         = Map.toAscList (Map.withoutKeys newUIs defineSet)
                            definitions = Map.toAscList newDefns
 
-                       pure $ toIncSMTLib cfg progInfo inps ks (allConsts, cnsts) tbls uis definitions as constraints cfg
+                       pure ( toIncSMTLib cfg progInfo inps ks (allConsts, cnsts) tbls uis definitions as constraints cfg
+                            , mergeSExpr $ declAssertions progInfo (map getSV inps) uis
+                            )
 
-        mapM_ (send True) $ mergeSExpr ls
+        mapM_ (send True) $ mergeSExpr (fst ls)
+
+        -- If we made declarations in an assertion frame, remember the assertions that came with them: The declarations
+        -- survive when that frame is popped, but the assertions do not. See 'Data.SBV.Control.pop'.
+        depth <- queryAssertionStackDepth <$> getQueryState
+        unless (depth == 0 || null (snd ls)) $
+           modifyQueryState $ \qs -> qs { queryDeclAssertions = (depth, snd ls) : queryDeclAssertions qs }
 
 -- | Run deferred termination and productivity checks before sending newly encountered definitions.
 verifyMeasureChecks :: SMTConfig -> State -> [(String, Bool, SMTConfig -> IO ())] -> IO ()
@@ -1920,12 +1928,16 @@ getUnsatAssumptions originals proxyMap = do
 -- It is advisable to apply this combinator to calls that involve a single call to the solver for
 -- finer control, as opposed to an entire set of interactions. However, different use cases might call for different scenarios.
 --
+-- Calls can be nested: The innermost value applies while the inner query runs, and the outer value is back in effect afterwards.
+--
 -- If the solver responds within the time-out specified, then we continue as usual. However, if the backend solver times-out
 -- using this mechanism, there is no telling what the state of the solver will be. Thus, we raise an error in this case.
 timeout :: (MonadIO m, MonadQuery m) => Int -> m a -> m a
-timeout n q = do modifyQueryState (\qs -> qs {queryTimeOutValue = Just n})
+timeout n q = do QueryState{queryTimeOutValue = prev} <- getQueryState
+                 modifyQueryState (\qs -> qs {queryTimeOutValue = Just n})
                  r <- q
-                 modifyQueryState (\qs -> qs {queryTimeOutValue = Nothing})
+                 -- Restore what was in effect before: We might be running inside another call to timeout.
+                 modifyQueryState (\qs -> qs {queryTimeOutValue = prev})
                  pure r
 
 -- | Bail out if a parse goes bad

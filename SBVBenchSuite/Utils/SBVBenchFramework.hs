@@ -115,7 +115,7 @@ filterOverhead e fp = do (header:file) <- L.lines <$> readFile fp
                          -- but a normal benchmark will only have two from '//'
                          let filteredContent   = filter ((>=3) . length . L.elemIndices e) file
                              filteredFilePath  = fp ++ "_filtered"
-                         writeFile  filteredFilePath (concat $ header:filteredContent)
+                         writeFile  filteredFilePath (unlines $ header:filteredContent)
                          return filteredFilePath
 
 -- NO INSTANCE ON PURPOSE; don't want to prove goals. We provide this instance

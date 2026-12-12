@@ -436,6 +436,7 @@ Test-Suite SBVTest
                   , TestSuite.Basics.QRem
                   , TestSuite.Basics.Quantifiers
                   , TestSuite.Basics.Recursive
+                  , TestSuite.Basics.Regressions
                   , TestSuite.Basics.TPCaching
                   , TestSuite.Basics.TPSoundness
                   , TestSuite.Basics.WeakestPreconditions

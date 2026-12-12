@@ -1,0 +1,6 @@
+RESULT:
+2 :: SWord 5
+Satisfiable. Model:
+  c  = 1 :: WordN 2
+  s0 = 2 :: WordN 5
+

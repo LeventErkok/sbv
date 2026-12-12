@@ -179,7 +179,10 @@ instance (KnownNat n, BVIsNonZero n) => Integral (WordN n) where
 -- | 'Integral' instance for t'IntN'
 instance (KnownNat n, BVIsNonZero n) => Integral (IntN n) where
    toInteger (IntN x)          = x
-   quotRem   (IntN x) (IntN y) = let (q, r) = quotRem x y in (IntN q, IntN r)
+   -- The quotient needs wrapping: minBound divided by -1 does not fit, and it wraps around
+   -- to minBound, as it does for the symbolic version. The same goes for div, below.
+   quotRem   (IntN x) (IntN y) = let (q, r) = quotRem x y in (fromInteger q, IntN r)
+   divMod    (IntN x) (IntN y) = let (q, r) = divMod  x y in (fromInteger q, IntN r)
 
 --  'Bits' instance for t'WordN'
 instance (KnownNat n, BVIsNonZero n) => Bits (WordN n) where
@@ -213,7 +216,7 @@ instance (KnownNat n, BVIsNonZero n) => Bits (IntN n) where
    bitSize _    = intOfProxy (Proxy @n)
    isSigned     = hasSign . kindOf
    bit i        = 1 `shiftL` i
-   popCount     = fromIntegral . popCount . toInteger
+   popCount x   = popCount (toInteger x `mod` (2 ^ intOfProxy (Proxy @n)))   -- count the bits of the two's complement representation
 
 -- | Quickcheck instance for WordN
 instance KnownNat n => Arbitrary (WordN n) where

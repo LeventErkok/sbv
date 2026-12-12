@@ -32,7 +32,9 @@
         containing `|`, `\`, or a control character, which could pass commands to the solver.
         Names starting with `sbv.` are now reserved: All the names SBV itself uses for the
         functions and values it defines start with this prefix, and user given names cannot.
-      - Weakest preconditions: Loop measures with a component that can go negative.
+      - Weakest preconditions: Loop measures with a component that can go negative. A false
+        post-condition was accepted if the body of the loop it follows contained a loop that
+        does not terminate. (A fix, nothing is rejected.)
       - Quantifiers: Quantified characters that are not a single character. (Free variables
         were already restricted.)
       - Rationals: These are now reals that are restricted to be rational for the solver, instead
@@ -48,6 +50,12 @@
         be different. (These are fixes, nothing is rejected.)
       - Characters: Character and string constants beyond `'\x2FFFF'`, the largest character
         SMTLib has. In a string, such a character was silently taken as several characters.
+        A backslash in a string or a regular expression could be read as the start of an
+        escape sequence, so that `"\\u{41}"` was the same as `"A"`. Indexing a string out of
+        bounds, and a character used after `pop` or `resetAssertions`, could be a value that
+        is not a character. (These three are fixes.)
+      - Sets: The universal set, and the complement of a set, when the elements contain
+        characters or rationals. (`complement` was already rejected for characters.)
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
@@ -57,6 +65,17 @@
     It holds exactly when `x` is rational, and can be used as a constraint to say so. For rationals,
     a literal zero as the denominator of `.%` or the divisor of `/` is now an error, and a symbolic
     one gives an unspecified value. Generated C aborts in these cases.
+
+  * [BACKWARDS COMPATIBILITY] Removed `maxBVWith` and `minBVWith` from `Data.SBV.Tools.BVOptimize`. Their
+    configuration argument never selected a solver: These functions run inside `runSMT`/`runSMTWith`,
+    which picks it. Use `maxBV` and `minBV` instead.
+
+  * Fix rotation by a negative amount (`sRotateLeft`, `sRotateRight` with a signed count), which
+    could rotate in the wrong direction or produce zero, and barrel rotation with a symbolic count
+    too narrow to hold the size of the rotated value. Fix `quotRem`/`divMod` of `minBound` by `-1`
+    and `popCount` of negative values for concrete `IntN`. Nested calls to `timeout` in a query
+    no longer cancel the outer one. `maxBV`/`minBV` report the solver actually used.
+    `traceExecution` now detects an invariant broken by the last iteration of a loop.
 
   * Add `Data.SBV.List.delete`, removing the first occurrence of an element from a list. Proofs
     about `delete` and `\\` are in `Documentation/SBV/Examples/TP/Lists.hs`.

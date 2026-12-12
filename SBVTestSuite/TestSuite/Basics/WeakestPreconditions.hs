@@ -67,9 +67,35 @@ countDown = Program { setup         = pure ()
                     }
   where inv S{i, j} = i .>= 0 .&& j .>= 0
 
+-- | A terminating program with a false post-condition: The outer loop exits right away, and the inner
+-- loop, which is never reached, does not terminate. Partial correctness still requires the post-condition
+-- to hold when the program terminates, which it does here. This used to be reported as partially correct,
+-- since the obligation at the exit of the outer loop was discharged through the inner one.
+unreachableInner :: Program (S SInteger)
+unreachableInner = Program { setup         = pure ()
+                           , precondition  = const sTrue
+                           , program       = While "outer" (const sTrue) Nothing (const sFalse)
+                                                   (While "inner" (const sTrue) Nothing (const sTrue) Skip)
+                           , postcondition = const sFalse
+                           , stability     = []
+                           }
+
+-- | A loop whose body breaks the invariant in its last iteration. The trace used to report success,
+-- since the exit condition was checked before the invariant.
+breaksInvariant :: Program (S SInteger)
+breaksInvariant = Program { setup         = pure ()
+                          , precondition  = const sTrue
+                          , program       = While "loop" (\S{i} -> i .== 0) Nothing (\S{i} -> i .== 0)
+                                                  (Assign $ \st@S{i} -> st{i = i + 1})
+                          , postcondition = const sTrue
+                          , stability     = []
+                          }
+
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.WeakestPreconditions"
    [ goldenString "wp_measureUnboundedBelow" $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unboundedBelow
    , goldenString "wp_measureLexicographic"  $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} countDown
+   , goldenString "wp_unreachableInnerLoop"  $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unreachableInner
+   , goldenString "wp_traceBreaksInvariant"  $ show <$> traceExecution breaksInvariant (S 0 0)
    ]

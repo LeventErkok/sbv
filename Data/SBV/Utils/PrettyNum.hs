@@ -37,7 +37,7 @@ import Numeric (showIntAtBase, showHex, readInt, floatToDigits)
 import qualified Numeric as N (showHFloat)
 
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (smtType, showBaseKind)
+import Data.SBV.Core.Kind (smtType, showBaseKind, expandKinds)
 
 import Data.SBV.Core.AlgReals    (algRealToSMTLib2)
 import Data.SBV.Core.SizedFloats (fprToSMTLib2, bfToString)
@@ -440,10 +440,23 @@ cvToSMTLib x
         smtLibSet :: Kind -> RCSet CVal -> Text
         smtLibSet k set = case set of
                             RegularSet    rs -> Set.foldr' (modify "true")  (start "false") rs
-                            ComplementSet rs -> Set.foldr' (modify "false") (start "true")  rs
+                            ComplementSet rs
+                              | noComplement -> error $ unlines [ ""
+                                                                , "*** Data.SBV: The universal set, or the complement of a set, is not available for the type " ++ show k
+                                                                , "***"
+                                                                , "*** The solver represents characters by strings and rationals by reals, and the complement"
+                                                                , "*** of a set would contain values that are not characters or rationals. See:"
+                                                                , "***"
+                                                                , "***     https://github.com/LeventErkok/sbv/issues/601"
+                                                                , "***"
+                                                                , "*** for a discussion."
+                                                                ]
+                              | True         -> Set.foldr' (modify "false") (start "true")  rs
           where ke = case k of
                        KSet ek -> ek
                        _       -> error $ "SBV.cvToSMTLib: Impossible case (smtLibSet), received kind: " ++ show k
+
+                noComplement = any (`elem` expandKinds k) [KChar, KRational]
 
                 start def = "((as const " <> smtType k <> ") " <> def <> ")"
 

@@ -1,0 +1,4 @@
+RESULT:
+Satisfiable. Model:
+  s0 = {('A',False)} :: {(Char, Bool)}
+  s1 =   ('A',False) :: (Char, Bool)

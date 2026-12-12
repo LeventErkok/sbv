@@ -821,6 +821,8 @@ data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> 
                              , queryTerminate           :: Maybe C.SomeException -> IO ()
                              , queryTimeOutValue        :: Maybe Int
                              , queryAssertionStackDepth :: !Int
+                             , queryDeclAssertions      :: [(Int, [Text])]   -- ^ Assertions that came with declarations made in an assertion frame, with the depth of that frame.
+                                                                             -- These need to be put back when the frame is popped, since the declarations survive.
                              }
 
 -- | Computations which support query operations.

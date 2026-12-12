@@ -107,6 +107,7 @@ import Data.Maybe (isNothing, isJust, catMaybes)
 import Data.IORef (readIORef, modifyIORef')
 
 import Data.SBV.Core.Symbolic (State(..), newInternalVariable)
+import Data.SBV.SMT.SMTLibNames (sbvHiddenName)
 import qualified Data.Char as C
 
 import Data.List (genericLength, genericIndex, genericDrop, genericTake, genericReplicate)
@@ -260,7 +261,7 @@ listToListAt :: SymVal a => SList a -> SInteger -> SList a
 listToListAt s offset = subList s offset 1
 
 -- | @`elemAt` l i@ is the value stored at location @i@, starting at 0. Unspecified if
--- index is out of bounds.
+-- index is out of bounds: It is some value of the element type, which only depends on the list and the index.
 --
 -- >>> prove $ \i -> i `inRange` (0, 4) .=> [1,1,1,1,1] `elemAt` i .== (1::SInteger)
 -- Q.E.D.
@@ -270,8 +271,28 @@ elemAt :: forall a. SymVal a => SList a -> SInteger -> SBV a
 elemAt l i
   | Just xs <- unliteral l, Just ci <- unliteral i, ci >= 0, ci < genericLength xs, let x = xs `genericIndex` ci
   = literal x
+  | KChar <- kindOf (Proxy @a)
+  = SBV $ SVal KChar $ Right $ cache $ \st -> do
+        rm <- readIORef (runMode st)
+        case rm of
+          CodeGen -> sbvToSV st raw   -- The generated code has its own treatment of indexing
+          _       -> sbvToSV st $ ite (i .>= 0 .&& i .< length l) raw outOfBounds
   | True
-  = lift2 False (SeqNth (kindOf (Proxy @a))) Nothing l i
+  = raw
+  where raw :: SBV a
+        raw = nth l i
+
+        nth :: forall b. SymVal b => SList b -> SInteger -> SBV b
+        nth = lift2 False (SeqNth (kindOf (Proxy @b))) Nothing
+
+        -- Indexing a string out of its bounds. The solver represents characters by strings of length one, and
+        -- indexing a string out-of-bounds produces the empty string for it, which is not a character. We want
+        -- some character instead, unspecified as it is for other lists, but depending only on the string and the index.
+        -- We let the solver pick a string for this, and take its first character; making sure there is one.
+        outOfBounds :: SBV a
+        outOfBounds = SBV $ unSBV $ nth (pick (SBV (unSBV l)) i ++ singleton (literal '\NUL')) 0
+          where pick :: SString -> SInteger -> SString
+                pick = sbvUninterpret (sbvHiddenName "strAtOutOfBounds")
 
 -- | Short cut for 'elemAt'
 --

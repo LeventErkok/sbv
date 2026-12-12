@@ -153,7 +153,7 @@ def validate_links_in_files(filepaths, max_workers=3, delay_between_requests=0.5
 
     if not all_links:
         print("No links found to validate")
-        return all_links, {}
+        return all_links, {}, 0, 0
 
     # Check links with reduced concurrency and delays
     results = {}

@@ -1550,8 +1550,13 @@ barrelRotate f a c = loop blasted a
 
         -- Reduce by the modulus amount, we need not care about the
         -- any part larger than the value of the bit-size of the
-        -- argument as it is identity for rotations
-        reducedC = c `svRem` n
+        -- argument as it is identity for rotations. Note that if the
+        -- count is too narrow to hold the bit-size itself, then it is
+        -- always less than the bit-size and there is nothing to reduce.
+        -- (And we must not: The bit-size would wrap around in the type of the count.)
+        reducedC
+          | sa >= 2 ^ intSizeOf c = c
+          | True                  = c `svRem` n
 
         -- blast little-endian, and zip with bit-position
         blasted = takeWhile significant $ zip (svBlastLE reducedC) [2^i | i <- [(0::Integer)..]]
@@ -1617,13 +1622,15 @@ svRotate unboundedShifter opRot curRot x i
        -- What's the current rotation amount? Here we change the type of the
        -- index to make it one bit larger if the index is signed, since otherwise
        -- we run into (-(-1)) = -1 problem. See https://github.com/LeventErkok/sbv/issues/673#issuecomment-1782296700
-       -- Note that curRotate is always non-negative.
+       -- Note that curRotate is always non-negative: It is the magnitude of the rotation amount, the
+       -- direction is picked by the entries of the table.
        curRotate :: SVal
        curRotate
-         | noWrapAround = ifNegRotate (svUNeg i'          ) i'
-         | True         = ifNegRotate (svUNeg i' `svRem` n) (i' `svRem` n)
+         | noWrapAround = i'
+         | True         = i' `svRem` n
 
          where i' | hasSign i && isBounded i = toWord $ svAbs $ enlarge i
+                  | hasSign i                = ifNegRotate (svUNeg i) i
                   | True                     = i
 
                -- Make sure sx can fit into this many bits

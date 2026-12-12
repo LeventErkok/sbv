@@ -318,8 +318,10 @@ wpProveWith cfg@WPConfig{wpVerbose} Program{setup, precondition, program, postco
                 -- Condition 2: If we iterate, invariant must be maintained by the body
                 invMaintained <- wp st' body (\st -> [(iterates .=> inv st, InvariantMaintain nm st' st)])
 
-                -- Condition 3: If we terminate, invariant must be strong enough to establish the post condition
-                invEstablish <- wp st' body (const [(terminates .=> b, v) | (b, v) <- post st'])
+                -- Condition 3: If we terminate, invariant must be strong enough to establish the post condition. Note
+                -- that this is a requirement on the state the loop exits in, and the body plays no role: Passing it
+                -- through the body would let a body that never completes (such as a non-terminating inner loop) discard it.
+                let invEstablish = const [(terminates .=> b, v) | (b, v) <- post st']
 
                 -- Condition 4: If we iterate, measure must always be non-negative. Note that we require
                 -- each component to be non-negative: The lexicographic ordering is well-founded only if
@@ -492,10 +494,10 @@ traceExecution Program{precondition, program, postcondition, stability} start = 
 
                          while _ _      _      s@Stuck{}  = pure s
                          while c prevST mbPrev (Good  is)
+                           | not (currentInvariant is)   -- Must be checked first: The invariant has to hold when the loop exits, too
+                           = stop loc (InvariantMaintain loopName prevST is) $ tag "invariant fails to hold in iteration " ++ show c
                            | not (currentCondition is)
                            = step loc is $ tag "condition fails, terminating"
-                           | not (currentInvariant is)
-                           = stop loc (InvariantMaintain loopName prevST is) $ tag "invariant fails to hold in iteration " ++ show c
                            | hasMeasure && any (< 0) mCur
                            = stop loc (MeasureBound loopName (is, mCur)) $ tag "measure must be non-negative, evaluated to: " ++ show mCur
                            | hasMeasure, Just mPrev <- mbPrev, sameLength loopName mPrev mCur >= mPrev

@@ -80,6 +80,11 @@ empty = SBV $ SVal k $ Left $ CV k $ CSet $ RegularSet Set.empty
 -- U :: {SInteger}
 --
 -- Note that the universal set over a type is represented by the letter @U@.
+--
+-- The universal set, and more generally the complement of a set, is not available in proofs if the
+-- elements contain characters or rationals: The solver represents these with types that have more
+-- values (strings and reals respectively), and the complement would contain those as well. Such sets
+-- can still be used in concrete computations. See 'complement'.
 full :: forall a. HasKind a => SSet a
 full = SBV $ SVal k $ Left $ CV k $ CSet $ ComplementSet Set.empty
   where k = KSet $ kindOf (Proxy @a)
@@ -117,15 +122,15 @@ fromList = literal . RegularSet . Set.fromList
 -- Q.E.D.
 complement :: forall a. (Ord a, SymVal a) => SSet a -> SSet a
 complement ss
-  | KChar `elem` expandKinds k
+  | any (`elem` expandKinds k) [KChar, KRational]
   = error $ unlines [ "*** Data.SBV: Set.complement is not available for the type " ++ show k
                     , "***"
                     , "*** See: https://github.com/LeventErkok/sbv/issues/601 for a discussion"
                     , "*** on why SBV does not support this operation at this type."
                     , "***"
-                    , "*** Alternative: Use sets of strings instead, though the match isn't perfect."
-                    , "*** If you run into this issue, please comment on the above ticket for"
-                    , "*** possible improvements."
+                    , "*** Alternative: For characters, use sets of strings instead, though the"
+                    , "*** match isn't perfect. If you run into this issue, please comment on the"
+                    , "*** above ticket for possible improvements."
                     ]
   | eqCheckIsObjectEq ek, Just (RegularSet rs)    <- unliteral ss = literal $ ComplementSet rs
   | eqCheckIsObjectEq ek, Just (ComplementSet cs) <- unliteral ss = literal $ RegularSet cs

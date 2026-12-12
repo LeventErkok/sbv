@@ -23,20 +23,22 @@
 module Data.SBV.Tools.BVOptimize (
             -- ** Maximizing bit-vectors
             -- $maxBVEx
-              maxBV, maxBVWith
+              maxBV
             -- ** Minimizing bit-vectors
             -- $minBVEx
-            , minBV, minBVWith
+            , minBV
           ) where
 
 import Control.Monad
 
 import Data.SBV
 import Data.SBV.Control
+import Data.SBV.Control.Utils (getConfig)
 
 #ifdef DOCTEST
 -- $setup
 -- >>> :set -XDataKinds
+-- >>> :set -XScopedTypeVariables
 -- >>> import Data.SBV
 #endif
 
@@ -54,16 +56,13 @@ Satisfiable. Model:
   x = 26 :: Word32
 -}
 
--- | Maximize the value of an unsigned bit-vector value, using the default solver.
+-- | Maximize the value of an unsigned bit-vector value. This can only be used in a 'runSMT' or 'runSMTWith' call, and
+-- the solver is the one that call is given. The result is reported for that solver.
 maxBV :: SFiniteBits a
       => Bool                -- ^ Do we want unsat-cores if unsatisfiable?
       -> SBV a               -- ^ Value to maximize
       -> Symbolic SatResult
-maxBV = maxBVWith defaultSMTCfg
-
--- | Maximize the value of an unsigned bit-vector value, using the given solver.
-maxBVWith :: SFiniteBits a => SMTConfig -> Bool-> SBV a -> Symbolic SatResult
-maxBVWith = minMaxBV True
+maxBV = minMaxBV True
 
 {- $minBVEx
 
@@ -79,23 +78,20 @@ Satisfiable. Model:
   x = 6 :: Word32
 -}
 
--- | Minimize the value of an unsigned bit-vector value, using the default solver.
+-- | Minimize the value of an unsigned bit-vector value. This can only be used in a 'runSMT' or 'runSMTWith' call, and
+-- the solver is the one that call is given. The result is reported for that solver.
 minBV :: SFiniteBits a
       => Bool                -- ^ Do we want unsat-cores if unsatisfiable?
       -> SBV a               -- ^ Value to minimize
       -> Symbolic SatResult
-minBV = minBVWith defaultSMTCfg
-
--- | Minimize the value of an unsigned bit-vector value, using the given solver.
-minBVWith :: SFiniteBits a => SMTConfig -> Bool-> SBV a -> Symbolic SatResult
-minBVWith = minMaxBV False
+minBV = minMaxBV False
 
 -- | min/max a given unsigned bit-vector. We walk down the bits in an incremental
 -- fashion. If we are maximizing, we try to make the bits set as we go down, otherwise
 -- we try to unset them. We keep adding the constraints so long as they are satisfiable,
 -- and at the end, get the optimal value produced.
-minMaxBV :: SFiniteBits a => Bool -> SMTConfig -> Bool -> SBV a -> Symbolic SatResult
-minMaxBV isMax cfg getUC v
+minMaxBV :: SFiniteBits a => Bool -> Bool -> SBV a -> Symbolic SatResult
+minMaxBV isMax getUC v
  | hasSign v
  = error $ "minMaxBV works on unsigned bit-vectors, received: " ++ show (kindOf v)
  | True
@@ -104,9 +100,10 @@ minMaxBV isMax cfg getUC v
  where uc | getUC = Just <$> getUnsatCore
           | True  = pure Nothing
 
-       rSat   = SatResult . Satisfiable   cfg <$> getModel
-       rUnk   = SatResult . Unknown       cfg <$> getUnknownReason
-       rUnsat = SatResult . Unsatisfiable cfg <$> uc
+       -- The results are tagged with the configuration of the solver we are actually talking to
+       rSat   = getConfig >>= \cfg -> SatResult . Satisfiable   cfg <$> getModel
+       rUnk   = getConfig >>= \cfg -> SatResult . Unknown       cfg <$> getUnknownReason
+       rUnsat = getConfig >>= \cfg -> SatResult . Unsatisfiable cfg <$> uc
 
        go :: [SBool] -> Query SatResult
        go []     = do r <- checkSat

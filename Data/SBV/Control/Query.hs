@@ -42,13 +42,16 @@ import qualified Data.Foldable   as F
 
 
 import Data.Char      (toLower)
-import Data.List      (intercalate, nubBy)
+import Data.List      (intercalate, nubBy, partition)
 import Data.Maybe     (fromMaybe)
 import Data.Function  (on)
 
 import Data.SBV.Core.Data
 
-import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), incrementInternalCounter, getSV)
+import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), incrementInternalCounter, getSV, Inputs(..))
+
+import Data.SBV.SMT.SMTLib2 (declAssertions)
+import Data.SBV.SMT.Utils   (mergeSExpr)
 
 import Data.SBV.Utils.SExpr
 
@@ -361,6 +364,41 @@ restoreTablesAndArrays = do st <- queryState
                               [x] -> send True $ "(assert " <> T.pack x <> ")"
                               xs  -> send True $ "(assert (and " <> T.pack (unwords xs) <> "))"
 
+-- | Upon a pop, we need to put back the assertions that came with the declarations made in the popped frames: The
+-- restrictions on the values of the declared names (a character is a string of length one for the solver, for instance),
+-- and the definitions of transitive closures. The declarations themselves are global, so they survive the pop, and without
+-- these assertions the names would be free to take values that do not belong to their types. The argument is the depth after the pop.
+restoreDeclAssertions :: (MonadIO m, MonadQuery m) => Int -> m ()
+restoreDeclAssertions depth = do
+        QueryState{queryDeclAssertions} <- getQueryState
+
+        let (lost, kept) = partition ((> depth) . fst) queryDeclAssertions
+            asserts      = concatMap snd (reverse lost)
+
+        mapM_ (send True) asserts
+
+        -- They now live at the current depth. Nothing can remove them from the bottom, except for a reset, which handles this itself.
+        modifyQueryState $ \s -> s{queryDeclAssertions = [(depth, asserts) | depth > 0, not (null asserts)] ++ kept}
+
+-- | Upon a reset, we need to put back the assertions that came with all the declarations made so far, for the
+-- same reason as in 'restoreDeclAssertions'.
+restoreAllDeclAssertions :: (MonadIO m, MonadQuery m) => m ()
+restoreAllDeclAssertions = do
+        st <- queryState
+
+        asserts <- io $ do inps     <- readIORef (rinps st)
+                           uis      <- readIORef (rUIMap st)
+                           defs     <- readIORef (rDefns st)
+                           progInfo <- readIORef (rProgInfo st)
+
+                           let svs = map getSV $ F.toList (userInputs inps) ++ F.toList (internInputs inps)
+
+                           pure $ mergeSExpr $ declAssertions progInfo svs (M.toAscList (M.withoutKeys uis (M.keysSet defs)))
+
+        mapM_ (send True) asserts
+
+        modifyQueryState $ \s -> s{queryDeclAssertions = []}
+
 -- | Generalization of 'Data.SBV.Control.inNewAssertionStack'
 inNewAssertionStack :: (MonadIO m, MonadQuery m) => m a -> m a
 inNewAssertionStack q = do push 1
@@ -394,6 +432,7 @@ pop i
                              else do send True $ "(pop " <> showText i <> ")"
                                      restoreTablesAndArrays
                                      modifyQueryState $ \s -> s{queryAssertionStackDepth = depth - i}
+                                     restoreDeclAssertions (depth - i)
    where shl 1 = "one level"
          shl n = show n ++ " levels"
 
@@ -432,6 +471,9 @@ resetAssertions = do send True "(reset-assertions)"
 
                      -- Make sure we restore tables and arrays after resetAssertions: See: https://github.com/LeventErkok/sbv/issues/535
                      restoreTablesAndArrays
+
+                     -- Likewise for the assertions that came with the declarations
+                     restoreAllDeclAssertions
 
 -- | Generalization of 'Data.SBV.Control.echo'
 echo :: (MonadIO m, MonadQuery m) => String -> m ()

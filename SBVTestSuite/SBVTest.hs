@@ -50,6 +50,7 @@ import qualified TestSuite.Basics.PseudoBoolean
 import qualified TestSuite.Basics.QRem
 import qualified TestSuite.Basics.Quantifiers
 import qualified TestSuite.Basics.Recursive
+import qualified TestSuite.Basics.Regressions
 import qualified TestSuite.Basics.TPCaching
 import qualified TestSuite.Basics.TPSoundness
 import qualified TestSuite.Basics.WeakestPreconditions
@@ -191,6 +192,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Basics.QRem.tests
                       , TestSuite.Basics.Quantifiers.tests
                       , TestSuite.Basics.Recursive.tests
+                      , TestSuite.Basics.Regressions.tests
                       , TestSuite.Basics.TPCaching.tests
                       , TestSuite.Basics.TPSoundness.tests
                       , TestSuite.Basics.WeakestPreconditions.tests

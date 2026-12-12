@@ -69,6 +69,12 @@ instance Show a => Show (Range a) where
 -- disjoint ranges that the predicate is satisfied over. (Linear in the number of ranges.) Note that the
 -- number of ranges is large, this can take a long time!
 --
+-- The search splits a range at a point where the predicate fails, and continues with the two halves. It
+-- terminates if the predicate fails only at finitely many points of the range it is satisfied over. If
+-- that is not the case, i.e., if a whole interval of values has to be discarded, then the search
+-- need not terminate over an infinite type: For instance, @\(x :: SReal) -> x .== 0 .|| x .== 1@
+-- does not, since no finite number of splits removes the values between @0@ and @1@.
+--
 -- Beware that, as of June 2021, z3 no longer supports optimization with 'SReal' in the presence of
 -- strict inequalities. See <https://github.com/Z3Prover/z3/issues/5314> for details. So, if you
 -- have 'SReal' variables, it is important that you do /not/ use a strict inequality, i.e., '.>', '.<', './=' etc.

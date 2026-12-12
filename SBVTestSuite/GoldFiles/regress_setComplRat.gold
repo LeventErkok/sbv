@@ -1,0 +1,10 @@
+REJECTED:
+*** Data.SBV: Set.complement is not available for the type {SRational}
+***
+*** See: https://github.com/LeventErkok/sbv/issues/601 for a discussion
+*** on why SBV does not support this operation at this type.
+***
+*** Alternative: For characters, use sets of strings instead, though the
+*** match isn't perfect. If you run into this issue, please comment on the
+*** above ticket for possible improvements.
+

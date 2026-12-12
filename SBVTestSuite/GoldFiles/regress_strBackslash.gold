@@ -1,0 +1,3 @@
+RESULT:
+Falsifiable. Counterexample:
+  s0 = "\\u{41}" :: String

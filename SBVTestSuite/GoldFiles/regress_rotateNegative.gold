@@ -1,0 +1,11 @@
+RESULT:
+128 :: SWord8
+Satisfiable. Model:
+  i8 =  -1 :: Int8
+  s0 = 128 :: Word8
+2 :: SWord8
+2147483648 :: SWord32
+Satisfiable. Model:
+  i4 =         -1 :: IntN 4
+  s0 = 2147483648 :: Word32
+

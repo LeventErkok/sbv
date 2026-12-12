@@ -1055,6 +1055,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                                  , queryTerminate           = cleanUp
                                                  , queryTimeOutValue        = Nothing
                                                  , queryAssertionStackDepth = 0
+                                                 , queryDeclAssertions      = []
                                                  }
                                  qsp = rQueryState ctx
 
