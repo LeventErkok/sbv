@@ -315,8 +315,14 @@ wpProveWith cfg@WPConfig{wpVerbose} Program{setup, precondition, program, postco
                 -- Condition 1: Invariant must hold prior to loop entry
                 invHoldsPrior <- wp start Skip (\st -> [(inv st, InvariantPre nm st)])
 
+                -- The body only runs if we iterate, so everything it requires is under that assumption. Note that
+                -- this covers the obligations the body itself comes with (an abort, a stability condition, the
+                -- invariant of an inner loop), not just what we ask of it: An abort in a loop that never iterates
+                -- is not reachable.
+                let ifIterates vcs = [(iterates .=> b, v) | (b, v) <- vcs]
+
                 -- Condition 2: If we iterate, invariant must be maintained by the body
-                invMaintained <- wp st' body (\st -> [(iterates .=> inv st, InvariantMaintain nm st' st)])
+                invMaintained <- (ifIterates .) <$> wp st' body (\st -> [(inv st, InvariantMaintain nm st' st)])
 
                 -- Condition 3: If we terminate, invariant must be strong enough to establish the post condition. Note
                 -- that this is a requirement on the state the loop exits in, and the body plays no role: Passing it
@@ -334,7 +340,7 @@ wpProveWith cfg@WPConfig{wpVerbose} Program{setup, precondition, program, postco
                 -- number of components before and after: The ordering is not well-founded otherwise.
                 measureDecreases <- if noMeasure
                                     then pure  (const [])
-                                    else wp st' body (\st -> let prevM = sameLength nm curM (m st) in [(iterates .=> prevM .< curM, MeasureDecrease nm (st', curM) (st, prevM))])
+                                    else (ifIterates .) <$> wp st' body (\st -> let prevM = sameLength nm curM (m st) in [(prevM .< curM, MeasureDecrease nm (st', curM) (st, prevM))])
 
                 -- Simply concatenate the VCs from all our conditions:
                 pure $ \st ->    invHoldsPrior      st

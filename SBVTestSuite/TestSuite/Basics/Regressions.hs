@@ -12,10 +12,13 @@
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE DataKinds           #-}
+{-# LANGUAGE FlexibleInstances   #-}
 {-# LANGUAGE OverloadedStrings   #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell     #-}
+{-# LANGUAGE TypeApplications    #-}
 
-{-# OPTIONS_GHC -Wall -Werror #-}
+{-# OPTIONS_GHC -Wall -Werror -Wno-unused-top-binds #-}
 
 module TestSuite.Basics.Regressions(tests) where
 
@@ -29,10 +32,21 @@ import qualified Data.SBV.Char   as C
 import qualified Data.SBV.List   as L
 import qualified Data.SBV.RegExp as R
 import qualified Data.SBV.Set    as S
+import qualified Data.SBV.Maybe  as M
+import qualified Data.SBV.Either as E
+import Data.SBV.Tuple ((^.), _1)
+
+import Control.Monad.Except (catchError)
 
 import Control.Exception (try, evaluate, SomeException)
+import Data.List         (isPrefixOf)
 import System.FilePath   ((</>))
 import System.IO.Temp    (withSystemTempDirectory)
+
+-- | A type with a character field, and a field that is another ADT
+data Tag = Tag Char (Maybe Bool)
+
+mkSymbolic [''Tag]
 
 -- | Run a computation, the gold file shows what it produced, or how it was rejected.
 run :: TestName -> IO String -> TestTree
@@ -127,4 +141,124 @@ tests = testGroup "Basics.Regressions"
 
      -- Rounding to milliseconds carries into the seconds
    , run "regress_showTDiff"      $ pure $ show (map showTDiff [0.9999, 59.9999, 0.0004, 3599.9996, 1.5])
+
+     -- The assertions that define a value must survive a pop and a reset. Each of these is unsatisfiable, before and after.
+   , stack "regress_stackRational" $ do q :: SRational <- freshVar_
+                                        pure $ q .== 1 .&& sRealToSRational (sRationalToSReal q) ./= q
+   , stack "regress_stackSome"     $ pure $ some "regressOne" (.== (1 :: SInteger)) ./= 1
+   , stack "regress_stackFloat"    $ do f :: SFloat <- freshVar_
+                                        pure $ f .== 1 .&& sFloatAsSWord32 f ./= 0x3f800000
+
+     -- Same for a transitive closure. The solver cannot decide much about these, so we look at what is asserted after the
+     -- pop and the reset instead: Both the definition of the closure, and of the relation it is the closure of.
+   , run "regress_stackClosure" $ withSystemTempDirectory "sbvStackClosure" $ \d -> do
+          let f = d </> "transcript.smt2"
+              mk :: Query SBool
+              mk = do a :: SInteger <- freshVar_
+                      b :: SInteger <- freshVar_
+                      pure $ mkTransitiveClosure "regressLess" (uncurry (.<)) (a, b)
+          _  <- runSMTWith z3{transcript = Just f} $ query $ do push 1
+                                                                c <- mk
+                                                                constrain c
+                                                                pop 1
+                                                                io $ appendFile f "; after the pop\n"
+                                                                resetAssertions
+          ls <- lines <$> readFile f
+          let asserts = filter ("(assert" `isPrefixOf`)
+              afterPop   = asserts $ takeWhile (/= "(reset-assertions)") $ dropWhile (/= "(pop 1)") ls
+              afterReset = asserts $ dropWhile (/= "(reset-assertions)") ls
+          pure $ unlines $ ["pop:"] ++ afterPop ++ ["reset:"] ++ afterReset
+
+     -- An unspecified value is still a value of its type: Indexing out of bounds, and accessors on the wrong constructor
+   , run "regress_nthTupleChar"   $ show <$> satWith z3 (C.ord (L.elemAt (literal [] :: SList (Char, Bool)) 0 ^. _1) .< 0)
+   , run "regress_justChar"       $ show <$> satWith z3 (C.ord (M.fromJust  (literal Nothing    :: SMaybe Char))            .< 0)
+   , run "regress_leftChar"       $ show <$> satWith z3 (C.ord (E.fromLeft  (literal (Right 1)  :: SEither Char Integer))   .< 0)
+   , run "regress_rightChar"      $ show <$> satWith z3 (C.ord (E.fromRight (literal (Left  1)  :: SEither Integer Char))   .< 0)
+
+     -- And where they are specified, we must get what was put in
+   , run "regress_nthDefined"     $ show <$> satWith z3 (\n -> L.elemAt (L.singleton (E.sRight n :: SEither Char Integer)) 0 ./= E.sRight n)
+   , run "regress_accDefined"     $ show <$> satWith z3 (\c -> E.fromLeft (E.sLeft c :: SEither Char Integer) ./= c)
+   , run "regress_accArray"       $ show <$> satWith z3 (\(a :: SArray Integer Char) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+   , run "regress_accArrayCVC5"   $ show <$> satWith cvc5 (\(a :: SArray Integer Char) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+   , run "regress_nthTag"         $ show <$> satWith z3 (\(x :: SBV Tag) -> L.elemAt (L.singleton x) 0 ./= x)
+   , run "regress_nthTagChar"     $ show <$> satWith z3 (C.ord (getTag_1 (L.elemAt (literal [] :: SList Tag) 0)) .< 0)
+
+     -- The names SBV generates for bound variables must not clash with user given names
+   , run "regress_binderSet"      $ show <$> satWith z3 (S.isEmpty (uninterpret "set0" :: SSet (Char, Bool)))
+   , run "regress_binderSeq"      $ show <$> satWith z3 (L.length (uninterpret "seq0" :: SList (Char, Bool)) .== 0)
+   , run "regress_binderArg"      $ show <$> satWith z3 ((uninterpret "a1" :: SInteger -> SChar) 0 .== literal 'a')
+   , run "regress_binderClosure"  $ show <$> satWith z3 (\(a :: SBool) b -> sNot (mkTransitiveClosure "x" (const sFalse) (a, b)))
+
+     -- An exception must not leave the inner time-out in effect: The values are the outer, the inner, and the outer again.
+   , run "regress_timeoutExcept"  $ withSystemTempDirectory "sbvTimeoutExcept" $ \d -> do
+          let f = d </> "transcript.smt2"
+          _  <- runSMTWith z3{transcript = Just f} $ query $ timeout 1000000 $ do a <- checkSat
+                                                                                  b <- timeout 2000000 (checkSat >>= \r -> io (ioError (userError "bail out")) >> pure r)
+                                                                                         `catchError` (\_ -> pure Unk)
+                                                                                  c <- checkSat
+                                                                                  pure (a, b, c)
+          ls <- lines <$> readFile f
+          pure $ unlines [drop 2 (dropWhile (/= ']') h) | (h, l) <- zip ls (drop 1 ls), l == "(check-sat)"]
+
+     -- Complement of a concrete set of characters can be used concretely, but not sent to the solver, nor applied to a symbolic set
+   , run "regress_complConcrete"  $ pure $ show (literal 'a' `S.member` S.complement (S.empty :: SSet Char))
+   , run "regress_complLiteral"   $ show <$> satWith z3 (\(s :: SSet Char) -> s .== S.complement (S.empty :: SSet Char))
+   , run "regress_complTuple"     $ pure $ show ( S.complement (S.empty :: SSet (Char, AlgReal))
+                                                , S.complement (S.full  :: SSet (Rational, Float))
+                                                )
+   , run "regress_complMember"    $ pure $ show ( unliteral $ literal ('x', 1) `S.member` S.complement (S.empty :: SSet (Char, AlgReal))
+                                                , unliteral $ literal (1, 2)   `S.member` S.complement (S.full  :: SSet (Rational, Float))
+                                                )
+   , run "regress_complEmptyFull" $ pure $ show ( unliteral $ S.isEmpty (S.complement (S.empty :: SSet Char))
+                                                , unliteral $ S.isFull  (S.complement (S.full  :: SSet Rational))
+                                                , unliteral $ S.isFull  (S.complement (S.empty :: SSet (Char, AlgReal)))
+                                                , unliteral $ S.isEmpty (S.complement (S.full  :: SSet (Rational, Float)))
+                                                )
+   , run "regress_setEmptyFull"   $ pure $ let e = S.empty :: SSet (Char, AlgReal)
+                                               u = S.full  :: SSet (Char, AlgReal)
+                                           in show ( (e `S.union` u, u `S.intersection` e, u `S.difference` u, e `S.difference` u)
+                                                   , (unliteral (e `S.isSubsetOf` u), unliteral (u `S.isSubsetOf` u), unliteral (e `S.disjoint` u))
+                                                   , (unliteral (e `S.isProperSubsetOf` u), unliteral (u `S.isProperSubsetOf` u), unliteral (e `S.isProperSubsetOf` e))
+                                                   , (literal ('a', 1) `S.insert` u, literal ('a', 1) `S.delete` e)
+                                                   )
+   , run "regress_setSubsetRev"   $ pure $ let e = S.empty :: SSet (Char, AlgReal)
+                                               u = S.full  :: SSet (Char, AlgReal)
+                                               x = literal ('a', 1)
+                                           in show ( ( unliteral ((S.full :: SSet Char)              `S.isSubsetOf` S.empty)
+                                                     , unliteral ((S.full :: SSet Rational)          `S.isSubsetOf` S.empty)
+                                                     , unliteral (u                                  `S.isSubsetOf` e)
+                                                     , unliteral ((S.full :: SSet (Rational, Float)) `S.isSubsetOf` S.empty)
+                                                     )
+                                                   , (unliteral (e `S.isSubsetOf` e), unliteral (u `S.isSubsetOf` u))
+                                                   , (unliteral ((x `S.insert` e) `S.isSubsetOf` e), unliteral (u `S.isSubsetOf` (x `S.delete` u)))
+                                                   )
+   , run "regress_setSubsetFloat" $ do r1 <- proveWith z3 $ \(s :: SSet Float) -> S.isSubsetOf s S.empty .=> S.notMember 1 s
+                                       r2 <- proveWith z3 $ \(s :: SSet Float) -> S.isSubsetOf S.full s  .=> S.member    1 s
+                                       r3 <- proveWith z3 $ sNot $ S.isSubsetOf S.full (S.singleton 1 :: SSet Float)
+                                       r4 <- proveWith z3 $ sNot $ S.isSubsetOf (1 `S.delete` S.full) (S.empty :: SSet Float)
+                                       r5 <- proveWith z3 $ \(s :: SSet (Char, Float))     -> S.isSubsetOf s S.empty .=> S.notMember (literal ('a', 1)) s
+                                       r6 <- proveWith z3 $ \(s :: SSet (Rational, Float)) -> S.isSubsetOf s S.empty .=> S.notMember (literal (1,   1)) s
+                                       pure $ show (r1, r2, r3, r4, r5, r6)
+   , run "regress_complSymbolic"  $ show <$> satWith z3 (\(s :: SSet Char) -> s .== S.complement s)
    ]
+
+-- | Check a condition in a query, remove it by a pop or by a reset, and check it again. The condition is built
+-- inside the frame, so whatever it needs is declared and defined there.
+stack :: TestName -> Query SBool -> TestTree
+stack nm mk = run nm $ do
+   viaPop   <- runSMTWith z3 $ query $ do push 1
+                                          c <- mk
+                                          constrain c
+                                          r1 <- checkSat
+                                          pop 1
+                                          constrain c
+                                          r2 <- checkSat
+                                          pure (r1, r2)
+   viaReset <- runSMTWith z3 $ query $ do c <- mk
+                                          constrain c
+                                          r1 <- checkSat
+                                          resetAssertions
+                                          constrain c
+                                          r2 <- checkSat
+                                          pure (r1, r2)
+   pure $ "pop:   " ++ show viaPop ++ "\nreset: " ++ show viaReset

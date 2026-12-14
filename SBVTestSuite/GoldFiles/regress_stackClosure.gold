@@ -1,0 +1,8 @@
+RESULT:
+pop:
+(assert (forall ((|sbv.x| Int) (|sbv.y| Int)) (= (regressLess |sbv.x| |sbv.y|) ((_ transitive-closure |sbv.internal._TransitiveClosure_regressLess_|) |sbv.x| |sbv.y|))))
+(assert s2)
+reset:
+(assert (forall ((|sbv.x| Int) (|sbv.y| Int)) (= (regressLess |sbv.x| |sbv.y|) ((_ transitive-closure |sbv.internal._TransitiveClosure_regressLess_|) |sbv.x| |sbv.y|))))
+(assert s2)
+

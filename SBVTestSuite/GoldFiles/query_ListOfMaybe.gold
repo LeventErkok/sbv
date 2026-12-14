@@ -22,18 +22,18 @@
 [GOOD] (define-fun s4 () Int 1)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Seq (Maybe String))) ; tracks user variable "lst"
-[GOOD] (assert (forall ((seq0 Int)) (=> (and (>= seq0 0) (< seq0 (seq.len s0))) (= 1 (str.len (getJust_1 (seq.nth s0 seq0)))))))
+[GOOD] (assert (forall ((|sbv.seq0| Int)) (=> (and (>= |sbv.seq0| 0) (< |sbv.seq0| (seq.len s0))) (=> (= (seq.nth s0 |sbv.seq0|) ((as Just (Maybe String)) (getJust_1 (seq.nth s0 |sbv.seq0|)))) (= 1 (str.len (getJust_1 (seq.nth s0 |sbv.seq0|))))))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s2 () (Maybe String) (seq.nth s0 s1))
+[GOOD] (define-fun s2 () (Maybe String) (let ((|sbv.v| (seq.nth s0 s1))) (ite (=> (= |sbv.v| ((as Just (Maybe String)) (getJust_1 |sbv.v|))) (= 1 (str.len (getJust_1 |sbv.v|)))) |sbv.v| (as Nothing (Maybe String)))))
 [GOOD] (define-fun s3 () Bool ((as is-Just Bool) s2))
 [GOOD] (define-fun s5 () Int (seq.len s0))
 [GOOD] (define-fun s6 () Int (- s5 s4))
 [GOOD] (define-fun s7 () (Seq (Maybe String)) (seq.extract s0 s4 s6))
-[GOOD] (define-fun s8 () (Maybe String) (seq.nth s7 s1))
+[GOOD] (define-fun s8 () (Maybe String) (let ((|sbv.v| (seq.nth s7 s1))) (ite (=> (= |sbv.v| ((as Just (Maybe String)) (getJust_1 |sbv.v|))) (= 1 (str.len (getJust_1 |sbv.v|)))) |sbv.v| (as Nothing (Maybe String)))))
 [GOOD] (define-fun s9 () Bool ((as is-Nothing Bool) s8))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---

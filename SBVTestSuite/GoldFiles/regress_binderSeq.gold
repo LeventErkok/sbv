@@ -1,0 +1,3 @@
+RESULT:
+Satisfiable. Model:
+  seq0 = [] :: [(Char, Bool)]

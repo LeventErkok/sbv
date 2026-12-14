@@ -21,8 +21,8 @@
 [GOOD] (define-fun s1 () (Either String (Either String Int)) ((as Left (Either String (Either String Int))) (_ char #x41)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Either String (Either String Int))) ; tracks user variable "x"
-[GOOD] (assert (and (= 1 (str.len (getLeft_1 s0)))
-                    (= 1 (str.len (getLeft_1 (getRight_1 s0))))
+[GOOD] (assert (and (=> (= s0 ((as Left (Either String (Either String Int))) (getLeft_1 s0))) (= 1 (str.len (getLeft_1 s0))))
+                    (=> (= s0 ((as Right (Either String (Either String Int))) (getRight_1 s0))) (=> (= (getRight_1 s0) ((as Left (Either String Int)) (getLeft_1 (getRight_1 s0)))) (= 1 (str.len (getLeft_1 (getRight_1 s0))))))
                ))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---

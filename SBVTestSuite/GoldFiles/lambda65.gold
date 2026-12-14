@@ -24,7 +24,7 @@
                                  (let ((l1_s3 (|sbv.internal.IsPartialOrder__poI_| l1_s0 l1_s1)))
                                  (let ((l1_s4 (= l1_s2 l1_s3)))
                                  l1_s4)))))
-[GOOD] (define-fun s1 () Bool (forall ((x Int) (y Int)) (= (sbv.internal.IsPartialOrder__poI_ x y) ((_ partial-order 0) x y))))
+[GOOD] (define-fun s1 () Bool (forall ((|sbv.x| Int) (|sbv.y| Int)) (= (sbv.internal.IsPartialOrder__poI_ |sbv.x| |sbv.y|) ((_ partial-order 0) |sbv.x| |sbv.y|))))
 [GOOD] (define-fun s2 () Bool (forall ((l1_s0 Int))
          (|leq @(SBV Integer -> SBV Integer -> SBV Bool)| l1_s0 l1_s0)))
 [GOOD] (define-fun s3 () Bool (=> s1 s2))

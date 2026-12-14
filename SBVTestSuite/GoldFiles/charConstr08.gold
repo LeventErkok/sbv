@@ -16,7 +16,7 @@
 [GOOD] (define-fun s3 () String (_ char #x42))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Array String Bool)) ; tracks user variable "x"
-[GOOD] (assert (forall ((set0 String)) (=> (select s0 set0) (= 1 (str.len set0)))))
+[GOOD] (assert (forall ((|sbv.set0| String)) (=> (select s0 |sbv.set0|) (= 1 (str.len |sbv.set0|)))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

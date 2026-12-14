@@ -16,9 +16,9 @@
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] (declare-fun cf (Int) String)
-[GOOD] (assert (forall ((a1 Int))
-                       (let ((result (cf a1)))
-                            (= 1 (str.len result))
+[GOOD] (assert (forall ((|sbv.a1| Int))
+                       (let ((|sbv.result| (cf |sbv.a1|)))
+                            (= 1 (str.len |sbv.result|))
                        )))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---

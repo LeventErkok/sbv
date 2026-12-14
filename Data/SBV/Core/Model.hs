@@ -4189,13 +4189,19 @@ someGen mkName inpName cond = mk f
                   op <- newUninterpreted st (mkName nm) Nothing (SBVType [k]) (UINone False)
                   chosen <- newExpr st k $ SBVApp op []
                   let ifExists  = quantifiedBool $ \(Exists ex) -> cond ex
-                  internalConstraint st False [] (unSBV (ifExists .=> cond (mk (pure (pure chosen)))))
+                  definingConstraint st (unSBV (ifExists .=> cond (mk (pure (pure chosen)))))
                   pure chosen
 
 -- | Find the final part of a kind that looks like an array
 resKind :: Kind -> Kind
 resKind (KArray _ k) = resKind k
 resKind k            = k
+
+-- | The kind of the field an accessor extracts. An accessor takes one argument, so we strip just that: The
+-- field itself can be an array.
+fieldKind :: Kind -> Kind
+fieldKind (KArray _ k) = k
+fieldKind k            = k
 
 -- | SMT definable constants and functions, which can also be uninterpreted.
 -- This class captures functions that we can generate standalone-code for
@@ -4314,7 +4320,7 @@ class SMTDefinable a where
 
   mkADTConstructor nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTConstructor (T.pack nm) k)) Nothing $ UIFree True in v
   mkADTTester      nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTTester      (T.pack nm) k)) Nothing $ UIFree True in v
-  mkADTAccessor    nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTAccessor    (T.pack nm) k)) Nothing $ UIFree True in v
+  mkADTAccessor    nm = let k = fieldKind (kindOf v); v = sbvDefineValue (UIADT (ADTAccessor    (T.pack nm) k)) Nothing $ UIFree True in v
 
   smtFunctionDef mkName nm msr v = sbvDefineValue (mkName (atProxy (Proxy @a) nm)) Nothing
                        $ UIFun (v, \st fk -> do

@@ -255,7 +255,7 @@ sRealToSRational x
                        let leftInverse = quantifiedBool $ \(Forall q) -> realToRational (sRationalToSReal q) .== q
 
                        _ <- sbvToSV root (realToRational 0)
-                       internalConstraint root False [] (unSBV leftInverse)
+                       definingConstraint root (unSBV leftInverse)
 
                     sbvToSV st (realToRational x)
 

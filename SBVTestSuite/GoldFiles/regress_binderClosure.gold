@@ -1,0 +1,3 @@
+RESULT:
+Unknown.
+  Reason: smt tactic failed to show goal to be sat/unsat (incomplete quantifiers)

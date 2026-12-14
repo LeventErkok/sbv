@@ -52,7 +52,7 @@ module Data.SBV.Core.Symbolic
   , SBVPgm(..), MonadSymbolic(..), SymbolicT, Symbolic, runSymbolic, mkNewState, runSymbolicInState, State(..), SMTDef(SMTDef), smtDefWithInfo, smtDefInfo, smtDefEq, conflictError, NameRole(..), claimName, withNewIncState, IncState(..), incrementInternalCounter, incrementFreshNameCounter
   , inSMTMode, SBVRunMode(..), IStage(..), Result(..), ResultInp(..), UICodeKind(..), UIName(..)
   , registerKind, registerLabel, recordObservable
-  , addAssertion, addNewSMTOption, imposeConstraint, internalConstraint, newInternalVariable, lambdaVar, quantVar
+  , addAssertion, addNewSMTOption, imposeConstraint, internalConstraint, definingConstraint, newInternalVariable, lambdaVar, quantVar
   , SMTLibPgm(..), SMTLibVersion(..), smtLibVersionExtension, smtLibPgmText
   , SolverCapabilities(..)
   , extractSymbolicSimulationState, CnstMap
@@ -74,7 +74,7 @@ import Control.Monad.Trans.Maybe   (MaybeT)
 import Control.Monad.Writer.Strict (MonadWriter)
 import Data.IORef                  (IORef, newIORef, readIORef)
 import Data.List                   (intercalate)
-import Data.Maybe                  (fromMaybe)
+import Data.Maybe                  (fromMaybe, isJust)
 import Data.String                 (IsString(fromString))
 
 import Data.Time (getCurrentTime, UTCTime)
@@ -821,8 +821,9 @@ data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> 
                              , queryTerminate           :: Maybe C.SomeException -> IO ()
                              , queryTimeOutValue        :: Maybe Int
                              , queryAssertionStackDepth :: !Int
-                             , queryDeclAssertions      :: [(Int, [Text])]   -- ^ Assertions that came with declarations made in an assertion frame, with the depth of that frame.
-                                                                             -- These need to be put back when the frame is popped, since the declarations survive.
+                             , queryDeclAssertions      :: [(Int, [Text])]   -- ^ Assertions that came with declarations and definitions made in an assertion frame, with the
+                                                                             -- depth of that frame. These need to be put back when the frame is popped, since what they are about survives.
+                             , queryDefinitionsSent     :: !Int              -- ^ How many of the constraints in 'progDefinitions' we have accounted for.
                              }
 
 -- | Computations which support query operations.
@@ -889,11 +890,12 @@ instance NFData ResultInp where
 data ProgInfo = ProgInfo { hasQuants         :: !Bool
                          , progSpecialRels   :: ![SpecialRelOp]
                          , progTransClosures :: ![(String, String)]
+                         , progDefinitions   :: ![SV]     -- ^ Constraints that define values, see 'definingConstraint'. In the order they were made.
                          }
                          deriving G.Data
 
 instance NFData ProgInfo where
-   rnf (ProgInfo a b c) = rnf a `seq` rnf b `seq` rnf c
+   rnf (ProgInfo a b c d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
 
 deriving instance G.Data CallStack
 deriving instance G.Data SrcLoc
@@ -1972,6 +1974,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      progInfo           <- newIORef ProgInfo { hasQuants         = False
                                              , progSpecialRels   = []
                                              , progTransClosures = []
+                                             , progDefinitions   = []
                                              }
      rm                 <- newIORef currentRunMode
      ctr                <- newIORef (-2) -- start from -2; False and True will always occupy the first two elements
@@ -2173,6 +2176,23 @@ imposeConstraint :: MonadSymbolic m => Bool -> [(String, String)] -> SVal -> m (
 imposeConstraint isSoft attrs c = do st <- symbolicEnv
                                      liftIO $ do mapM_ (registerLabel "Constraint" st) [nm | (":named",  nm) <- attrs]
                                                  internalConstraint st isSoft attrs c
+
+-- | Require a boolean condition that defines a value we created, as opposed to one the user asked for: The
+-- relation a transitive closure is the closure of, what the value picked by @some@ satisfies, and the like. The
+-- difference shows up in queries: The value survives when the assertion frame it was created in is popped, or
+-- when the assertions are reset, so its definition has to be put back, while the constraints of the user go away.
+-- We keep track of these for that purpose, see 'Data.SBV.Control.pop'.
+definingConstraint :: State -> SVal -> IO ()
+definingConstraint st b = do v <- svToSV st b
+
+                             -- If we are in a sub-state (the body of a lambda, say), then the constraint is a part of
+                             -- that body, and goes wherever it goes. Only the top-level ones need to be tracked.
+                             unless (v == trueSV || isJust (parentState st)) $
+                                R.modifyIORef' (rProgInfo st) $ \u -> if v `elem` progDefinitions u
+                                                                                   then u
+                                                                                   else u{progDefinitions = progDefinitions u ++ [v]}
+
+                             internalConstraint st False [] b
 
 -- | Require a boolean condition to be true in the state. Only used for internal purposes.
 internalConstraint :: State -> Bool -> [(String, String)] -> SVal -> IO ()

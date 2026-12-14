@@ -1,0 +1,3 @@
+RESULT:
+Satisfiable. Model:
+  set0 = {} :: {(Char, Bool)}

@@ -16,7 +16,7 @@
 [GOOD] (declare-fun U ((_ BitVec 8) (_ BitVec 8)) Bool)
 [GOOD] (declare-fun |sbv.internal._TransitiveClosure_tcU_| ((_ BitVec 8) (_ BitVec 8)) Bool)
 [GOOD] (declare-fun tcU ((_ BitVec 8) (_ BitVec 8)) Bool)
-[GOOD] (assert (forall ((x (_ BitVec 8)) (y (_ BitVec 8))) (= (tcU x y) ((_ transitive-closure |sbv.internal._TransitiveClosure_tcU_|) x y))))
+[GOOD] (assert (forall ((|sbv.x| (_ BitVec 8)) (|sbv.y| (_ BitVec 8))) (= (tcU |sbv.x| |sbv.y|) ((_ transitive-closure |sbv.internal._TransitiveClosure_tcU_|) |sbv.x| |sbv.y|))))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s0 () Bool (forall ((l1_s0 (_ BitVec 8)) (l1_s1 (_ BitVec 8)))

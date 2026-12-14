@@ -51,6 +51,11 @@ import Data.SBV.Core.Data
 import Data.SBV.Core.Model
 
 import qualified Data.Char as C
+import Data.IORef (readIORef)
+
+import Data.SBV.Core.Concrete   (maxSMTChar)
+import Data.SBV.Core.Symbolic   (State(..))
+import Data.SBV.SMT.SMTLibNames (sbvHiddenName)
 
 import Data.SBV.List (EnumSymbolic(..))
 import qualified Data.SBV.List as SL
@@ -109,8 +114,22 @@ chr w
  = literal (C.chr (fromIntegral cw))
  | True
  = SBV $ SVal KChar $ Right $ cache r
- where r st = do wsv <- sbvToSV st w
-                 newExpr st KChar (SBVApp (StrOp StrFromCode) [wsv])
+ where r st = do rm <- readIORef (runMode st)
+                 case rm of
+                   CodeGen -> sbvToSV st fromCode   -- The generated code has its own treatment
+                   _       -> sbvToSV st $ ite (w .>= 0 .&& w .<= literal (fromIntegral (C.ord maxSMTChar))) fromCode outOfRange
+
+       fromCode :: SChar
+       fromCode = SBV $ SVal KChar $ Right $ cache $ \st -> do wsv <- sbvToSV st w
+                                                               newExpr st KChar (SBVApp (StrOp StrFromCode) [wsv])
+
+       -- There is no character for an integer that is not a code. The solver produces the empty string for these, which
+       -- is not a character for us. We want some character instead, unspecified, but depending only on the integer.
+       -- We let the solver pick a string, and take its first character; making sure there is one.
+       outOfRange :: SChar
+       outOfRange = (pick w SL.++ SL.singleton (literal '\NUL')) `SL.elemAt` 0
+         where pick :: SInteger -> SString
+               pick = sbvUninterpret (sbvHiddenName "chrOutOfRange")
 
 -- | Lift a char function to a symbolic version. If the given char is
 -- not in the class recognized by predicate, the output is the same as the input.

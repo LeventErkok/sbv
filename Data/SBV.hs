@@ -1787,7 +1787,7 @@ mkTransitiveClosure nm rel = res
                                   -- Add to the end so if we get incremental ones the order doesn't change for old ones!
                                   modifyIORef' (rProgInfo st) (\u -> u{progTransClosures = curProgTransClosures ++ [key]})
 
-                                  internalConstraint (getRootState st) False [] eq
+                                  definingConstraint (getRootState st) eq
 
                                sa <- sbvToSV st a
                                sb <- sbvToSV st b
@@ -1841,7 +1841,7 @@ checkSpecialRelation op rel = SBV $ SVal KBool $ Right $ cache result
                           -- Add to the end so if we get incremental ones the order doesn't change for old ones!
                           modifyIORef' (rProgInfo st) (\u -> u{progSpecialRels = curSpecialRels ++ [iop]})
 
-                          internalConstraint (getRootState st) False [] eq
+                          definingConstraint (getRootState st) eq
 
                        newExpr st KBool $ SBVApp (SpecialRelOp ka iop) []
 

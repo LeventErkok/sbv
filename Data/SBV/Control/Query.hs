@@ -48,7 +48,7 @@ import Data.Function  (on)
 
 import Data.SBV.Core.Data
 
-import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), incrementInternalCounter, getSV, Inputs(..))
+import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), incrementInternalCounter, getSV, Inputs(..), ProgInfo(..))
 
 import Data.SBV.SMT.SMTLib2 (declAssertions)
 import Data.SBV.SMT.Utils   (mergeSExpr)
@@ -393,7 +393,9 @@ restoreAllDeclAssertions = do
 
                            let svs = map getSV $ F.toList (userInputs inps) ++ F.toList (internInputs inps)
 
-                           pure $ mergeSExpr $ declAssertions progInfo svs (M.toAscList (M.withoutKeys uis (M.keysSet defs)))
+                           pure $  mergeSExpr (declAssertions progInfo svs (M.toAscList (M.withoutKeys uis (M.keysSet defs))))
+                                -- The constraints that define the values we created
+                                ++ ["(assert " <> showText sv <> ")" | sv <- progDefinitions progInfo]
 
         mapM_ (send True) asserts
 

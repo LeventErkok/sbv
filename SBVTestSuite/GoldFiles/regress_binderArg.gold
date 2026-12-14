@@ -1,0 +1,4 @@
+RESULT:
+Satisfiable. Model:
+  a1 :: Integer -> Char
+  a1 _ = 'a'

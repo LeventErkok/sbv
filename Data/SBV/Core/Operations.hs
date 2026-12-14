@@ -2123,7 +2123,7 @@ svFloatAsSWord32 fVal@(SVal KFloat _)
                              newExpr st w32 (SBVApp (IEEEFP (FP_Reinterpret KFloat w32)) [f])
                      else do n   <- newInternalVariable st w32
                              ysw <- newExpr st KFloat (SBVApp (IEEEFP (FP_Reinterpret w32 KFloat)) [n])
-                             internalConstraint st False [] $ fVal `svStrongEqual` SVal KFloat (Right (cache (\_ -> pure ysw)))
+                             definingConstraint st $ fVal `svStrongEqual` SVal KFloat (Right (cache (\_ -> pure ysw)))
                              pure n
 svFloatAsSWord32 (SVal k _) = error $ "svFloatAsSWord32: non-float type: " ++ show k
 
@@ -2149,7 +2149,7 @@ svDoubleAsSWord64 fVal@(SVal KDouble _)
                              newExpr st w64 (SBVApp (IEEEFP (FP_Reinterpret KDouble w64)) [f])
                      else do n   <- newInternalVariable st w64
                              ysw <- newExpr st KDouble (SBVApp (IEEEFP (FP_Reinterpret w64 KDouble)) [n])
-                             internalConstraint st False [] $ fVal `svStrongEqual` SVal KDouble (Right (cache (\_ -> pure ysw)))
+                             definingConstraint st $ fVal `svStrongEqual` SVal KDouble (Right (cache (\_ -> pure ysw)))
                              pure n
 svDoubleAsSWord64 (SVal k _) = error $ "svDoubleAsSWord64: non-float type: " ++ show k
 
@@ -2168,7 +2168,7 @@ svFloatingPointAsSWord fVal@(SVal kFrom@(KFP eb sb) _)
                              newExpr st kTo (SBVApp (IEEEFP (FP_Reinterpret kFrom kTo)) [f])
                      else do n   <- newInternalVariable st kTo
                              ysw <- newExpr st kFrom (SBVApp (IEEEFP (FP_Reinterpret kTo kFrom)) [n])
-                             internalConstraint st False [] $ fVal `svStrongEqual` SVal kFrom (Right (cache (\_ -> pure ysw)))
+                             definingConstraint st $ fVal `svStrongEqual` SVal kFrom (Right (cache (\_ -> pure ysw)))
                              pure n
 svFloatingPointAsSWord (SVal k _) = error $ "svFloatingPointAsSWord: non-float type: " ++ show k
 

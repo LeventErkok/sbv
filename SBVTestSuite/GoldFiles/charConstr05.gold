@@ -21,7 +21,7 @@
 [GOOD] (define-fun s1 () (Either String Int) ((as Left (Either String Int)) (_ char #x41)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Either String Int)) ; tracks user variable "x"
-[GOOD] (assert (= 1 (str.len (getLeft_1 s0))))
+[GOOD] (assert (=> (= s0 ((as Left (Either String Int)) (getLeft_1 s0))) (= 1 (str.len (getLeft_1 s0)))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -34,8 +34,8 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (Left "B")))
+[RECV] ((s0 (Right 2)))
 
-MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",Left 'B' :: Either Char Integer)], modelUIFuns = [], modelUIBindings = Nothing}
+MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",Right 2 :: Either Char Integer)], modelUIFuns = [], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3
 *** Exit code: ExitSuccess

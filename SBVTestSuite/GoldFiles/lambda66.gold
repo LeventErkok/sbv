@@ -16,7 +16,7 @@
 [GOOD] (declare-fun U (Int Int) Bool)
 [GOOD] (declare-fun |sbv.internal._TransitiveClosure_tcU_| (Int Int) Bool)
 [GOOD] (declare-fun tcU (Int Int) Bool)
-[GOOD] (assert (forall ((x Int) (y Int)) (= (tcU x y) ((_ transitive-closure |sbv.internal._TransitiveClosure_tcU_|) x y))))
+[GOOD] (assert (forall ((|sbv.x| Int) (|sbv.y| Int)) (= (tcU |sbv.x| |sbv.y|) ((_ transitive-closure |sbv.internal._TransitiveClosure_tcU_|) |sbv.x| |sbv.y|))))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s0 () Bool (forall ((l1_s0 Int) (l1_s1 Int))

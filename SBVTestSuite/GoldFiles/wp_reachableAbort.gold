@@ -1,0 +1,4 @@
+Proof failure. Failing verification condition:
+  Abort "reached" condition is satisfiable:
+    Before: S {i = 1, j = 0}
+    After : S {i = 1, j = 0}

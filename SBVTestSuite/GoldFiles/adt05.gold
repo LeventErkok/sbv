@@ -69,12 +69,12 @@
 [GOOD] (define-fun s4 () (_ FloatingPoint  8 24) (fp #b0 #b10000001 #b00000000000000000000000))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () ADT) ; tracks user variable "a"
-[GOOD] (assert (and (= 1 (str.len (getKChar_1 s0)))
-                    (sbv.rat.isRational (getKRational_1 s0))
+[GOOD] (assert (and (=> (= s0 ((as KChar ADT) (getKChar_1 s0))) (= 1 (str.len (getKChar_1 s0))))
+                    (=> (= s0 ((as KRational ADT) (getKRational_1 s0))) (sbv.rat.isRational (getKRational_1 s0)))
                ))
 [GOOD] (declare-fun s1 () ADT) ; tracks user variable "b"
-[GOOD] (assert (and (= 1 (str.len (getKChar_1 s1)))
-                    (sbv.rat.isRational (getKRational_1 s1))
+[GOOD] (assert (and (=> (= s1 ((as KChar ADT) (getKChar_1 s1))) (= 1 (str.len (getKChar_1 s1))))
+                    (=> (= s1 ((as KRational ADT) (getKRational_1 s1))) (sbv.rat.isRational (getKRational_1 s1)))
                ))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---

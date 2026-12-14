@@ -19,7 +19,11 @@ import Data.SBV.Control.Query (Assignment)
 import Data.SBV.Control.Types (CheckSatResult, SMTInfoFlag, SMTInfoResponse, SMTOption, SMTReasonUnknown)
 import Data.SBV.Core.Concrete (CV)
 import Data.SBV.Core.Data     (Symbolic, SymVal, SBool, SBV, SBVType)
-import Data.SBV.Core.Symbolic (Query, QueryContext, QueryState, State, SMTModel, SMTResult, SV, Name)
+import Data.SBV.Core.Symbolic (Query, QueryContext, QueryState(..), QueryT(..), MonadQuery(..), State(..), SMTModel, SMTResult, SV, Name)
+
+import Control.Exception          (onException)
+import Control.Monad.Trans.Reader (ReaderT(..))
+import Data.IORef                 (modifyIORef')
 
 import Data.Text (Text)
 
@@ -507,9 +511,18 @@ getUnsatAssumptions = Trans.getUnsatAssumptions
 -- If the solver responds within the time-out specified, then we continue as usual. However, if the backend solver times-out
 -- using this mechanism, there is no telling what the state of the solver will be. Thus, we raise an error in this case.
 --
--- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.timeout'
+-- If the query raises an exception, the time-out in effect before the call is put back as well, so an enclosing
+-- call to 'timeout' keeps its value if the exception is caught inside it.
+--
+-- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.timeout'. That version
+-- cannot intercept exceptions, and only puts back the previous value when the query completes.
 timeout :: Int -> Query a -> Query a
-timeout = Trans.timeout
+timeout n q = do st <- queryState
+                 QueryState{queryTimeOutValue = prev} <- Trans.getQueryState
+
+                 let restore = modifyIORef' (rQueryState st) (fmap (\qs -> qs{queryTimeOutValue = prev}))
+
+                 QueryT $ ReaderT $ \s -> runReaderT (runQueryT (Trans.timeout n q)) s `onException` restore
 
 -- | Bail out if we don't get what we expected
 --

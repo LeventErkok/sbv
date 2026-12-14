@@ -21,7 +21,7 @@
 [GOOD] (define-fun s1 () (Either Int String) ((as Right (Either Int String)) (_ char #x41)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Either Int String)) ; tracks user variable "x"
-[GOOD] (assert (= 1 (str.len (getRight_1 s0))))
+[GOOD] (assert (=> (= s0 ((as Right (Either Int String)) (getRight_1 s0))) (= 1 (str.len (getRight_1 s0)))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

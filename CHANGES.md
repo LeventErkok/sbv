@@ -32,6 +32,8 @@
         containing `|`, `\`, or a control character, which could pass commands to the solver.
         Names starting with `sbv.` are now reserved: All the names SBV itself uses for the
         functions and values it defines start with this prefix, and user given names cannot.
+        This includes the bound variables SBV generates, which could capture user names such
+        as `seq0`, `set0`, `a1`, `result`.
       - Weakest preconditions: Loop measures with a component that can go negative. A false
         post-condition was accepted if the body of the loop it follows contained a loop that
         does not terminate. (A fix, nothing is rejected.)
@@ -53,9 +55,18 @@
         A backslash in a string or a regular expression could be read as the start of an
         escape sequence, so that `"\\u{41}"` was the same as `"A"`. Indexing a string out of
         bounds, and a character used after `pop` or `resetAssertions`, could be a value that
-        is not a character. (These three are fixes.)
+        is not a character. So could `chr` of an integer that is not a code point, the element
+        of a list indexed out of bounds, and the field of an ADT value built with another
+        constructor (`fromJust sNothing`). The last two applied to rationals as well, which
+        could be irrational. (These are fixes.)
+      - Queries: Values that SBV defines with a constraint (`some`, float to word conversions,
+        rational division) lost their definition after `pop` or `resetAssertions`, if they
+        were created in a query. (A fix.)
       - Sets: The universal set, and the complement of a set, when the elements contain
-        characters or rationals. (`complement` was already rejected for characters.)
+        characters or rationals. (`complement` was already rejected for characters.) The
+        complement of a constant set is still fine, it is computed without the solver, and
+        so are the functions of `Data.SBV.Set` when all their set arguments are the constant
+        empty or full set. (Comparing such sets with `.==` is not.)
 
     Backwards compatibility: Some correct programs are rejected as well, and need changes.
     Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
@@ -69,6 +80,13 @@
   * [BACKWARDS COMPATIBILITY] Removed `maxBVWith` and `minBVWith` from `Data.SBV.Tools.BVOptimize`. Their
     configuration argument never selected a solver: These functions run inside `runSMT`/`runSMTWith`,
     which picks it. Use `maxBV` and `minBV` instead.
+
+  * CVC5 is now called with `--arrays-exp` by default, which it needs for constant arrays. If you set
+    `SBV_CVC5_OPTIONS`, add it to your list.
+
+  * Weakest preconditions: `wpProve` rejected programs with an `Abort` in a loop body, even if it
+    could never be reached. Query `timeout` now restores the previous time-out value if the action
+    it guards throws an exception.
 
   * Fix rotation by a negative amount (`sRotateLeft`, `sRotateRight` with a signed count), which
     could rotate in the wrong direction or produce zero, and barrel rotation with a symbolic count

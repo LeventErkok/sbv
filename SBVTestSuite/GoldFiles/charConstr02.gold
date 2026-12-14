@@ -23,11 +23,11 @@
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] (declare-fun cf3 (Int) (SBVTuple3 String String String))
-[GOOD] (assert (forall ((a1 Int))
-                       (let ((result (cf3 a1)))
-                            (and (= 1 (str.len (proj_1_SBVTuple3 result)))
-                                 (= 1 (str.len (proj_2_SBVTuple3 result)))
-                                 (= 1 (str.len (proj_3_SBVTuple3 result)))
+[GOOD] (assert (forall ((|sbv.a1| Int))
+                       (let ((|sbv.result| (cf3 |sbv.a1|)))
+                            (and (= 1 (str.len (proj_1_SBVTuple3 |sbv.result|)))
+                                 (= 1 (str.len (proj_2_SBVTuple3 |sbv.result|)))
+                                 (= 1 (str.len (proj_3_SBVTuple3 |sbv.result|)))
                             )
                        )))
 [GOOD] ; --- user defined functions ---

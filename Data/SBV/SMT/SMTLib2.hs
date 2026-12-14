@@ -31,6 +31,8 @@ import           Data.Text            (Text)
 
 import Data.SBV.Core.Data
 import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars)
+import Data.SBV.SMT.SMTLibNames (sbvName)
+import Data.SBV.Core.SizedFloats (fpZero)
 import Data.SBV.Control.Types
 
 import Data.SBV.SMT.Utils
@@ -129,7 +131,7 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
         solverCaps     = capabilities (solver cfg)
 
         (needsQuantifiers, needsSpecialRels) = case curProgInfo of
-           ProgInfo hasQ srs tcs -> (hasQ, not (null srs && null tcs))
+           ProgInfo hasQ srs tcs _ -> (hasQ, not (null srs && null tcs))
 
         -- Is there a reason why we can't handle this problem?
         -- NB. There's probably a lot more checking we can do here, but this is a start:
@@ -511,10 +513,18 @@ declConst cfg (s, c)
 -- Make a function equality of nm against the internal function fun
 mkRelEq :: Text -> (Text, Text) -> Kind -> Text
 mkRelEq nm (fun, order) ak = res
-   where lhs = "(" <> nm <> " x y)"
-         rhs = "((_ " <> fun <> " " <> order <> ") x y)"
+   where x   = binder "x"
+         y   = binder "y"
+         lhs = "(" <> nm <> " " <> x <> " " <> y <> ")"
+         rhs = "((_ " <> fun <> " " <> order <> ") " <> x <> " " <> y <> ")"
          tk  = smtType ak
-         res = "(forall ((x " <> tk <> ") (y " <> tk <> ")) (= " <> lhs <> " " <> rhs <> "))"
+         res = "(forall ((" <> x <> " " <> tk <> ") (" <> y <> " " <> tk <> ")) (= " <> lhs <> " " <> rhs <> "))"
+
+-- | The name of a variable we bind in a formula we generate. These formulas also mention names the user picked,
+-- so the bound names must be ones no user can pick: Otherwise the binder captures the name. We put them
+-- under the prefix SBV reserves for itself.
+binder :: Text -> Text
+binder nm = "|" <> T.pack (sbvName (T.unpack nm)) <> "|"
 
 declUI :: ProgInfo -> (String, (Bool, Maybe [String], SBVType)) -> [Text]
 declUI ProgInfo{progTransClosures} (i, (_, _, t)) = declareName (T.pack i) t Nothing <> declClosure
@@ -856,7 +866,7 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
         sh (SBVApp (Uninterpreted nm) [])   = nm
         sh (SBVApp (Uninterpreted nm) args) = "(" <> nm <> " " <> T.unwords (map cvtSV args) <> ")"
 
-        sh (SBVApp (ADTOp aop) args) = handleADT caps aop args
+        sh (SBVApp (ADTOp aop) args) = applyADT caps aop args
 
         sh (SBVApp (QuantifiedBool i) [])   = i
         sh (SBVApp (QuantifiedBool i) args) = error $ "SBV.SMT.SMTLib2.cvtExp: unexpected arguments to quantified boolean: " ++ show (T.unpack i, args)
@@ -950,7 +960,10 @@ cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
         -- Sequences. The only interesting thing here is that unit over KChar is a no-op since SMTLib doesn't distinguish
         -- Strings and Characters, but SBV does.
         sh (SBVApp (SeqOp (SeqUnit KChar)) [a]) = cvtSV a
-        sh (SBVApp (SeqOp op)             args) = "(" <> showText op <> " " <> T.unwords (map cvtSV args) <> ")"
+        sh (SBVApp (SeqOp op)             args) = let res = "(" <> showText op <> " " <> T.unwords (map cvtSV args) <> ")"
+                                                  in case op of
+                                                       SeqNth ek | ek /= KChar -> validResult ek res   -- strings are handled in the library
+                                                       _                       -> res
 
         sh (SBVApp (SetOp SetEqual)      args)   = "(= "      <> T.unwords (map cvtSV args) <> ")"
         sh (SBVApp (SetOp SetMember)     [e, s]) = "(select " <> cvtSV s <> " " <> cvtSV e <> ")"
@@ -1104,10 +1117,10 @@ nameRestrictions s (SBVType inputKS) = restrict
 
         needsQuant    = not $ null args
 
-        resultVar | needsQuant = "result"
+        resultVar | needsQuant = binder "result"
                   | True       = s
 
-        argList   = ["a" <> showText i | (i, _) <- zip [1::Int ..] args]
+        argList   = [binder ("a" <> showText i) | (i, _) <- zip [1::Int ..] args]
         argTList  = ["(" <> a <> " " <> smtType k <> ")" | (a, k) <- zip argList args]
         resultExp = "(" <> s <> " " <> T.unwords argList <> ")"
 
@@ -1130,6 +1143,77 @@ nameRestrictions s (SBVType inputKS) = restrict
                                          <> [ "        ))"]
 
         constraints = kindRestrictions resultVar result
+
+-- | The solver leaves the value of some operations unspecified: Indexing a list out of its bounds, and getting a field of
+-- an ADT value that was built with another constructor. Unspecified is fine, but it must still be a value of the right
+-- type, and the solver does not know that if the type is one that we restrict: For it, the element of a list of rationals
+-- is a real, and it can very well be an irrational one. So, given the kind of the result and the term that computes it,
+-- we check the result against the restrictions of its kind, and use a value of that kind that satisfies them if it fails. The check never
+-- fails when the operation is specified, since the list or the ADT value itself satisfies its restrictions. See
+-- 'kindRestrictions' for what these are.
+validResult :: Kind -> Text -> Text
+validResult k term = case kindRestrictions v k of
+                       [] -> term
+                       rs -> case fallback v k of
+                               Just d  -> "(let ((" <> v <> " " <> term <> ")) (ite " <> conj rs <> " " <> v <> " " <> d <> "))"
+                               Nothing -> error $ unlines [ ""
+                                                          , "*** Data.SBV: Unsupported: Extracting a value of type " ++ show k
+                                                          , "***"
+                                                          , "*** This type has characters or rationals in it, and SBV cannot construct"
+                                                          , "*** a value of it to stand for the result when the extraction is not defined."
+                                                          , "*** (i.e., indexing a list out of bounds, or the field of another constructor.)"
+                                                          ]
+  where v = binder "v"
+
+        conj [r] = r
+        conj rs  = "(and " <> T.unwords rs <> ")"
+
+        -- A value of the given kind that satisfies its restrictions, given the term for a value of that kind which
+        -- might not. We keep the parts that have no restrictions as they are, and replace those that do.
+        fallback :: Text -> Kind -> Maybe Text
+        fallback nm kd
+          | null (kindRestrictions nm kd) = Just nm
+          | True                          = case kd of
+              KChar           -> Just $ cvtCV $ CV kd $ CChar '\NUL'
+              KRational       -> Just $ cvtCV $ CV kd $ CRational 0
+              KList{}         -> Just $ cvtCV $ CV kd $ CList []
+              KSet{}          -> Just $ cvtCV $ CV kd $ CSet (RegularSet Set.empty)
+              KArray _ k2     -> cvtCV . CV kd . CArray . ArrayModel [] <$> closed k2
+              KTuple ks       -> do let tt = "SBVTuple" <> showText (length ks)
+                                    fs <- sequence [fallback ("(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")") fk | (i, fk) <- zip [(1::Int)..] ks]
+                                    pure $ "(mk" <> tt <> " " <> T.unwords fs <> ")"
+              KADT ty dict cs -> listToMaybe [ if null fs then con else "(" <> con <> " " <> T.unwords fs <> ")"
+                                             | (c, fks) <- cs
+                                             , let con = "(as " <> T.pack c <> " " <> smtType kd <> ")"
+                                             , Just fs <- [sequence [ fallback ("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")") (substituteADTVars ty dict fk)
+                                                                    | (i, fk) <- zip [(1::Int)..] fks]]
+                                             ]
+              _               -> Nothing
+
+        -- Some constant of the given kind, if we can make one up. Only needed for the elements of an array, where
+        -- there is no term to start from.
+        closed :: Kind -> Maybe CVal
+        closed KVar{}             = Nothing
+        closed KApp{}             = Nothing
+        closed KBool              = Just $ CInteger 0
+        closed KBounded{}         = Just $ CInteger 0
+        closed KUnbounded         = Just $ CInteger 0
+        closed KReal              = Just $ CAlgReal 0
+        closed KFloat             = Just $ CFloat 0
+        closed KDouble            = Just $ CDouble 0
+        closed KRational          = Just $ CRational 0
+        closed (KFP eb sb)        = Just $ CFP (fpZero False eb sb)
+        closed KChar              = Just $ CChar '\NUL'
+        closed KString            = Just $ CString ""
+        closed KList{}            = Just $ CList []
+        closed KSet{}             = Just $ CSet (RegularSet Set.empty)
+        closed (KTuple ks)        = CTuple <$> mapM closed ks
+        closed (KArray _ k2)      = CArray . ArrayModel [] <$> closed k2
+        closed (KADT ty dict cs)  = listToMaybe [ CADT (c, zip fks vs)
+                                                | (c, fs) <- cs
+                                                , let fks = map (substituteADTVars ty dict) fs
+                                                , Just vs <- [mapM closed fks]
+                                                ]
 
 -- | The restrictions a value of the given kind has to satisfy, as SMTLib booleans, given the name of the value. The
 -- representation we use for characters (strings) and rationals (reals) admit values that are not valid,
@@ -1159,12 +1243,12 @@ kindRestrictions nm0 = walk 0 nm0 cstr
         walk _d nm f k@KString   {}         = f k nm
         walk  d nm f  (KList k)
           | charRatFree k                 = []
-          | True                          = let fnm   = "seq" <> showText d
+          | True                          = let fnm   = binder ("seq" <> showText d)
                                                 cstrs = walk (d+1) ("(seq.nth " <> nm <> " " <> fnm <> ")") f k
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType KUnbounded <> ")) (=> (and (>= " <> fnm <> " 0) (< " <> fnm <> " (seq.len " <> nm <> "))) " <> hole <> "))"]
         walk  d  nm f (KSet k)
           | charRatFree k                 = []
-          | True                          = let fnm    = "set" <> showText d
+          | True                          = let fnm    = binder ("set" <> showText d)
                                                 -- the restrictions are those of the element, and they apply to the members of the set
                                                 cstrs  = ["(=> (select " <> nm <> " " <> fnm <> ") " <> c <> ")" | c <- walk (d+1) fnm f k]
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType k <> ")) " <> hole <> ")"]
@@ -1174,12 +1258,20 @@ kindRestrictions nm0 = walk 0 nm0 cstr
                                             in concatMap (\(n, k) -> walk (d+1) n f k) nmks
         walk d  nm f  (KArray k1 k2)
           | all charRatFree [k1, k2]      = []
-          | True                          = let fnm   = "array" <> showText d
+          | True                          = let fnm   = binder ("array" <> showText d)
                                                 cstrs = walk (d+1) ("(select " <> nm <> " " <> fnm <> ")") f k2
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType k1 <> ")) " <> hole <> ")"]
-        walk d nm f (KADT ty dict pureFS) = let fs = [(c, map (substituteADTVars ty dict) ks) | (c, ks) <- pureFS]
-                                                nmks  = [("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")", k) | (c, ks) <- fs, (i, k) <- zip [(1::Int)..] ks]
-                                            in concatMap (\(n, k) -> walk (d+1) n f k) nmks
+        walk d nm f k@(KADT ty dict pureFS) = concatMap constructor pureFS
+          where -- The fields of a constructor are restricted only if the value is built with that constructor. Otherwise
+                -- the accessor is unspecified, and it need not produce a value of the right kind. See 'validResult' for
+                -- how we deal with those when we see an accessor.
+                constructor (c, ks) = let accs  = ["(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")" | (i, _) <- zip [(1::Int)..] ks]
+                                          cstrs = concat [walk (d+1) a f (substituteADTVars ty dict fk) | (a, fk) <- zip accs ks]
+                                          -- we avoid testers here, solvers differ on how they want them written for parameterized types
+                                          isC   = "(= " <> nm <> " ((as " <> T.pack c <> " " <> smtType k <> ") " <> T.unwords accs <> "))"
+                                      in if length pureFS > 1
+                                         then mkAnd cstrs $ \hole -> ["(=> " <> isC <> " " <> hole <> ")"]
+                                         else cstrs
 
         -- Does the kind KChar and KRational *not* occur in the kind anywhere?
         charRatFree k = all notCharOrRat (expandKinds k)
@@ -1268,6 +1360,13 @@ handleADT caps op args = case args of
               ADTAccessor    nm _ -> nm
 
         ascribe nm k = "(as " <> nm <> " " <> smtType k <> ")"
+
+-- | Handle an ADT operation that is applied to arguments. See 'validResult' for accessors.
+applyADT :: SolverCapabilities -> ADTOp -> [SV] -> Text
+applyADT caps op args = case (op, args) of
+                          (ADTAccessor _ k, _:_) -> validResult k res
+                          _                      -> res
+  where res = handleADT caps op args
 
 -- | Handle a kind-cast. This function only needs to cover the conversions that the type-safe API can actually
 -- produce; the dynamic 'Data.SBV.Dynamic.svFromIntegral' can request other combinations, which we reject with an error.

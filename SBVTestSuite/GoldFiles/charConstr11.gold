@@ -24,9 +24,9 @@
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] (declare-fun cf4 (Int String) (Seq (SBVTuple2 (SBVTuple2 String String) (Seq Int))))
-[GOOD] (assert (forall ((a1 Int) (a2 String))
-                       (let ((result (cf4 a1 a2)))
-                            (forall ((seq0 Int)) (=> (and (>= seq0 0) (< seq0 (seq.len result))) (and (= 1 (str.len (proj_1_SBVTuple2 (proj_1_SBVTuple2 (seq.nth result seq0))))) (= 1 (str.len (proj_2_SBVTuple2 (proj_1_SBVTuple2 (seq.nth result seq0))))))))
+[GOOD] (assert (forall ((|sbv.a1| Int) (|sbv.a2| String))
+                       (let ((|sbv.result| (cf4 |sbv.a1| |sbv.a2|)))
+                            (forall ((|sbv.seq0| Int)) (=> (and (>= |sbv.seq0| 0) (< |sbv.seq0| (seq.len |sbv.result|))) (and (= 1 (str.len (proj_1_SBVTuple2 (proj_1_SBVTuple2 (seq.nth |sbv.result| |sbv.seq0|))))) (= 1 (str.len (proj_2_SBVTuple2 (proj_1_SBVTuple2 (seq.nth |sbv.result| |sbv.seq0|))))))))
                        )))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---

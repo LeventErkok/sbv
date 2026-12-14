@@ -105,7 +105,7 @@ fromMaybe def = maybe def id
 -- Q.E.D.
 -- >>> sat $ \x -> x .== (fromJust sNothing :: SChar)
 -- Satisfiable. Model:
---   s0 = 'A' :: Char
+--   s0 = '\NUL' :: Char
 --
 -- Note how we get a satisfying assignment in the last case: The behavior
 -- is unspecified, thus the SMT solver picks whatever satisfies the

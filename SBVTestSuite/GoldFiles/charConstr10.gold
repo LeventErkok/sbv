@@ -20,7 +20,7 @@
 [GOOD] (define-fun s8 () String (_ char #x42))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Seq (SBVTuple2 (SBVTuple2 String String) (Seq Int)))) ; tracks user variable "x"
-[GOOD] (assert (forall ((seq0 Int)) (=> (and (>= seq0 0) (< seq0 (seq.len s0))) (and (= 1 (str.len (proj_1_SBVTuple2 (proj_1_SBVTuple2 (seq.nth s0 seq0))))) (= 1 (str.len (proj_2_SBVTuple2 (proj_1_SBVTuple2 (seq.nth s0 seq0)))))))))
+[GOOD] (assert (forall ((|sbv.seq0| Int)) (=> (and (>= |sbv.seq0| 0) (< |sbv.seq0| (seq.len s0))) (and (= 1 (str.len (proj_1_SBVTuple2 (proj_1_SBVTuple2 (seq.nth s0 |sbv.seq0|))))) (= 1 (str.len (proj_2_SBVTuple2 (proj_1_SBVTuple2 (seq.nth s0 |sbv.seq0|)))))))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -28,7 +28,7 @@
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s1 () Int (seq.len s0))
 [GOOD] (define-fun s3 () Bool (= s1 s2))
-[GOOD] (define-fun s5 () (SBVTuple2 (SBVTuple2 String String) (Seq Int)) (seq.nth s0 s4))
+[GOOD] (define-fun s5 () (SBVTuple2 (SBVTuple2 String String) (Seq Int)) (let ((|sbv.v| (seq.nth s0 s4))) (ite (and (= 1 (str.len (proj_1_SBVTuple2 (proj_1_SBVTuple2 |sbv.v|)))) (= 1 (str.len (proj_2_SBVTuple2 (proj_1_SBVTuple2 |sbv.v|))))) |sbv.v| (mkSBVTuple2 (mkSBVTuple2 (_ char #x00) (_ char #x00)) (proj_2_SBVTuple2 |sbv.v|)))))
 [GOOD] (define-fun s6 () (SBVTuple2 String String) (proj_1_SBVTuple2 s5))
 [GOOD] (define-fun s7 () String (proj_1_SBVTuple2 s6))
 [GOOD] (define-fun s9 () Bool (= s7 s8))

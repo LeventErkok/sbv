@@ -81,10 +81,10 @@ empty = SBV $ SVal k $ Left $ CV k $ CSet $ RegularSet Set.empty
 --
 -- Note that the universal set over a type is represented by the letter @U@.
 --
--- The universal set, and more generally the complement of a set, is not available in proofs if the
+-- The universal set, and more generally the complement of a set, cannot be sent to the solver if the
 -- elements contain characters or rationals: The solver represents these with types that have more
 -- values (strings and reals respectively), and the complement would contain those as well. Such sets
--- can still be used in concrete computations. See 'complement'.
+-- can still be used in concrete computations: Membership in @full@ is true, for instance. See 'complement'.
 full :: forall a. HasKind a => SSet a
 full = SBV $ SVal k $ Left $ CV k $ CSet $ ComplementSet Set.empty
   where k = KSet $ kindOf (Proxy @a)
@@ -111,6 +111,34 @@ singleton = (`insert` (empty :: SSet a))
 fromList :: forall a. (Ord a, SymVal a) => [a] -> SSet a
 fromList = literal . RegularSet . Set.fromList
 
+-- | Is this the constant empty set? We can compute with it at any element type: There are no elements to compare.
+isE :: (Ord a, SymVal a) => SSet a -> Bool
+isE s | Just (RegularSet rs) <- unliteral s = Set.null rs
+      | True                                = False
+
+-- | Is this the constant full set? As with 'isE', we can compute with it at any element type.
+isU :: (Ord a, SymVal a) => SSet a -> Bool
+isU s | Just (ComplementSet cs) <- unliteral s = Set.null cs
+      | True                                   = False
+
+-- | Is this set empty, if we can tell without comparing any elements?
+knownEmpty :: (Ord a, SymVal a) => SSet a -> Maybe Bool
+knownEmpty s
+  -- A constant set with elements is not empty, however its elements compare
+  | Just (RegularSet rs) <- unliteral s = Just $ Set.null rs
+  -- Neither is the full set: Every type has a value
+  | isU s                               = Just False
+  | True                                = Nothing
+
+-- | Is this set full, if we can tell without comparing any elements?
+knownFull :: (Ord a, SymVal a) => SSet a -> Maybe Bool
+knownFull s
+  -- A constant set that leaves elements out is not full, however its elements compare
+  | Just (ComplementSet cs) <- unliteral s = Just $ Set.null cs
+  -- Neither is the empty set: Every type has a value
+  | isE s                                  = Just False
+  | True                                   = Nothing
+
 -- | Complement.
 --
 -- >>> empty .== complement (full :: SSet Integer)
@@ -120,8 +148,15 @@ fromList = literal . RegularSet . Set.fromList
 --
 -- >>> prove $ \(s :: SSet Integer) -> complement (complement s) .== s
 -- Q.E.D.
+--
+-- The complement of a constant set is computed directly. For a symbolic set whose elements contain
+-- characters or rationals the complement is not supported, see 'full'.
 complement :: forall a. (Ord a, SymVal a) => SSet a -> SSet a
 complement ss
+  -- Concrete sets are fine at any type: We know exactly what is in them. (If the result is sent to the solver for
+  -- a type that it has more values of, it is rejected then.)
+  | Just (RegularSet rs)    <- unliteral ss, ok rs = literal $ ComplementSet rs
+  | Just (ComplementSet cs) <- unliteral ss, ok cs = literal $ RegularSet cs
   | any (`elem` expandKinds k) [KChar, KRational]
   = error $ unlines [ "*** Data.SBV: Set.complement is not available for the type " ++ show k
                     , "***"
@@ -132,11 +167,13 @@ complement ss
                     , "*** match isn't perfect. If you run into this issue, please comment on the"
                     , "*** above ticket for possible improvements."
                     ]
-  | eqCheckIsObjectEq ek, Just (RegularSet rs)    <- unliteral ss = literal $ ComplementSet rs
-  | eqCheckIsObjectEq ek, Just (ComplementSet cs) <- unliteral ss = literal $ RegularSet cs
-  | True                                                          = SBV $ SVal k $ Right $ cache r
+  | True
+  = SBV $ SVal k $ Right $ cache r
   where ek = kindOf (Proxy @a)
         k  = KSet ek
+
+        -- If there are no elements, then how they compare does not matter
+        ok es = Set.null es || eqCheckIsObjectEq ek
 
         r st = do svs <- sbvToSV st ss
                   newExpr st k $ SBVApp (SetOp SetComplement) [svs]
@@ -166,6 +203,12 @@ complement ss
 -- Q.E.D.
 insert :: forall a. (Ord a, SymVal a) => SBV a -> SSet a -> SSet a
 insert se ss
+  -- Case 0: Inserting into the full set does nothing, and inserting a constant into the empty set needs no comparisons
+  | isU ss
+  = ss
+  | Just e <- unliteral se, isE ss
+  = literal $ RegularSet $ Set.singleton e
+
   -- Case 1: Constant regular set, just add it:
   | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
   = literal $ RegularSet $ e `Set.insert` rs
@@ -213,6 +256,12 @@ insert se ss
 -- Q.E.D.
 delete :: forall a. (Ord a, SymVal a) => SBV a -> SSet a -> SSet a
 delete se ss
+  -- Case 0: Deleting from the empty set does nothing, and deleting a constant from the full set needs no comparisons
+  | isE ss
+  = ss
+  | Just e <- unliteral se, isU ss
+  = literal $ ComplementSet $ Set.singleton e
+
   -- Case 1: Constant regular set, just remove it:
   | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
   = literal $ RegularSet $ e `Set.delete` rs
@@ -247,6 +296,12 @@ delete se ss
 -- Q.E.D.
 member :: forall a. (Ord a, SymVal a) => SBV a -> SSet a -> SBool
 member se ss
+  -- Case 0: Nothing is in the empty set, and everything is in the full one. No need to look at the element.
+  | isE ss
+  = sFalse
+  | isU ss
+  = sTrue
+
   -- Case 1: Constant regular set, just check:
   | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
   = literal $ e `Set.member` rs
@@ -287,14 +342,12 @@ notMember se ss = sNot $ member se ss
 -- >>> prove $ \x -> null (x `delete` singleton (x :: SInteger))
 -- Q.E.D.
 --
--- >>> prove $ null (full :: SSet Integer)
--- Falsifiable
---
--- Note how we have to call `Data.SBV.prove` in the last case since dealing
--- with infinite sets requires a call to the solver and cannot be
--- constant folded.
+-- >>> null (full :: SSet Integer)
+-- False
 null :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
-null = (.== empty)
+null ss
+  | Just b <- knownEmpty ss = literal b
+  | True                    = ss .== empty
 
 -- | Synonym for 'Data.SBV.Set.null'.
 isEmpty :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
@@ -302,8 +355,8 @@ isEmpty = null
 
 -- | Is this the full set?
 --
--- >>> prove $ isFull (empty :: SSet Integer)
--- Falsifiable
+-- >>> isFull (empty :: SSet Integer)
+-- False
 --
 -- >>> prove $ \x -> isFull (observe "set" (x `delete` (full :: SSet Integer)))
 -- Falsifiable. Counterexample:
@@ -312,12 +365,10 @@ isEmpty = null
 --
 -- >>> isFull (full :: SSet Integer)
 -- True
---
--- Note how we have to call `Data.SBV.prove` in the first case since dealing
--- with infinite sets requires a call to the solver and cannot be
--- constant folded.
 isFull :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
-isFull = (.== full)
+isFull ss
+  | Just b <- knownFull ss = literal b
+  | True                   = ss .== full
 
 -- | Synonym for 'Data.SBV.Set.isFull'.
 isUniversal :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
@@ -335,6 +386,19 @@ isUniversal = isFull
 -- Q.E.D.
 isSubsetOf :: forall a. (Ord a, SymVal a) => SSet a -> SSet a -> SBool
 isSubsetOf sa sb
+  -- Case 0: The empty set is a subset of everything, and everything is a subset of the full set
+  | isE sa || isU sb
+  = sTrue
+
+  -- Case 0, the other way around: Only the empty set is a subset of the empty set, and only
+  -- the full set has the full set as a subset. We only answer if we can tell right away: Otherwise
+  -- we would have to compare sets, which is not supported at every type that subset is.
+  | isE sb, Just b <- knownEmpty sa
+  = literal b
+
+  | isU sa, Just b <- knownFull sb
+  = literal b
+
   -- Case 1: Constant regular sets, just check:
   | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ a `Set.isSubsetOf` b
@@ -378,7 +442,12 @@ isSubsetOf sa sb
 -- >>> prove $ \x (s :: SSet Integer) -> x `member` s .=> (x `delete` s) `isProperSubsetOf` s
 -- Q.E.D.
 isProperSubsetOf :: (Ord a, SymVal a) => SSet a -> SSet a -> SBool
-isProperSubsetOf a b = a `isSubsetOf` b .&& a ./= b
+isProperSubsetOf a b
+  -- If one of them is empty or full, and we can tell right away, we need not compare any elements
+  | isE b || isU a                 = sFalse
+  | isE a, Just e <- knownEmpty b  = literal $ not e
+  | isU b, Just f <- knownFull  a  = literal $ not f
+  | True                           = a `isSubsetOf` b .&& a ./= b
 
 -- | Disjoint test.
 --
@@ -403,7 +472,7 @@ isProperSubsetOf a b = a `isSubsetOf` b .&& a ./= b
 -- we have in classic logic which is also enjoyed by Haskell due to
 -- the presence of bottom!
 disjoint :: (Ord a, SymVal a) => SSet a -> SSet a -> SBool
-disjoint a b = a `intersection` b .== empty
+disjoint a b = null (a `intersection` b)
 
 -- | Union.
 --
@@ -421,6 +490,12 @@ disjoint a b = a `intersection` b .== empty
 -- Q.E.D.
 union :: forall a. (Ord a, SymVal a) => SSet a -> SSet a -> SSet a
 union sa sb
+  -- Case 0: One of them is empty or full
+  | isE sa = sb
+  | isE sb = sa
+  | isU sa = sa
+  | isU sb = sb
+
   -- Case 1: Constant regular sets, just compute
   | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.union` b
@@ -470,6 +545,12 @@ unions = foldr union empty
 -- Q.E.D.
 intersection :: forall a. (Ord a, SymVal a) => SSet a -> SSet a -> SSet a
 intersection sa sb
+  -- Case 0: One of them is empty or full
+  | isE sa = sa
+  | isE sb = sb
+  | isU sa = sb
+  | isU sb = sa
+
   -- Case 1: Constant regular sets, just compute
   | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.intersection` b
@@ -515,6 +596,12 @@ intersections = foldr intersection full
 -- Q.E.D.
 difference :: forall a. (Ord a, SymVal a) => SSet a -> SSet a -> SSet a
 difference sa sb
+  -- Case 0: One of them is empty or full
+  | isE sa = sa
+  | isE sb = sa
+  | isU sb = literal $ RegularSet Set.empty
+  | isU sa = complement sb
+
   -- Case 1: Constant regular sets, just compute
   | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.difference` b

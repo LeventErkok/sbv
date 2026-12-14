@@ -196,11 +196,18 @@ syncUpSolver st progInfo rGlobalConsts is = do
 
         mapM_ (send True) $ mergeSExpr (fst ls)
 
-        -- If we made declarations in an assertion frame, remember the assertions that came with them: The declarations
-        -- survive when that frame is popped, but the assertions do not. See 'Data.SBV.Control.pop'.
-        depth <- queryAssertionStackDepth <$> getQueryState
-        unless (depth == 0 || null (snd ls)) $
-           modifyQueryState $ \qs -> qs { queryDeclAssertions = (depth, snd ls) : queryDeclAssertions qs }
+        QueryState{queryAssertionStackDepth = depth, queryDefinitionsSent} <- getQueryState
+
+        -- Any new constraints that define a value? These are already sent as a part of the program above.
+        let newDefinitions = ["(assert " <> showText sv <> ")" | sv <- drop queryDefinitionsSent (progDefinitions progInfo)]
+
+        modifyQueryState $ \qs -> qs { queryDefinitionsSent = length (progDefinitions progInfo) }
+
+        -- If we made any of these in an assertion frame, remember the assertions: What they are about (declarations,
+        -- definitions) survives when that frame is popped, but the assertions do not. See 'Data.SBV.Control.pop'.
+        let keep = snd ls ++ newDefinitions
+        unless (depth == 0 || null keep) $
+           modifyQueryState $ \qs -> qs { queryDeclAssertions = (depth, keep) : queryDeclAssertions qs }
 
 -- | Run deferred termination and productivity checks before sending newly encountered definitions.
 verifyMeasureChecks :: SMTConfig -> State -> [(String, Bool, SMTConfig -> IO ())] -> IO ()
@@ -1929,6 +1936,10 @@ getUnsatAssumptions originals proxyMap = do
 -- finer control, as opposed to an entire set of interactions. However, different use cases might call for different scenarios.
 --
 -- Calls can be nested: The innermost value applies while the inner query runs, and the outer value is back in effect afterwards.
+--
+-- NB. The previous value is put back only if the query completes. If it raises an exception, and that exception is caught
+-- so that the enclosing query continues, then the inner value stays in effect: We cannot intercept exceptions in an
+-- arbitrary monad. The version specialized to 'IO', 'Data.SBV.Control.timeout', does not have this limitation.
 --
 -- If the solver responds within the time-out specified, then we continue as usual. However, if the backend solver times-out
 -- using this mechanism, there is no telling what the state of the solver will be. Thus, we raise an error in this case.

@@ -91,6 +91,19 @@ breaksInvariant = Program { setup         = pure ()
                           , stability     = []
                           }
 
+-- | An abort in the body of a loop that never runs. This must be provable: The abort is not reachable.
+unreachableAbort :: Program (S SInteger)
+unreachableAbort = Program { setup         = pure ()
+                           , precondition  = const sTrue
+                           , program       = While "loop" (const sTrue) Nothing (const sFalse) (Abort "never")
+                           , postcondition = const sTrue
+                           , stability     = []
+                           }
+
+-- | Same, except the loop can run: The abort is reachable, and this must fail.
+reachableAbort :: Program (S SInteger)
+reachableAbort = unreachableAbort { program = While "loop" (const sTrue) Nothing (\S{i} -> i .> 0) (Abort "reached") }
+
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.WeakestPreconditions"
@@ -98,4 +111,6 @@ tests = testGroup "Basics.WeakestPreconditions"
    , goldenString "wp_measureLexicographic"  $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} countDown
    , goldenString "wp_unreachableInnerLoop"  $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unreachableInner
    , goldenString "wp_traceBreaksInvariant"  $ show <$> traceExecution breaksInvariant (S 0 0)
+   , goldenString "wp_unreachableAbort"      $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unreachableAbort
+   , goldenString "wp_reachableAbort"        $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} reachableAbort
    ]

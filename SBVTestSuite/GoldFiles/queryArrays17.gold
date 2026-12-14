@@ -20,7 +20,7 @@
 [GOOD] ; --- literal constants ---
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Array (SBVTuple2 String Real) (SBVTuple2 Real String))) ; tracks user variable "x"
-[GOOD] (assert (forall ((array0 (SBVTuple2 String Real))) (and (sbv.rat.isRational (proj_1_SBVTuple2 (select s0 array0))) (= 1 (str.len (proj_2_SBVTuple2 (select s0 array0)))))))
+[GOOD] (assert (forall ((|sbv.array0| (SBVTuple2 String Real))) (and (sbv.rat.isRational (proj_1_SBVTuple2 (select s0 |sbv.array0|))) (= 1 (str.len (proj_2_SBVTuple2 (select s0 |sbv.array0|)))))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

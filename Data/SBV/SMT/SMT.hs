@@ -74,7 +74,7 @@ import Text.Read (readMaybe)
 
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data
-import Data.SBV.Core.Symbolic (SMTEngine, State(..), mustIgnoreVar)
+import Data.SBV.Core.Symbolic (SMTEngine, State(..), mustIgnoreVar, ProgInfo(..))
 import Data.SBV.Core.Concrete (showCV)
 import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero)
 
@@ -1047,6 +1047,9 @@ runSolver cfg ctx execPath opts pgm continuation
                              -- Now dump the program!
                              mapM_ (sendAndGetSuccess Nothing) (mergeSExpr (T.lines pgm))
 
+                             -- The program we just sent accounts for everything we know of so far
+                             pInfo <- readIORef (rProgInfo ctx)
+
                              -- Prepare the query context and ship it off
                              let qs = QueryState { queryAsk                 = ask
                                                  , querySend                = send
@@ -1056,6 +1059,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                                  , queryTimeOutValue        = Nothing
                                                  , queryAssertionStackDepth = 0
                                                  , queryDeclAssertions      = []
+                                                 , queryDefinitionsSent     = length (progDefinitions pInfo)
                                                  }
                                  qsp = rQueryState ctx
 

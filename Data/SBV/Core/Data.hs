@@ -53,7 +53,7 @@ module Data.SBV.Core.Data
  , Op(..), PBOp(..), FPOp(..), StrOp(..), RegExOp(..), SeqOp(..), RegExp(..), NamedSymVar(..), OvOp(..), getTableIndex
  , SBVPgm(..), Symbolic, runSymbolic, State, SInfo(..), getSInfo, getPathCondition
  , inSMTMode, SBVRunMode(..), Kind(..), Outputtable(..), Result(..)
- , SolverContext(..), internalConstraint, isCodeGenMode
+ , SolverContext(..), internalConstraint, definingConstraint, isCodeGenMode
  , SBVType(..), newUninterpreted
  , Quantifier(..), needsExistentials
  , SMTLibPgm(..), SMTLibVersion(..), smtLibVersionExtension

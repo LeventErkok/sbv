@@ -68,8 +68,8 @@
 [GOOD] ; --- literal constants ---
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () ADT) ; tracks user variable "a"
-[GOOD] (assert (and (= 1 (str.len (getKChar_1 s0)))
-                    (sbv.rat.isRational (getKRational_1 s0))
+[GOOD] (assert (and (=> (= s0 ((as KChar ADT) (getKChar_1 s0))) (= 1 (str.len (getKChar_1 s0))))
+                    (=> (= s0 ((as KRational ADT) (getKRational_1 s0))) (sbv.rat.isRational (getKRational_1 s0)))
                ))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
@@ -86,11 +86,11 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (AMaybe (Just (mkSBVTuple3 4.0
+[RECV] ((s0 (AMaybe (Just (mkSBVTuple3 3.0
                                   (_ +zero 8 24)
-                                  (mkSBVTuple2 (Left 2) (seq.unit true)))))))
+                                  (mkSBVTuple2 (Left 2) (seq.unit false)))))))
 
-getValue: AMaybe (Just (4.0,0.0,(Left 2,[True])))
+getValue: AMaybe (Just (3.0,0.0,(Left 2,[False])))
 DONE
 *** Solver   : Z3
 *** Exit code: ExitSuccess
