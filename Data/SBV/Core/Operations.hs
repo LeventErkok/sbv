@@ -717,10 +717,7 @@ cCompare k op x y =
         -- are floats (see 'eqCheckIsObjectEq'), and not if there are arrays or sets, since the same array or set
         -- can have different representations.
         structural :: Kind -> Bool
-        structural ek = eqCheckIsObjectEq ek && not (any nested (expandKinds ek))
-          where nested KArray{} = True
-                nested KSet{}   = True
-                nested _        = False
+        structural ek = eqCheckIsObjectEq ek && not (containsArrayOrSet ek)
 
 -- | Equality. This is SMT object equality.
 svEqual :: SVal -> SVal -> SVal

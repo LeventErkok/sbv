@@ -65,17 +65,14 @@
            (KRational (getKRational_1 Real))
            (KArray (getKArray_1 (Array Int Bool)))
        ))
+[GOOD] (define-fun-rec |sbv.valid.A3.ADT0.| ((|sbv.value| ADT)) Bool (and (ite (= |sbv.value| ((as APair ADT) (getAPair_1 |sbv.value|) (getAPair_2 |sbv.value|))) (and (|sbv.valid.A3.ADT0.| (getAPair_1 |sbv.value|)) (|sbv.valid.A3.ADT0.| (getAPair_2 |sbv.value|))) true) (ite (= |sbv.value| ((as KChar ADT) (getKChar_1 |sbv.value|))) (= 1 (str.len (getKChar_1 |sbv.value|))) true) (ite (= |sbv.value| ((as KRational ADT) (getKRational_1 |sbv.value|))) (sbv.rat.isRational (getKRational_1 |sbv.value|)) true)))
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s4 () (_ FloatingPoint  8 24) (fp #b0 #b10000001 #b00000000000000000000000))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () ADT) ; tracks user variable "a"
-[GOOD] (assert (and (=> (= s0 ((as KChar ADT) (getKChar_1 s0))) (= 1 (str.len (getKChar_1 s0))))
-                    (=> (= s0 ((as KRational ADT) (getKRational_1 s0))) (sbv.rat.isRational (getKRational_1 s0)))
-               ))
+[GOOD] (assert (|sbv.valid.A3.ADT0.| s0))
 [GOOD] (declare-fun s1 () ADT) ; tracks user variable "b"
-[GOOD] (assert (and (=> (= s1 ((as KChar ADT) (getKChar_1 s1))) (= 1 (str.len (getKChar_1 s1))))
-                    (=> (= s1 ((as KRational ADT) (getKRational_1 s1))) (sbv.rat.isRational (getKRational_1 s1)))
-               ))
+[GOOD] (assert (|sbv.valid.A3.ADT0.| s1))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

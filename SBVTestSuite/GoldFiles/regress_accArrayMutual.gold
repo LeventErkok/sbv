@@ -1,2 +1,4 @@
-RESULT:
-(Unsatisfiable,Unsatisfiable)
+REJECTED:
+
+*** Data.SBV: Unsupported: Inner Bool is a growing recursive type with restricted fields.
+*** Checking its values would require infinitely many validity predicates.

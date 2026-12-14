@@ -42,7 +42,7 @@ module Data.SBV.Internals (
   , ProvableM(), SatisfiableM(), UICodeKind(..)
 
   -- * Kind traversal and ADT registration metadata
-  , expandKinds, substituteADTVars, withADTDependencies, adtKindDependencies
+  , expandKinds, substituteADTVars, withADTDependencies, adtKindDependencies, needsValidity
 
   -- * Compilation to C, extras
   , compileToC', compileToCLib'
@@ -85,7 +85,7 @@ import Control.Monad.IO.Class (MonadIO)
 
 import Data.SBV.Core.Data hiding (Forall(..), Exists(..), ForallN(..), ExistsN(..), ExistsUnique(..), Skolemize(..), QNot(..))
 
-import Data.SBV.Core.Kind       (BVIsNonZero, ValidFloat, expandKinds, substituteADTVars, withADTDependencies, adtKindDependencies)
+import Data.SBV.Core.Kind       (BVIsNonZero, ValidFloat, expandKinds, substituteADTVars, withADTDependencies, adtKindDependencies, needsValidity)
 import Data.SBV.Core.Model      (genLiteral, genFromCV, genMkSymVar, liftQRem, liftDMod)
 import Data.SBV.Core.Symbolic   (IStage(..), QueryContext(..), MonadQuery, addSValOptGoal, registerKind, VarContext(..), svToSV, mkNewState, UICodeKind(..), UIName(..))
 

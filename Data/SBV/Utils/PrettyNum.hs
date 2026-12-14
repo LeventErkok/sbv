@@ -37,7 +37,7 @@ import Numeric (showIntAtBase, showHex, readInt, floatToDigits)
 import qualified Numeric as N (showHFloat)
 
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (smtType, showBaseKind, expandKinds)
+import Data.SBV.Core.Kind (smtType, showBaseKind, containsCharOrRational)
 import Data.SBV.Core.Concrete (canonicalSetElements, setNonElements)
 
 import Data.SBV.Core.AlgReals    (algRealToSMTLib2)
@@ -458,7 +458,7 @@ cvToSMTLib x
                        KSet ek -> ek
                        _       -> error $ "SBV.cvToSMTLib: Impossible case (smtLibSet), received kind: " ++ show k
 
-                noComplement = any (`elem` expandKinds k) [KChar, KRational]
+                noComplement = containsCharOrRational ke
 
                 start def = "((as const " <> smtType k <> ") " <> def <> ")"
 

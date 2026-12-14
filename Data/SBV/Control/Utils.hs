@@ -66,7 +66,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , HasKind(..), mkConstCV, CVal(..), SMTResult(..)
                               , NamedSymVar, SMTConfig(..), SMTModel(..)
                               , QueryState(..), SVal(..), cache
-                              , newExpr, SBVExpr(..), Op(..), FPOp(..), SBV(..)
+                              , newExpr, SBVExpr(..), Op(..), SBV(..)
                               , SolverContext(..), SBool, Objective(..), SolverCapabilities(..), capabilities
                               , Result(..), SMTProblem(..), trueSV, SymVal(..), SBVPgm(..), SMTSolver(..), SBVRunMode(..)
                               , SBVType(..), forceSVArg, (.=>)
@@ -87,9 +87,9 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
 
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
-import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, expandKinds, isSomeKindOfFloat, substituteADTVars)
+import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, substituteADTVars)
 import Data.SBV.Core.Concrete    (setNonElements)
-import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual)
+import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqual)
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
@@ -277,9 +277,12 @@ modifyQueryState f = do state <- queryState
 -- | Generalization of 'Data.SBV.Control.inNewContext'
 inNewContext :: (MonadIO m, MonadQuery m) => (State -> IO a) -> m a
 inNewContext act = do st@State{rconstMap, rProgInfo} <- queryState
+                      previous <- io $ progValidity <$> readIORef rProgInfo
                       (is, r)  <- io $ withNewIncState st act
                       progInfo <- io $ readIORef rProgInfo
-                      syncUpSolver st progInfo rconstMap is
+                      -- Predicate definitions survive pop and resetAssertions, like the sorts.
+                      let new = progValidity progInfo `Map.difference` previous
+                      syncUpSolver st progInfo{progValidity = new} rconstMap is
                       pure r
 
 -- | Generalization of 'Data.SBV.Control.freshVar_'
@@ -1006,8 +1009,11 @@ recoverKindedValue si k e =
                   | EReal i        <- e   -> Just $ CV KReal (CAlgReal i)
                   | True                  -> interpretInterval e
 
+      -- Instantiate fields for decoding only. The model value may be sent back
+      -- to the solver by allSat, where registration needs the original schema
+      -- and its dependencies.
       KADT nm dict def                    -> let k' = KADT nm dict [(c, map (substituteADTVars nm dict) ks) | (c, ks) <- def]
-                                             in Just $ CV k' $ CADT $ interpretADT k' e
+                                             in Just $ CV k $ CADT $ interpretADT k' e
 
       KFloat      | ENum (i, _, _) <- e   -> Just $ mkConstCV k i
                   | EFloat i       <- e   -> Just $ CV KFloat (CFloat i)
@@ -1592,6 +1598,16 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                              Nothing -> pure ()
                              Just m  -> io $ putStrLn m
 
+         -- Both enumeration algorithms must block a model by object equality,
+         -- even when the floats distinguishing two models are inside another ADT.
+         modelConstraint :: Bool -> SVal -> CV -> SVal
+         modelConstraint reject sv cv
+           | containsFloats k = let same = sv `svStrongEqual` val in if reject then svNot same else same
+           | reject           = sv `svNotEqual` val
+           | True             = sv `svEqual` val
+           where k   = kindOf sv
+                 val = SVal k (Left cv)
+
          fastAllSat :: S.Seq NamedSymVar -> S.Seq (SVal, NamedSymVar) -> S.Seq (SVal, NamedSymVar) -> SMTConfig -> AllSatResult -> m AllSatResult
          fastAllSat allInputs extractVars vars cfg start = do
                 result <- io $ newIORef (0, start, False, Nothing)
@@ -1679,22 +1695,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                                            _               -> error $ "Data.SBV: Cannot uniquely determine " ++ show nm ++ " in " ++ show assocs
 
                                                        cstr :: Bool -> (SVal, CV) -> m ()
-                                                       cstr shouldReject (sv, cv) = constrain (SBV $ mkEq (kindOf sv) sv (SVal (kindOf sv) (Left cv)) :: SBool)
-                                                         where mkEq :: Kind -> SVal -> SVal -> SVal
-                                                               mkEq k a b
-                                                                | any isSomeKindOfFloat (expandKinds k)
-                                                                = if shouldReject
-                                                                     then svNot  (a `fpEq` b)
-                                                                     else         a `fpEq` b
-                                                                | True
-                                                                = if shouldReject
-                                                                     then a `svNotEqual` b
-                                                                     else a `svEqual`    b
-
-                                                               fpEq a b = SVal KBool $ Right $ cache r
-                                                                   where r st = do sva <- svToSV st a
-                                                                                   svb <- svToSV st b
-                                                                                   newExpr st KBool (SBVApp (IEEEFP FP_ObjEqual) [sva, svb])
+                                                       cstr shouldReject (sv, cv) = constrain (SBV (modelConstraint shouldReject sv cv) :: SBool)
 
                                                        reject, accept :: (SVal, NamedSymVar) -> m ()
                                                        reject = cstr True  . findVal
@@ -1784,20 +1785,8 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                      where r st = newExpr st k (SBVApp (Uninterpreted (T.pack nm)) [])
 
                                            -- For each interpreted variable, figure out the model equivalence
-                                           -- NB. When the kind is floating, we *have* to be careful, since +/- zero, and NaN's
-                                           -- and equality don't get along!
                                            interpretedEqs :: [SVal]
-                                           interpretedEqs = [mkNotEq (kindOf sv) sv (SVal (kindOf sv) (Left cv)) | (sv, cv) <- interpretedRegUiSVs <> F.toList interpreteds]
-                                              where mkNotEq k a b
-                                                     | isDouble k || isFloat k || isFP k
-                                                     = svNot (a `fpEq` b)
-                                                     | True
-                                                     = a `svNotEqual` b
-
-                                                    fpEq a b = SVal KBool $ Right $ cache r
-                                                        where r st = do sva <- svToSV st a
-                                                                        svb <- svToSV st b
-                                                                        newExpr st KBool (SBVApp (IEEEFP FP_ObjEqual) [sva, svb])
+                                           interpretedEqs = [modelConstraint True sv cv | (sv, cv) <- interpretedRegUiSVs <> F.toList interpreteds]
 
                                            -- For each uninterpreted constant, use equivalence class
                                            uninterpretedEqs :: [SVal]

@@ -210,7 +210,7 @@ complement ss
   -- a type that it has more values of, it is rejected then.)
   | Just (RegularSet rs)    <- unliteral ss, ok rs = literal $ ComplementSet rs
   | Just (ComplementSet cs) <- unliteral ss, ok cs = literal $ RegularSet cs
-  | any (`elem` expandKinds k) [KChar, KRational]
+  | containsCharOrRational ek
   = error $ unlines [ "*** Data.SBV: Set.complement is not available for the type " ++ show k
                     , "***"
                     , "*** See: https://github.com/LeventErkok/sbv/issues/601 for a discussion"

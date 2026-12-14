@@ -1210,6 +1210,23 @@ to perform TP based proofs on. These can be accessed using the 'Data.SBV.TP.indu
 The argument to @mkSymbolic@ is typically a list of types. The requirement is that if the types you pass on
 are mutually recursively defined, you should give them as a list. Otherwise, you can give them all together,
 or one at a time.
+
+For @data Tree a = Leaf a | Fork (Tree a) (Tree a)@, the solver represents the
+leaves of @Tree Char@ by strings. SBV generates a recursive predicate requiring
+each leaf to contain exactly one character. It also checks rational fields
+and sets of floating-point values. @Tree Integer@ and @Tree String@ need no
+predicate. Only fields that can actually store restricted values count.
+
+These predicates can make queries much slower or cause timeouts, including
+satisfiable queries on cvc5. Lists of children and rational fields introduce
+quantifiers inside the recursive definition. Some solvers also require an
+explicit base constructor for recursion through a list.
+
+SBV rejects a growing recursive type at registration if it needs such a
+predicate. For example, @data Keep a = More (Keep (a, a)) a | End@ would
+require infinitely many predicates at @Keep Char@. @Keep Integer@ works,
+as does @Loop Char@ for @data Loop a = Step (Loop (a, a)) Integer | Done@,
+since the latter never stores its parameter.
 -}
 
 {- $cardIntro

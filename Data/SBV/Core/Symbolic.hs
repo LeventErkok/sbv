@@ -94,7 +94,7 @@ import qualified Data.IORef                  as R    (modifyIORef')
 import qualified Data.Generics               as G    (Data(..))
 import qualified Data.Generics.Uniplate.Data as G
 import qualified Data.IntMap.Strict          as IMap (IntMap, empty, lookup, insertWith)
-import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet, member, null, keys, elems)
+import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet, member, null, keys, elems, union)
 import qualified Data.Set                    as Set  (Set, empty, toList, toAscList, insert, member, notMember, null, fromList)
 import qualified Data.Foldable               as F    (toList)
 import qualified Data.Sequence               as S    (Seq, empty, (|>), lookup, elemIndexL)
@@ -890,12 +890,13 @@ instance NFData ResultInp where
 data ProgInfo = ProgInfo { hasQuants         :: !Bool
                          , progSpecialRels   :: ![SpecialRelOp]
                          , progTransClosures :: ![(String, String)]
+                         , progValidity      :: !(Map.Map Kind ([Kind], [Kind])) -- ^ Recursive ADT predicates, see 'validityInstances'.
                          , progDefinitions   :: ![SV]     -- ^ Constraints that define values, see 'definingConstraint'. In the order they were made.
                          }
                          deriving G.Data
 
 instance NFData ProgInfo where
-   rnf (ProgInfo a b c d) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d
+   rnf (ProgInfo a b c d e) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e
 
 deriving instance G.Data CallStack
 deriving instance G.Data SrcLoc
@@ -1612,7 +1613,18 @@ newSV st k = do ctr <- incrementInternalCounter st
 -- logic by calling 'Data.SBV.setLogic' appropriately, so it seems safe to just
 -- allow for this.
 registerKind :: State -> Kind -> IO ()
-registerKind st k
+registerKind st k = do
+   let env = adtDefinitions k
+       preds = validityInstances env k
+   -- Sorts are registered once per name. Predicates are per concrete
+   -- instance, including those first used in a lambda or a later query.
+   unless (null env || Map.null preds) $
+      R.modifyIORef' (rProgInfo (getRootState st)) $ \p -> p {progValidity = Map.union (progValidity p) preds}
+   registerKindIn env st k
+
+-- | Retain the enclosing declarations while registering fields containing ADT references.
+registerKindIn :: [Kind] -> State -> Kind -> IO ()
+registerKindIn env st k
   | KADT sortName _ _ <- k, isReserved sortName
   = error $ "SBV: " ++ show sortName ++ " is a reserved sort; please use a different name."
   | True
@@ -1662,11 +1674,11 @@ registerKind st k
          KChar     {}    -> pure ()
          KString   {}    -> pure ()
 
-         KApp _ ks       -> mapM_ (registerKind st) ks
-         KADT _ pks cks  -> mapM_ (registerKind st) (map snd pks ++ concatMap snd cks ++ adtKindDependencies k)
-         KList     ek    -> registerKind st ek
+         KApp _ ks       -> mapM_ register ks
+         KADT _ pks cks  -> mapM_ register (map snd pks ++ concatMap snd cks ++ adtKindDependencies k)
+         KList     ek    -> register ek
          KSet      ek
-           | containsFloatsDeep ek && not (isSomeKindOfFloat ek)
+           | containsFloatsIn env ek && not (isSomeKindOfFloat ek)
            -> error $ unlines [ ""
                               , "*** Data.SBV: Unsupported: A set whose elements have floats inside them: " ++ show k
                               , "***"
@@ -1677,9 +1689,10 @@ registerKind st k
                               , "*** Please report this as a feature request."
                               ]
            | True
-           -> registerKind st ek
-         KTuple    eks   -> mapM_ (registerKind st) eks
-         KArray    k1 k2 -> mapM_ (registerKind st) [k1, k2]
+           -> register ek
+         KTuple    eks   -> mapM_ register eks
+         KArray    k1 k2 -> mapM_ register [k1, k2]
+  where register = registerKindIn env st
 
 -- | Register a new label with the system, making sure they are unique and have no '|'s in them
 registerLabel :: String -> State -> String -> IO ()
@@ -1986,6 +1999,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      progInfo           <- newIORef ProgInfo { hasQuants         = False
                                              , progSpecialRels   = []
                                              , progTransClosures = []
+                                             , progValidity      = Map.empty
                                              , progDefinitions   = []
                                              }
      rm                 <- newIORef currentRunMode

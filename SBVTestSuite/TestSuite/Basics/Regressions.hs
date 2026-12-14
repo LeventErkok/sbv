@@ -25,7 +25,8 @@ module TestSuite.Basics.Regressions(tests) where
 import Utils.SBVTestFramework
 
 import Data.SBV.Control
-import Data.SBV.Internals (showTDiff)
+import Data.SBV.Internals (needsValidity, showTDiff)
+import Data.Proxy (Proxy(..))
 import Data.SBV.Tools.BVOptimize (maxBV)
 
 import qualified Data.SBV.Char   as C
@@ -39,7 +40,7 @@ import Data.SBV.Tuple ((^.), _1)
 import Control.Monad.Except (catchError)
 
 import Control.Exception (try, evaluate, SomeException)
-import Data.List         (isPrefixOf)
+import Data.List         (isInfixOf, isPrefixOf)
 import System.FilePath   ((</>))
 import System.IO.Temp    (withSystemTempDirectory)
 
@@ -80,6 +81,29 @@ data Tr = TrF Tr Tr | TrL Char
 
 mkSymbolic [''Tr]
 
+-- Recursive restrictions, including mutual recursion and recursion through a list.
+data Branch a = Tip a | Split (Branch a) (Branch a)
+data Grove = Grove Char [Grove] | Bare
+data Rose = Rose Char [Rose]
+data EvenTree = EvenLeaf Char | EvenNode OddTree
+data OddTree = OddNode EvenTree | OddLeaf
+
+mkSymbolic [''Branch, ''Grove, ''Rose, ''EvenTree, ''OddTree]
+
+-- A constructor must reconstruct its argument from the checked fields.
+badTr :: SBV Tr -> SBool
+badTr x = isTrF x .&& x ./= sTrF (getTrF_1 x) (getTrF_2 x)
+
+-- An unknown answer (including a timeout) must not count as a proof.
+checkUnsat :: SMTConfig -> Symbolic SBool -> Assertion
+checkUnsat cfg prop = do
+   r <- runSMTWith cfg $ do
+           setTimeOut 5000
+           prop >>= constrain
+           query checkSat
+   r `showsAs` "Unsat"
+
+
 -- | A recursive type that uses itself at a larger type each time, so no instance of it ever repeats
 data Grow a = Grow (Grow (a, a)) Integer | Stop Char
 
@@ -94,8 +118,7 @@ type St a  = Stable a Bool
 type St9 a = St (St (St (St (St (St (St (St (St a))))))))
 
 -- | Two types that are recursive with each other, where only the second one grows: The way back to the first is at a fixed type.
--- The first one nested in itself nine deep. The second one has the constructor that grows first, so making a value of it
--- has to run into the limit before it gets to the one that ends.
+-- Even a deeply nested use of the first must be rejected because it reaches the second.
 data Outer a = OutEnd Char a | OutStep a (Inner a)
 data Inner b = InStep (Inner (b, b)) | InEnd Char b | Back (Outer Bool)
 
@@ -109,6 +132,37 @@ data BoxF = BoxF NumF  | NoBoxF deriving (Eq, Ord)
 
 mkSymbolic [''NumF]
 mkSymbolic [''BoxF]
+
+-- The parameter of Loop is passed around forever, but never stored. Keep stores it.
+data Loop a = Step (Loop (a, a)) Integer | Done
+data Keep a = More (Keep (a, a)) a | KeepEnd
+data Nest a = Again (Nest (a, a)) | Only a
+newtype Pass a = Pass (Loop a)
+newtype Store a = Store (Keep a)
+
+mkSymbolic [''Loop, ''Keep, ''Nest, ''Pass, ''Store]
+
+newtype Letter = Letter Char deriving (Eq, Ord)
+newtype Packet = Packet Letter deriving (Eq, Ord)
+newtype Fraction = Fraction Rational
+newtype Invoice = Invoice Fraction
+newtype FloatBag = FloatBag (RCSet Float)
+newtype Collection = Collection FloatBag
+data Mixed a = Mixed (Wrap Integer) (Wrap (Wrap a)) | Missing
+
+mkSymbolic [''Letter, ''Packet, ''Fraction, ''Invoice, ''FloatBag, ''Collection, ''Mixed]
+
+-- Look for an invalid value by reconstructing it using a checked accessor.
+badPacket :: SBV Packet -> SBool
+badPacket x = x ./= sPacket (getPacket_1 x)
+
+-- Test the diagnostic, without depending on the printed model or the call stack.
+rejects :: String -> IO a -> Assertion
+rejects msg act = do
+   res <- try act
+   case res of
+     Left (e :: SomeException) -> (msg `isInfixOf` show e) @? show e
+     Right _                   -> assertFailure $ "Expected rejection: " ++ msg
 
 -- | Run a computation, the gold file shows what it produced, or how it was rejected.
 run :: TestName -> IO String -> TestTree
@@ -153,6 +207,143 @@ tests = testGroup "Basics.Regressions"
 
      -- A set whose elements contain a character
    , run "regress_setTupleChar"   $ show <$> satWith   z3 (\(s :: SSet (Char, Bool)) x -> x `S.member` s)
+
+   , testGroup "regress_stored"
+       [ testCase (show k) $ needsValidity k == expected @? show k
+       | (k, expected) <- [ (kindOf (Proxy @(Loop Char)),        False)
+                          , (kindOf (Proxy @(Pass Char)),        False)
+                          , (kindOf (Proxy @(Keep Char)),        True)
+                          , (kindOf (Proxy @(Store Char)),       True)
+                          , (kindOf (Proxy @(Keep Integer)),     False)
+                          , (kindOf (Proxy @(Wrap9 Char)),       True)
+                          , (kindOf (Proxy @(Stable Int8 Bool)), True)
+                          , (kindOf (Proxy @(Grow Bool)),        True)
+                          , (kindOf (Proxy @(Outer Bool)),       True)
+                          , (kindOf (Proxy @(Inner Bool)),       True)
+                          , (kindOf (Proxy @(Mixed Char)),       True)
+                          , (kindOf (Proxy @(Mixed String)),     False)
+                          , (kindOf (Proxy @Packet),             True)
+                          , (kindOf (Proxy @Collection),         True)
+                          , (kindOf (Proxy @BoxF),               False)
+                          , (kindOf (Proxy @Invoice),            True)
+                          , (KArray KChar KBool,                 False)
+                          , (KArray KBool KChar,                 True)
+                          ]]
+   , testGroup "regress_recursiveValidity"
+       [ testCase "tree" $ checkUnsat z3 $ badTr <$> free_
+       , testCase "treeCVC5" $ checkUnsat cvc5 $ badTr <$> free_
+       , testCase "valid" $ assertIsSat $ \x -> x .== sTrF (sTrL (literal 'a')) (sTrL (literal 'b'))
+       , testCase "mutual" $ checkUnsat z3 $ do
+            x <- free_
+            pure $ isOddNode x .&& x ./= sOddNode (getOddNode_1 x)
+       , testCase "container" $ checkUnsat z3 $ do
+            x <- free_
+            pure $ isGrove x .&& x ./= sGrove (getGrove_1 x) (getGrove_2 x)
+         -- Z3 and cvc5 reject this datatype itself as not well-founded.
+       , testCase "rose" $ do
+            smt <- generateSMTBenchmarkSat (\(x :: SBV Rose) -> x .== x)
+            assert $ "(define-fun-rec |sbv.valid." `isInfixOf` smt && "(seq.nth (getRose_2 " `isInfixOf` smt
+       , testCase "function" $ checkUnsat z3 $ do
+            i :: SInteger <- free_
+            pure $ badTr (uninterpret "tree" i)
+       , testCase "accessor" $ checkUnsat z3 $ pure $ badTr (M.fromJust M.sNothing)
+       , testCase "index" $ checkUnsat z3 $ pure $ badTr (L.elemAt (literal []) 0)
+       , testCase "query" $ do
+            r <- runSMTWith z3 $ do
+                    setTimeOut 5000
+                    query $ do
+                      constrain $ quantifiedBool $ \(Exists x) -> badTr x
+                      checkSat
+            r `showsAs` "Unsat"
+       , testCase "instances" $ do
+            r <- runSMTWith z3 $ do
+                    setTimeOut 5000
+                    x :: SBV (Branch String) <- free_
+                    constrain $ x .== sTip (literal "abc")
+                    query $ do
+                      a <- checkSat
+                      push 1
+                      y :: SBV (Branch Char) <- freshVar_
+                      let bad = isSplit y .&& y ./= sSplit (getSplit_1 y) (getSplit_2 y)
+                      constrain bad
+                      b <- checkSat
+                      pop 1
+                      constrain bad
+                      c <- checkSat
+                      resetAssertions
+                      constrain bad
+                      d <- checkSat
+                      pure (a, b, c, d)
+            r `showsAs` "(Sat,Unsat,Unsat,Unsat)"
+       , testCase "rational" $ do
+            smt <- generateSMTBenchmarkSat (\(x :: SBV (Branch Rational)) -> x .== x)
+            assert $ "(define-fun-rec |sbv.valid." `isInfixOf` smt && "(sbv.rat.isRational (getTip_1 " `isInfixOf` smt
+       , testCase "floatSet" $ checkUnsat z3 $ do
+            x :: SBV (Branch (RCSet Float)) <- free_
+            pure $ isSplit x .&& x ./== sSplit (getSplit_1 x) (getSplit_2 x)
+       , testCase "unrestricted" $ do
+            smt <- generateSMTBenchmarkSat (\(x :: SBV (Branch Integer, Loop Char, Keep Integer)) -> x .== x)
+            assert $ not $ "sbv.valid." `isInfixOf` smt
+       , testCase "nestedGrowingFallback" $ checkUnsat z3 $ do
+            a :: SArray Integer (Char, Nest (Nest Bool)) <- free_
+            pure $ readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0
+       , testCase "sameSort" $ do
+            smt <- generateSMTBenchmarkSat (\(x :: SBV (Branch (Char, String), Branch (String, Char))) -> x .== x)
+            assert $ length (filter ("(define-fun-rec |sbv.valid." `isPrefixOf`) (lines smt)) == 2
+       , testCase "growing" $ rejects "growing" $ runSMTWith z3 $ registerType (Proxy @(Keep Char))
+       , testCase "growingField" $ rejects "growing" $ runSMTWith z3 $ registerType (Proxy @(Store Char))
+       ]
+   , testCase "regress_missingADT" $ rejects "MissingADT" $ evaluate $ needsValidity (KApp "MissingADT" [])
+   , testCase "regress_storedSetParameter" $ do
+         let bag k = KADT "Bag" [("a", k)] [("Bag", [KSet (KVar "a")])]
+         assert $ map (needsValidity . bag) [KFloat, KBool, KChar, KString] == [True, False, True, False]
+   , testCase "regress_boxEq" $ rejects "Unsupported complicated comparison" $
+         proveWith z3 $ \x -> x .== 0 .=> sBoxF (sNumF x) .== sBoxF (sNumF (-0))
+   , testCase "regress_boxElem" $ rejects "Unsupported complicated comparison" $
+         proveWith z3 $ \x -> x .== 0 .=> sBoxF (sNumF x) `L.elem` L.singleton (sBoxF (sNumF (-0)))
+   , testCase "regress_boxAllSat" $ do
+         let choices x = sOr [x .=== sBoxF (sNumF v) | v <- [0, -0, nan]]
+         fast <- numberOfModels choices
+         slow <- numberOfModels $ \x -> choices x .&& quantifiedBool (\(Exists (i :: SInteger)) -> i .== 0)
+         (fast, slow) `showsAs` "(3,3)"
+   , testCase "regress_packetFull" $ rejects "The universal set" $
+         satWith z3 $ \(s :: SSet Packet) -> s .== S.full
+   , testCase "regress_packetComplement" $ rejects "Set.complement is not available" $
+         satWith z3 $ \(s :: SSet Packet) -> S.complement s .== S.empty
+   , testCase "regress_packet" $ do
+         assert $ not <$> isSatisfiableWith z3   badPacket
+         assert $ not <$> isSatisfiableWith cvc5 badPacket
+         assertIsSat $ \x -> x .== sPacket (sLetter (literal 'z'))
+   , testCase "regress_packetMixed" $ do
+         let bad (x :: SBV (Mixed Char)) = isMixed x .&& x ./= sMixed (getMixed_1 x) (getMixed_2 x)
+         assert $ not <$> isSatisfiableWith z3   bad
+         assert $ not <$> isSatisfiableWith cvc5 bad
+         assertIsSat   $ \(x :: SBV (Mixed Char)) -> isMissing x
+         assertIsSat   $ \(x :: SBV (Mixed String)) -> x .== sMixed (sWrap 1 9) (sWrap (sWrap "abc" 0) 0)
+   , testCase "regress_packetList" $
+         assertIsntSat $ \xs -> L.length xs .== 1 .&& xs ./= L.singleton (sPacket (getPacket_1 (L.elemAt xs 0)))
+   , testCase "regress_packetArray" $
+         assertIsntSat $ \(a :: SArray Integer Packet) -> badPacket (readArray a 0)
+   , testCase "regress_packetSet" $
+         assertIsntSat $ \(s :: SSet Packet) -> s ./= S.empty .&& quantifiedBool (\(Forall x) -> x `S.notMember` s)
+   , testCase "regress_packetQuery" $ do
+         r <- runSMTWith z3 $ query $ do
+                 constrain $ quantifiedBool $ \(Exists x) -> badPacket x
+                 checkSat
+         r `showsAs` "Unsat"
+   , testCase "regress_packetAccessor" $
+         assertIsntSat $ badPacket $ M.fromJust M.sNothing
+   , testCase "regress_packetIndex" $
+         assertIsntSat $ badPacket $ L.elemAt (literal []) 0
+   , testCase "regress_packetUF" $
+         assertIsntSat $ \(i :: SInteger) -> badPacket (uninterpret "packet" i)
+   , testCase "regress_loopArray" $
+         assertIsntSat $ \(a :: SArray Integer (Char, Loop Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0
+   , testCase "regress_nestedFloatSet" $
+         assertIsntSat $ \x -> x ./== sCollection (getCollection_1 x)
+   , testCase "regress_nestedRational" $ do
+         smt <- generateSMTBenchmarkSat (\(x :: SBV Invoice) -> x .== x)
+         assert $ "(sbv.rat.isRational (getFraction_1 (getInvoice_1 " `isInfixOf` smt
 
      -- Indexing a string out of bounds is some character, which has a non-negative code
    , run "regress_strAtBounds"    $ show <$> satWith   z3 (\(s :: SString) -> s .== "" .&& C.ord (s `L.elemAt` 0) .< 0)
@@ -267,9 +458,9 @@ tests = testGroup "Basics.Regressions"
    , run "regress_accArrayStable" $ do r1 <- satWith z3   (\(a :: SArray Integer (St9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
                                        r2 <- satWith cvc5 (\(a :: SArray Integer (St9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
                                        pure $ show (r1, r2)
-   , run "regress_accArrayMutual" $ do r1 <- satWith z3   (\(a :: SArray Integer (Outer9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
-                                       r2 <- satWith z3   (\(a :: SArray Integer (Inner Bool))  -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
-                                       pure $ show (r1, r2)
+   , run "regress_accArrayMutual" $ show <$> satWith z3 (\(a :: SArray Integer (Outer9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+   , testCase "regress_accArrayInner" $ rejects "growing" $
+         satWith z3 (\(a :: SArray Integer (Inner Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
    , run "regress_accArrayRec"    $ do r1 <- satWith z3   (\(a :: SArray Integer Tr) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
                                        r2 <- satWith z3   (\(i :: SInteger) -> let t = readArray (M.fromJust (M.sNothing :: SMaybe (ArrayModel Integer Tr))) i
                                                                                in isTrL t .&& C.ord (getTrL_1 t) .< 0)

@@ -39,6 +39,17 @@
         does not terminate. (A fix, nothing is rejected.)
       - Quantifiers: Quantified characters that are not a single character. (Free variables
         were already restricted.)
+      - Nested and recursive data types: SBV now checks characters, rationals and sets of floats
+        in fields reached through other ADTs, including mutually recursive types. Restrictions
+        on the universal set and set complement also apply to nested fields. Ordinary
+        equality and list operations that compare elements now reject unsupported comparisons
+        when a nested ADT stores floats. These could previously distinguish the two zeros
+        or treat NaN as equal to itself. Use `.===` for explicit object equality.
+        Recursive validity checks can slow down solving considerably. SBV rejects growing
+        recursive types that need these checks at registration, even when a query never
+        inspects their fields. For example, `data Grow a = More (Grow (a, a)) | Stop Char`
+        requires infinitely many predicates even for `Grow Bool`. Recursive types that
+        store no restricted values need no predicate.
       - Rationals: These are now reals that are restricted to be rational for the solver, instead
         of pairs of integers. With pairs, equal rationals were not interchangeable in lists, tuples,
         arrays, and as arguments to uninterpreted functions; `n .% d` was wrong for negative `d`,

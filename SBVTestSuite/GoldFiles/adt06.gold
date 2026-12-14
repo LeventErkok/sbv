@@ -65,12 +65,11 @@
            (KRational (getKRational_1 Real))
            (KArray (getKArray_1 (Array Int Bool)))
        ))
+[GOOD] (define-fun-rec |sbv.valid.A3.ADT0.| ((|sbv.value| ADT)) Bool (and (ite (= |sbv.value| ((as APair ADT) (getAPair_1 |sbv.value|) (getAPair_2 |sbv.value|))) (and (|sbv.valid.A3.ADT0.| (getAPair_1 |sbv.value|)) (|sbv.valid.A3.ADT0.| (getAPair_2 |sbv.value|))) true) (ite (= |sbv.value| ((as KChar ADT) (getKChar_1 |sbv.value|))) (= 1 (str.len (getKChar_1 |sbv.value|))) true) (ite (= |sbv.value| ((as KRational ADT) (getKRational_1 |sbv.value|))) (sbv.rat.isRational (getKRational_1 |sbv.value|)) true)))
 [GOOD] ; --- literal constants ---
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () ADT) ; tracks user variable "a"
-[GOOD] (assert (and (=> (= s0 ((as KChar ADT) (getKChar_1 s0))) (= 1 (str.len (getKChar_1 s0))))
-                    (=> (= s0 ((as KRational ADT) (getKRational_1 s0))) (sbv.rat.isRational (getKRational_1 s0)))
-               ))
+[GOOD] (assert (|sbv.valid.A3.ADT0.| s0))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -86,11 +85,11 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (AMaybe (Just (mkSBVTuple3 3.0
+[RECV] ((s0 (AMaybe (Just (mkSBVTuple3 2.0
                                   (_ +zero 8 24)
-                                  (mkSBVTuple2 (Left 2) (seq.unit false)))))))
+                                  (mkSBVTuple2 (Left 2) (seq.unit true)))))))
 
-getValue: AMaybe (Just (3.0,0.0,(Left 2,[False])))
+getValue: AMaybe (Just (2.0,0.0,(Left 2,[True])))
 DONE
 *** Solver   : Z3
 *** Exit code: ExitSuccess

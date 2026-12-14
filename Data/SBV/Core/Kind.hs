@@ -31,10 +31,12 @@
 module Data.SBV.Core.Kind (
           Kind(KBool, KBounded, KUnbounded, KReal, KFloat, KDouble, KFP, KRational, KChar, KString, KVar, KApp, KADT, KList, KSet, KTuple, KArray)
         , HasKind(..), smtType, hasUninterpretedSorts
-        , withADTDependencies, adtKindDependencies
+        , withADTDependencies, adtKindDependencies, adtDefinitions, resolveADT
         , BVIsNonZero, ValidFloat, intOfProxy
         , showBaseKind, needsFlattening
-        , eqCheckIsObjectEq, containsFloats, containsFloatsDeep, isSomeKindOfFloat, expandKinds
+        , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
+        , byName, recursiveADTs, validityInstances, needsValidityIn
+        , needsValidity, containsCharOrRational, containsArrayOrSet
         , substituteADTVars
         , kRoundingMode
         ) where
@@ -55,6 +57,9 @@ import Data.List (intercalate, sort)
 import Control.DeepSeq (NFData)
 
 import Data.Containers.ListUtils (nubOrd)
+import qualified Data.Graph as DG
+import qualified Data.Map.Strict as Map
+import qualified Data.Set as Set
 
 import Data.Typeable (Typeable)
 import Data.Type.Bool
@@ -65,7 +70,7 @@ import GHC.TypeLits
 import Data.SBV.Utils.Lib     (isKString, showText)
 import Data.SBV.Utils.Numeric (RoundingMode)
 
-import GHC.Generics
+import GHC.Generics (Generic)
 import qualified Language.Haskell.TH.Syntax as TH
 import qualified Data.Generics.Uniplate.Data as G
 
@@ -168,6 +173,18 @@ withADTDependencies _ kind = error $ "SBV: Expected an ADT kind when attaching d
 adtKindDependencies :: Kind -> [Kind]
 adtKindDependencies (KADTWithDependencies _ _ _ (ADTDependencies dependencies)) = dependencies
 adtKindDependencies _ = []
+
+-- | Definitions in scope for a kind. The dependency lists are already transitive.
+adtDefinitions :: Kind -> [Kind]
+adtDefinitions k = concat [a : adtKindDependencies a | a@KADT{} <- G.universe k]
+
+-- | Instantiate a reference using its actual arguments. Registration may have
+-- seen a different instance of the same type, so only use its parameter names.
+resolveADT :: [Kind] -> String -> [Kind] -> Kind
+resolveADT defs n args = case [(ps, cs) | KADT m ps cs <- defs, n == m] of
+   (ps, cs) : _ | length ps == length args -> KADT n (zip (map fst ps) args) cs
+                | True -> error $ "Data.SBV: Wrong number of type arguments for " ++ n
+   [] -> error $ "Data.SBV: Missing ADT definition for " ++ n
 
 -- | Built in kind for rounding mode
 kRoundingMode :: Kind
@@ -444,21 +461,183 @@ intOfProxy p
         r :: Int
         r  = fromEnum iv
 
--- | Is this a type we can safely do equality on? Essentially it avoids floats (@NaN@ /= @NaN@, @+0 = -0@), and reals (due
--- to the possible presence of non-exact rationals. In short, this will return True if there are no floats/reals under the hood.
+-- | What can make a field match a query? A match in the definition itself,
+-- a stored parameter, or a parameter used as the element of a set. The last
+-- case matters because sets of floats need restrictions, while floats do not.
+data Match = Found | Stored String | SetOf String deriving (Eq, Ord)
+
+-- Value restrictions on an array apply to the result of a read. Comparisons
+-- and the checks for set complements also have to consider the index type.
+data ArrayFields = ValuesOnly | KeysAndValues
+
+-- | Search the fields that can actually occur in a value. Compute the least
+-- fixed point on the finite declaration templates, without expanding recursive
+-- applications at ever larger types. For example, in
+--
+-- @data Loop a = Step (Loop (a, a)) Integer | Done@
+--
+-- the parameter never gets stored. Adding a field of type @a@ would make it
+-- stored, including in every other type that passes a parameter to Loop.
+anyStored :: ArrayFields -> [Kind] -> (Kind -> Bool) -> Kind -> Bool
+anyStored arrays env matches k = Found `Set.member` fields summaries k
+  where defs = adtDefinitions k ++ env
+        schemas = Map.fromList [(n, concatMap snd cs) | KADT n _ cs <- defs]
+        summaries = settle (Set.empty <$ schemas)
+        settle old | old == new = old
+                   | True       = settle new
+          where new = Map.map (Set.unions . map (fields old)) schemas
+
+        fields table t
+          | matches t = Set.singleton Found
+          | True = case t of
+              KVar v         -> Set.singleton (Stored v)
+              KApp n args    -> fields table (resolveADT defs n args)
+              KADT n ps _    -> Set.unions [instantiate m | m <- Set.toList (table Map.! n)]
+                where instantiate Found      = Set.singleton Found
+                      instantiate (Stored v) = fields table (arg v)
+                      instantiate (SetOf v)  = fields table (KSet (arg v))
+                      arg v = case lookup v ps of
+                                Just a  -> a
+                                Nothing -> error $ "Data.SBV: Unbound type parameter " ++ v ++ " in " ++ n
+              KList a        -> fields table a
+              KSet (KVar v)  -> Set.singleton (SetOf v)
+              KSet a         -> fields table a
+              KTuple as      -> Set.unions (map (fields table) as)
+              KArray i a     -> case arrays of
+                                  ValuesOnly    -> fields table a
+                                  KeysAndValues -> fields table i `Set.union` fields table a
+              _              -> Set.empty
+
+-- | Does the solver admit values outside the domain of this type?
+needsValidity :: Kind -> Bool
+needsValidity = needsValidityIn []
+
+-- | A field may only have a reference to its declaration, in the enclosing scope.
+needsValidityIn :: [Kind] -> Kind -> Bool
+needsValidityIn env = anyStored ValuesOnly env restricted
+  where restricted (KSet e) = isSomeKindOfFloat e
+        restricted k        = k == KChar || k == KRational
+
+-- | A kind where each ADT is given by its name and the types it is applied to, leaving its definition out. This
+-- is how we tell whether two ADT types are the same: A kind can have the definition, or only refer to it.
+byName :: Kind -> Kind
+byName = G.transform name
+  where name (KADT n ps _) = KApp n (map snd ps)
+        name o             = o
+
+-- | Can making a value of the named ADT lead to the same ADT at larger and larger types, without end? The
+-- argument has the definitions we know of. An example is @data T a = More (T (a, a)) | Done@: A value of
+-- @T Bool@ can have one of @T (Bool, Bool)@ in it, and so on. For this, the ADT has to be recursive, and
+-- a parameter has to get back to itself bigger than it was: In the definitions the ADT is recursive with,
+-- we follow each parameter to the parameters it is passed to, noting if it is passed inside a larger type.
+-- If a parameter of this ADT comes back to itself that way, then the ADT grows. In the example, @a@ is passed
+-- to @a@ inside a tuple. Compare @data S a b = Some (S a (a, a)) | None@: There @a@ is passed to @b@ inside
+-- a tuple, but @b@ is passed to nothing, so this stops at @S a (a, a)@. It has to be a parameter of this very
+-- ADT: One it is recursive with can grow while this one does not, if the way back here is at a fixed type.
+-- If we keep away from the ADTs that grow, no parameter comes back bigger, so there are only so many
+-- types each parameter can be, and only so many types the ADTs come up at.
+grows :: [Kind] -> String -> Bool
+grows known ty = or [ from `elem` me : reach passes me && me `elem` to : reach passes to
+                    | me <- [(ty, p) | p <- params ty]
+                    , (from, to, True) <- passed
+                    ]
+  where -- The parameters of the given ADT
+        params :: String -> [String]
+        params n = concat $ take 1 [map fst ps | KADT n' ps _ <- known, n' == n]
+
+        -- The ADTs that the definition of the given one mentions, each with the types it is applied to there
+        uses :: String -> [(String, [Kind])]
+        uses n = concat $ take 1 [[(m, as) | (_, fs) <- cs, f <- fs, KApp m as <- G.universe (byName f)] | KADT n' _ cs <- known, n' == n]
+
+        -- What we get to from the given start, in one step or more
+        reach :: Eq a => (a -> [a]) -> a -> [a]
+        reach next = go [] . next
+          where go seen []       = seen
+                go seen (x : xs)
+                  | x `elem` seen = go seen xs
+                  | True          = go (x : seen) (xs ++ next x)
+
+        -- The ADTs that the one we are asked about is recursive with, and itself
+        group :: [String]
+        group = ty : [n | n <- reach (map fst . uses) ty, ty `elem` reach (map fst . uses) n]
+
+        -- A parameter of an ADT in the group, the parameter of an ADT in the group it is passed to, and
+        -- whether it is passed inside a larger type, as opposed to on its own
+        passed :: [((String, String), (String, String), Bool)]
+        passed = [ ((n, var), (m, p), inside)
+                 | n <- group
+                 , (m, as) <- uses n
+                 , m `elem` group
+                 , (p, a) <- zip (params m) as
+                 , let inside = case a of
+                                  KVar{} -> False
+                                  _      -> True
+                 , KVar var <- G.universe a
+                 ]
+
+        passes :: (String, String) -> [(String, String)]
+        passes from = [to | (f, to, _) <- passed, f == from]
+
+-- | Recursion is a property of the declaration. A type nested in its own
+-- arguments, e.g. Wrap (Wrap Char), need not be recursive.
+recursiveADTs :: [Kind] -> [String]
+recursiveADTs env = concat [ns | DG.CyclicSCC ns <- DG.stronglyConnComp nodes]
+  where nodes = [(n, n, refs) | (n, refs) <- Map.toList edges]
+        edges = Map.fromList [(n, [m | (_, fs) <- cs, fk <- fs, KApp m _ <- G.universe fk]) | KADT n _ cs <- env]
+
+-- | Collect the concrete instances that need a validity predicate, their
+-- declaration environments and the predicates they call. Inline acyclic
+-- fields here just as in the SMT translation. Never expand the arguments
+-- of an application on their own: a parameter may not be stored.
+validityInstances :: [Kind] -> Kind -> Map.Map Kind ([Kind], [Kind])
+validityInstances env k
+  | null recursive = Map.empty
+  | True           = collect Map.empty (refs (byName k))
+  where recursive = recursiveADTs env
+
+        collect seen [] = seen
+        collect seen (a@(KApp n args) : rest)
+          | Map.member a seen = collect seen rest
+          | grows env n       = error $ "\n*** Data.SBV: Unsupported: " ++ show a ++ " is a growing recursive type with restricted fields."
+                                    ++ "\n*** Checking its values would require infinitely many validity predicates."
+          | True              = let deps = fields n args
+                                in collect (Map.insert a (env, deps) seen) (deps ++ rest)
+        collect _ (a : _) = error $ "Data.SBV: Expected an ADT application, got " ++ show a
+
+        fields n args = case resolveADT env n args of
+                           KADT _ ps cs -> concat [refs (substituteADTVars n ps f) | (_, fs) <- cs, f <- fs]
+                           _            -> error "Data.SBV: Expected an ADT definition"
+
+        refs a@(KApp n args)
+          | n `notElem` recursive = fields n args
+          | needsValidityIn env a = [a]
+          | True                  = []
+        refs (KList a)    = refs a
+        refs (KSet a)     = refs a
+        refs (KTuple as)  = concatMap refs as
+        refs (KArray _ a) = refs a
+        refs _            = []
+
+-- | Set complements cannot include strings or reals outside these domains.
+containsCharOrRational :: Kind -> Bool
+containsCharOrRational = anyStored KeysAndValues [] (\k -> k == KChar || k == KRational)
+
+-- | Arrays and sets can have different concrete representations of the same value.
+containsArrayOrSet :: Kind -> Bool
+containsArrayOrSet = anyStored KeysAndValues [] (\k -> isArray k || isSet k)
+
+-- | Is this a type we can safely do equality on? Avoid floats (@NaN@ /= @NaN@,
+-- @+0 = -0@), and reals due to the possible presence of non-exact rationals.
 eqCheckIsObjectEq :: Kind -> Bool
-eqCheckIsObjectEq = not . any bad . expandKinds
-  where bad KReal   = True
-        bad k       = isSomeKindOfFloat k
+eqCheckIsObjectEq = not . anyStored KeysAndValues [] (\k -> k == KReal || isSomeKindOfFloat k)
 
 -- | Same as above, except only for floats
 containsFloats :: Kind -> Bool
-containsFloats = any isSomeKindOfFloat . expandKinds
+containsFloats = containsFloatsIn []
 
--- | Are there floats in this kind, also looking into the ADTs that it only refers to by name? A field of an ADT
--- that is another ADT is such a reference, and what is inside that one does not show in the kind itself.
-containsFloatsDeep :: Kind -> Bool
-containsFloatsDeep k = any containsFloats (k : concatMap adtKindDependencies (expandKinds k))
+-- | When registering a field by itself, its definitions come from the enclosing ADT.
+containsFloatsIn :: [Kind] -> Kind -> Bool
+containsFloatsIn env = anyStored KeysAndValues env isSomeKindOfFloat
 
 -- | Is some sort of a float?
 isSomeKindOfFloat :: Kind -> Bool

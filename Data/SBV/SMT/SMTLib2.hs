@@ -20,7 +20,7 @@ module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructT
 
 import Control.Monad (mapAndUnzipM)
 import Data.List  (intercalate, partition, nub, elemIndex)
-import Data.Maybe (listToMaybe, catMaybes)
+import Data.Maybe (listToMaybe, catMaybes, isJust)
 
 import qualified Data.Foldable as F (toList, foldl')
 import qualified Data.Map.Strict      as M
@@ -31,7 +31,8 @@ import qualified Data.Text            as T
 import           Data.Text            (Text)
 
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars, isSomeKindOfFloat, adtKindDependencies)
+import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars, isSomeKindOfFloat, adtDefinitions, resolveADT, needsValidity
+                          , needsValidityIn, recursiveADTs, byName)
 import Data.SBV.Core.Concrete (setNonElements)
 import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.Core.SizedFloats (fpZero)
@@ -133,7 +134,7 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
         solverCaps     = capabilities (solver cfg)
 
         (needsQuantifiers, needsSpecialRels) = case curProgInfo of
-           ProgInfo hasQ srs tcs _ -> (hasQ, not (null srs && null tcs))
+           ProgInfo hasQ srs tcs _ _ -> (hasQ, not (null srs && null tcs))
 
         -- Is there a reason why we can't handle this problem?
         -- NB. There's probably a lot more checking we can do here, but this is a start:
@@ -268,6 +269,7 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
              <> (if containsRationals kindInfo then declRationals else [])
              <> [ "; --- ADTs  --- " | not (null adtsNoRM)]
              <> declADT adtsNoRM
+             <> declValidity curProgInfo
              <> [ "; --- literal constants ---" ]
              <> concatMap (declConst cfg) consts
              <> [ "; --- top level inputs ---"]
@@ -386,6 +388,56 @@ declADT = concatMap declGroup . DG.stronglyConnComp . map mkNode
                              :  ["        (" <> mkC c <> ")" | c <- cstrs]
                              <> ["     )" <> parClose]
 
+-- | A prefix encoding of SBV kinds. SMT sorts alone cannot distinguish
+-- Char from String, or Rational from Real. Include arities so nested type
+-- arguments and tuples have unambiguous boundaries.
+validityName :: Kind -> Text
+validityName = binder . ("valid." <>) . encode . byName
+  where encode (KApp n as)    = "A" <> showText (length n) <> "." <> T.pack n <> args as
+        encode (KTuple ks)    = "T" <> args ks
+        encode (KList a)      = "L" <> encode a
+        encode (KSet a)       = "S" <> encode a
+        encode (KArray i a)   = "M" <> encode i <> encode a
+        encode (KBounded b w) = (if b then "I" else "W") <> showText w <> "."
+        encode (KFP e m)      = "F" <> showText e <> "." <> showText m <> "."
+        encode KBool          = "b"
+        encode KUnbounded     = "i"
+        encode KReal          = "r"
+        encode KRational      = "q"
+        encode KChar          = "c"
+        encode KString        = "s"
+        encode KFloat         = "f"
+        encode KDouble        = "d"
+        encode k              = error $ "Data.SBV: Expected a concrete type in validityName, got " ++ show k
+
+        args ks = showText (length ks) <> "." <> T.concat (map encode ks)
+
+-- | Sort by calls between concrete instances, not by the declaration
+-- graph. A recursive type can call a different instance that calls itself.
+-- In a query, references outside this batch have already been defined.
+declValidity :: ProgInfo -> [Text]
+declValidity p = map emit $ DG.stronglyConnComp
+    [(definition k env, k, deps) | (k, (env, deps)) <- M.toList (progValidity p)]
+  where v = binder "value"
+
+        definition k@(KApp n args) env =
+           (validityName k <> " ((" <> v <> " " <> smtType k <> ")) Bool",
+            conjunction (restrictionsIn env True v (resolveADT env n args)))
+        definition k _ = error $ "Data.SBV: Invalid predicate instance " ++ show k
+
+        -- Use define-fun-rec even for a single instance that only calls
+        -- other instances. With define-fun, Z3 expands these as macros
+        -- inside recursive definitions, blowing up on nested Stable types.
+        emit group = case DG.flattenSCC group of
+           [(sig, body)] -> "(define-fun-rec " <> sig <> " " <> body <> ")"
+           ds            -> "(define-funs-rec (" <> T.unwords ["(" <> sig <> ")" | (sig, _) <- ds]
+                         <> ") (" <> T.unwords (map snd ds) <> "))"
+
+conjunction :: [Text] -> Text
+conjunction []  = "true"
+conjunction [r] = r
+conjunction rs  = "(and " <> T.unwords rs <> ")"
+
 -- | Declare tuple datatypes
 --
 -- eg:
@@ -451,6 +503,7 @@ cvtInc curProgInfo inps newKs (_, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs 
             <> (if containsRationals newKs then declRationals else [])
             -- sorts
             <> declADT [(s, pks, cs) | k@(KADT s pks cs) <- newKinds, not (isRoundingMode k)]
+            <> declValidity curProgInfo
             -- constants
             <> concatMap (declConst cfg) consts
             -- inputs
@@ -1151,65 +1204,62 @@ validResult :: Kind -> Text -> Text
 validResult k term = case kindRestrictions v k of
                        [] -> term
                        rs -> case fallback v k of
-                               Just d  -> "(let ((" <> v <> " " <> term <> ")) (ite " <> conj rs <> " " <> v <> " " <> d <> "))"
+                               Just d  -> "(let ((" <> v <> " " <> term <> ")) (ite " <> conjunction rs <> " " <> v <> " " <> d <> "))"
                                Nothing -> error $ unlines [ ""
                                                           , "*** Data.SBV: Unsupported: Extracting a value of type " ++ show k
                                                           , "***"
-                                                          , "*** This type has characters or rationals in it, and SBV cannot construct"
+                                                          , "*** This type has restricted values in it, and SBV cannot construct"
                                                           , "*** a value of it to stand for the result when the extraction is not defined."
                                                           , "*** (i.e., indexing a list out of bounds, or the field of another constructor.)"
                                                           ]
   where v = binder "v"
-
-        conj [r] = r
-        conj rs  = "(and " <> T.unwords rs <> ")"
+        env = adtDefinitions k
 
         -- A value of the given kind that satisfies its restrictions, given the term for a value of that kind which
-        -- might not. We keep the parts that have no restrictions as they are, and replace those that do. The first
-        -- argument has the definitions of the ADTs we have seen on the way, see 'closed'.
+        -- might not. We keep the parts that have no restrictions as they are, and replace those that do.
         fallback :: Text -> Kind -> Maybe Text
-        fallback = fix []
-
-        fix :: [Kind] -> Text -> Kind -> Maybe Text
-        fix env nm kd
-          | null (kindRestrictions nm kd) = Just nm
-          | True                          = case kd of
+        fallback nm kd
+          | not (needsValidityIn env kd) = Just nm
+          | True                         = case kd of
+              -- Rebuilding a recursive value field by field may never end.
+              KADT n _ _ | n `elem` recursiveADTs env -> do
+                 (kd', c) <- closed kd
+                 pure $ cvtCV $ CV kd' c
+              KApp n args     -> fallback nm (resolveADT env n args)
               KChar           -> Just $ cvtCV $ CV kd $ CChar '\NUL'
               KRational       -> Just $ cvtCV $ CV kd $ CRational 0
               KList{}         -> Just $ cvtCV $ CV kd $ CList []
               KSet{}          -> Just $ cvtCV $ CV kd $ CSet (RegularSet Set.empty)
-              KArray k1 k2    -> do (k2', d) <- closed env [] k2
+              KArray k1 k2    -> do (k2', d) <- closed k2
                                     pure $ cvtCV $ CV (KArray k1 k2') $ CArray $ ArrayModel [] d
               KTuple ks       -> do let tt = "SBVTuple" <> showText (length ks)
-                                    fs <- sequence [fix env ("(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")") fk | (i, fk) <- zip [(1::Int)..] ks]
+                                    fs <- sequence [fallback ("(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")") fk | (i, fk) <- zip [(1::Int)..] ks]
                                     pure $ "(mk" <> tt <> " " <> T.unwords fs <> ")"
               KADT ty dict cs -> listToMaybe [ if null fs then con else "(" <> con <> " " <> T.unwords fs <> ")"
                                              | (c, fks) <- cs
                                              , let con = "(as " <> T.pack c <> " " <> smtType kd <> ")"
-                                             , Just fs <- [sequence [ fix (defs kd env) ("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")") (substituteADTVars ty dict fk)
+                                             , Just fs <- [sequence [ fallback ("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")") (substituteADTVars ty dict fk)
                                                                     | (i, fk) <- zip [(1::Int)..] fks]]
                                              ]
               _               -> Nothing
 
-        -- The definitions of the ADTs that an ADT refers to, and its own, added to those we already have. A field
-        -- that is another ADT only has the name of that ADT in its kind, and this is where we find what it is.
-        defs :: Kind -> [Kind] -> [Kind]
-        defs adt env = adt : adtKindDependencies adt ++ env
+        -- Build a closed value for an array element or a recursive result.
+        -- A constructor can be used if we can build each of its fields. For
+        -- a type parameter, all that matters is whether we have a value for
+        -- it. Pass these values along with their kinds, computing them in
+        -- the caller's scope, so Wrap (Wrap Char) is ordinary nesting.
+        --
+        -- This gives a finite cycle check even for an unrestricted growing
+        -- type next to a restricted field, e.g. (Char, Loop Bool). Returning
+        -- to the same declaration with the same available parameters cannot
+        -- help us find a base constructor. No bound on nesting is needed.
+        closed :: Kind -> Maybe (Kind, CVal)
+        closed = build [] [] . byName
 
-        -- Some constant of the given kind, if we can make one up. Only needed for the elements of an array, where
-        -- there is no term to start from. We return the kind along with the value: It is the one we are given, except
-        -- that a reference to an ADT is replaced by its definition, which is what a constant has to carry. The first argument
-        -- has the definitions of the ADTs we know of. The second has the ADTs we are in the middle of making a value
-        -- for, each with the types it is applied to: If a constructor leads back to one of them, we have to pick
-        -- another constructor. The same ADT at other types is fine, as in a type nested in itself, however deep.
-        -- The one case where this does not end is an ADT that 'grows', see below: We give up on such an ADT if we
-        -- are already making this many values of it.
-        closed :: [Kind] -> [(String, [Kind])] -> Kind -> Maybe (Kind, CVal)
-        closed env busy kd = case kd of
-            KVar{}          -> Nothing
-            KApp nm args    -> case [(ps, cs) | KADT n ps cs <- env, n == nm] of
-                                 (ps, cs) : _ | length ps == length args -> closed env busy $ KADT nm (zip (map fst ps) args) cs
-                                 _                                       -> Nothing
+        build :: [(String, [Bool])] -> [(String, (Kind, Maybe (Kind, CVal)))] -> Kind -> Maybe (Kind, CVal)
+        build busy bindings kd = case kd of
+            KVar param      -> lookup param bindings >>= snd
+            KApp n args     -> build busy bindings (resolveADT env n args)
             KBool           -> val $ CInteger 0
             KBounded{}      -> val $ CInteger 0
             KUnbounded      -> val $ CInteger 0
@@ -1222,148 +1272,85 @@ validResult k term = case kindRestrictions v k of
             KString         -> val $ CString ""
             KList{}         -> val $ CList []
             KSet{}          -> val $ CSet (RegularSet Set.empty)
-            KTuple ks       -> do (ks', vs) <- mapAndUnzipM (closed env busy) ks
+            KTuple ks       -> do (ks', vs) <- mapAndUnzipM field ks
                                   pure (KTuple ks', CTuple vs)
-            KArray k1 k2    -> do (k2', d) <- closed env busy k2
-                                  pure (KArray k1 k2', CArray (ArrayModel [] d))
+            KArray k1 k2    -> do (k2', d) <- field k2
+                                  pure (KArray (instantiate k1) k2', CArray (ArrayModel [] d))
             KADT ty dict cs
-              | me `elem` busy                                               -> Nothing
-              | grows known ty && length [() | (n, _) <- busy, n == ty] >= 8 -> Nothing
-              | True                                                         -> listToMaybe [ (kd, CADT (c, kvs))
-                                                                                            | (c, fs) <- cs
-                                                                                            , Just kvs <- [mapM (closed known (me : busy) . substituteADTVars ty dict) fs]
-                                                                                            ]
-              where me    = (ty, map (byName . snd) dict)
-                    known = defs kd env
-          where val c = Just (kd, c)
-
-        -- A kind where each ADT is given by its name and the types it is applied to, leaving its definition out. This
-        -- is how we tell whether two ADT types are the same: A kind can have the definition, or only refer to it.
-        byName :: Kind -> Kind
-        byName = G.transform name
-          where name (KADT n ps _) = KApp n (map snd ps)
-                name o             = o
-
-        -- Can making a value of the named ADT lead to the same ADT at larger and larger types, without end? The
-        -- argument has the definitions we know of. An example is @data T a = More (T (a, a)) | Done@: A value of
-        -- @T Bool@ can have one of @T (Bool, Bool)@ in it, and so on. For this, the ADT has to be recursive, and
-        -- a parameter has to get back to itself bigger than it was: In the definitions the ADT is recursive with,
-        -- we follow each parameter to the parameters it is passed to, noting if it is passed inside a larger type.
-        -- If a parameter of this ADT comes back to itself that way, then the ADT grows. In the example, @a@ is passed
-        -- to @a@ inside a tuple. Compare @data S a b = Some (S a (a, a)) | None@: There @a@ is passed to @b@ inside
-        -- a tuple, but @b@ is passed to nothing, so this stops at @S a (a, a)@. It has to be a parameter of this very
-        -- ADT: One it is recursive with can grow while this one does not, if the way back here is at a fixed type.
-        -- If we keep away from the ADTs that grow, no parameter comes back bigger, so there are only so many
-        -- types each parameter can be, and only so many types the ADTs come up at.
-        grows :: [Kind] -> String -> Bool
-        grows known ty = or [ from `elem` me : reach passes me && me `elem` to : reach passes to
-                            | me <- [(ty, p) | p <- params ty]
-                            , (from, to, True) <- passed
-                            ]
-          where -- The parameters of the given ADT
-                params :: String -> [String]
-                params n = concat $ take 1 [map fst ps | KADT n' ps _ <- known, n' == n]
-
-                -- The ADTs that the definition of the given one mentions, each with the types it is applied to there
-                uses :: String -> [(String, [Kind])]
-                uses n = concat $ take 1 [[(m, as) | (_, fs) <- cs, f <- fs, KApp m as <- G.universe (byName f)] | KADT n' _ cs <- known, n' == n]
-
-                -- What we get to from the given start, in one step or more
-                reach :: Eq a => (a -> [a]) -> a -> [a]
-                reach next = go [] . next
-                  where go seen []       = seen
-                        go seen (x : xs)
-                          | x `elem` seen = go seen xs
-                          | True          = go (x : seen) (xs ++ next x)
-
-                -- The ADTs that the one we are asked about is recursive with, and itself
-                group :: [String]
-                group = ty : [n | n <- reach (map fst . uses) ty, ty `elem` reach (map fst . uses) n]
-
-                -- A parameter of an ADT in the group, the parameter of an ADT in the group it is passed to, and
-                -- whether it is passed inside a larger type, as opposed to on its own
-                passed :: [((String, String), (String, String), Bool)]
-                passed = [ ((n, var), (m, p), inside)
-                         | n <- group
-                         , (m, as) <- uses n
-                         , m `elem` group
-                         , (p, a) <- zip (params m) as
-                         , let inside = case a of
-                                          KVar{} -> False
-                                          _      -> True
-                         , KVar var <- G.universe a
-                         ]
-
-                passes :: (String, String) -> [(String, String)]
-                passes from = [to | (f, to, _) <- passed, f == from]
+              | me `elem` busy -> Nothing
+              | True -> listToMaybe [ (result, CADT (c, kvs))
+                                    | (c, fs) <- cs
+                                    , Just kvs <- [mapM (build (me : busy) params) fs]
+                                    ]
+              where params = [(param, (instantiate a, field a)) | (param, a) <- dict]
+                    me     = (ty, [isJust value | (_, (_, value)) <- params])
+                    result = KADT ty [(param, a) | (param, (a, _)) <- params] cs
+          where field = build busy bindings
+                instantiate = substituteADTVars "closed" [(param, a) | (param, (a, _)) <- bindings]
+                val c = Just (instantiate kd, c)
 
 -- | The restrictions a value of the given kind has to satisfy, as SMTLib booleans, given the name of the value. The
 -- representation we use for characters (strings) and rationals (reals) admit values that are not valid,
 -- and these have to be ruled out wherever such a value is introduced: declarations and quantifiers.
 kindRestrictions :: Text -> Kind -> [Text]
-kindRestrictions nm0 = walk 0 nm0 cstr
-  where cstr KChar     nm = ["(= 1 (str.len " <> nm <> "))"]
-        cstr KRational nm = ["(sbv.rat.isRational " <> nm <> ")"]
-        cstr _         _  = []
+kindRestrictions nm k
+  | needsValidity k = restrictionsIn (adtDefinitions k) False nm k
+  | True            = []
 
-        mkAnd [] _context = []
+-- | Use the same declarations when checking a field of an accessor result as
+-- when checking the whole value. A field may only name its type (KApp).
+-- Unfold the root exactly once when emitting a predicate definition.
+restrictionsIn :: [Kind] -> Bool -> Text -> Kind -> [Text]
+restrictionsIn env defining = walk 0
+  where mkAnd [] _context = []
         mkAnd [c] context = context c
         mkAnd cs  context = context $ "(and " <> T.unwords cs <> ")"
 
-        walk :: Int -> Text -> (Kind -> Text -> [Text]) -> Kind -> [Text]
-        walk _d nm f k@KVar      {}         = f k nm
-        walk _d nm f k@KBool     {}         = f k nm
-        walk _d nm f k@KBounded  {}         = f k nm
-        walk _d nm f k@KUnbounded{}         = f k nm
-        walk _d nm f k@KReal     {}         = f k nm
-        walk _d nm f k@KApp      {}         = f k nm
-        walk _d nm f k@KFloat    {}         = f k nm
-        walk _d nm f k@KDouble   {}         = f k nm
-        walk _d nm f k@KRational {}         = f k nm
-        walk _d nm f k@KFP       {}         = f k nm
-        walk _d nm f k@KChar     {}         = f k nm
-        walk _d nm f k@KString   {}         = f k nm
-        walk  d nm f  (KList k)
-          | charRatFree k                 = []
-          | True                          = let fnm   = binder ("seq" <> showText d)
-                                                cstrs = walk (d+1) ("(seq.nth " <> nm <> " " <> fnm <> ")") f k
+        recursive = recursiveADTs env
+
+        walk :: Int -> Text -> Kind -> [Text]
+        walk _ nm KChar     = ["(= 1 (str.len " <> nm <> "))"]
+        walk _ nm KRational = ["(sbv.rat.isRational " <> nm <> ")"]
+        walk d nm (KApp n args) = walk d nm (resolveADT env n args)
+        walk d nm k@(KADT n _ _)
+          | n `elem` recursive, d > 0 || not defining
+          = ["(" <> validityName k <> " " <> nm <> ")" | needsValidityIn env k]
+        walk d nm (KList k)               = let fnm   = binder ("seq" <> showText d)
+                                                cstrs = walk (d+1) ("(seq.nth " <> nm <> " " <> fnm <> ")") k
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType KUnbounded <> ")) (=> (and (>= " <> fnm <> " 0) (< " <> fnm <> " (seq.len " <> nm <> "))) " <> hole <> "))"]
-        walk  d  nm f (KSet k)
+        walk d nm (KSet k)
           -- A set of floats does not have the values that are never elements, see 'setNonElements'. There are
           -- only two of those, so we need no quantifier here.
           | isSomeKindOfFloat k           = ["(not (select " <> nm <> " " <> cvtCV (CV k e) <> "))" | e <- setNonElements k]
-          | charRatFree k                 = []
           | True                          = let fnm    = binder ("set" <> showText d)
                                                 -- the restrictions are those of the element, and they apply to the members of the set
-                                                cstrs  = ["(=> (select " <> nm <> " " <> fnm <> ") " <> c <> ")" | c <- walk (d+1) fnm f k]
+                                                cstrs  = ["(=> (select " <> nm <> " " <> fnm <> ") " <> c <> ")" | c <- walk (d+1) fnm k]
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType k <> ")) " <> hole <> ")"]
-        walk  d  nm  f (KTuple ks)        = let tt        = "SBVTuple" <> showText (length ks)
+        walk d nm (KTuple ks)             = let tt        = "SBVTuple" <> showText (length ks)
                                                 project i = "(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")"
                                                 nmks      = [(project i, k) | (i, k) <- zip [1::Int ..] ks]
-                                            in concatMap (\(n, k) -> walk (d+1) n f k) nmks
-        walk d  nm f  (KArray k1 k2)
-          | all charRatFree [k1, k2]      = []
-          | True                          = let fnm   = binder ("array" <> showText d)
-                                                cstrs = walk (d+1) ("(select " <> nm <> " " <> fnm <> ")") f k2
+                                            in concatMap (uncurry (walk (d+1))) nmks
+        walk d nm (KArray k1 k2)          = let fnm   = binder ("array" <> showText d)
+                                                cstrs = walk (d+1) ("(select " <> nm <> " " <> fnm <> ")") k2
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType k1 <> ")) " <> hole <> ")"]
-        walk d nm f k@(KADT ty dict pureFS) = concatMap constructor pureFS
+        walk d nm k@(KADT ty dict pureFS) = concatMap constructor pureFS
           where -- The fields of a constructor are restricted only if the value is built with that constructor. Otherwise
                 -- the accessor is unspecified, and it need not produce a value of the right kind. See 'validResult' for
                 -- how we deal with those when we see an accessor.
                 constructor (c, ks) = let accs  = ["(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")" | (i, _) <- zip [(1::Int)..] ks]
-                                          cstrs = concat [walk (d+1) a f (substituteADTVars ty dict fk) | (a, fk) <- zip accs ks]
+                                          cstrs = concat [walk (d+1) a (substituteADTVars ty dict fk) | (a, fk) <- zip accs ks]
                                           -- we avoid testers here, solvers differ on how they want them written for parameterized types
                                           isC   = "(= " <> nm <> " ((as " <> T.pack c <> " " <> smtType k <> ") " <> T.unwords accs <> "))"
-                                      in if length pureFS > 1
-                                         then mkAnd cstrs $ \hole -> ["(=> " <> isC <> " " <> hole <> ")"]
-                                         else cstrs
+                                          -- For a nested parametric type, the ascription also introduces the
+                                          -- concrete sort before its selectors. Otherwise Z3 can find getWrap_1
+                                          -- ambiguous for a field of type Wrap (Wrap a), even with one constructor.
+                                      in if defining && length pureFS > 1
+                                         then mkAnd cstrs $ \hole -> ["(ite " <> isC <> " " <> hole <> " true)"]
+                                         else if length pureFS > 1 || (d > 0 && not (null dict))
+                                              then mkAnd cstrs $ \hole -> ["(=> " <> isC <> " " <> hole <> ")"]
+                                              else cstrs
 
-        -- Is there nothing to restrict in this kind? That is, no characters, no rationals, and no sets of floats anywhere in it.
-        charRatFree k = all unrestricted (expandKinds k)
-           where unrestricted KChar     = False
-                 unrestricted KRational = False
-                 unrestricted (KSet ek) = not (isSomeKindOfFloat ek)
-                 unrestricted _         = True
+        walk _ _ _ = []
 
 -----------------------------------------------------------------------------------------------
 -- Casts supported by SMTLib. (From: <https://smt-lib.org/theories-FloatingPoint.shtml>)
