@@ -102,7 +102,13 @@ ord c
  where r st = do csv <- sbvToSV st c
                  newExpr st KUnbounded (SBVApp (StrOp StrToCode) [csv])
 
--- | Conversion from an integer to a character.
+-- | Conversion from an integer to a character. Unspecified if the integer is not the code of a character: It
+-- is some character, which only depends on the integer.
+--
+-- SBV declares a function to the solver for that case. So, @chr@ of a symbolic integer needs a logic that allows
+-- uninterpreted functions, even if the integer is in range. This only matters if you pick the logic yourself
+-- (@setLogic@) and the solver is strict about it: CVC5 rejects such a query under @QF_SLIA@. The logic SBV picks
+-- by default is fine.
 --
 -- >>> prove $ \x -> 0 .<= x .&& x .< 256 .=> ord (chr x) .== x
 -- Q.E.D.

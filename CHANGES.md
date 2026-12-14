@@ -84,6 +84,10 @@
   * CVC5 is now called with `--arrays-exp` by default, which it needs for constant arrays. If you set
     `SBV_CVC5_OPTIONS`, add it to your list.
 
+  * Indexing a symbolic string, and `chr` of a symbolic integer, now need a logic that allows uninterpreted
+    functions. This matters only if you set the logic yourself: CVC5 rejects such queries under `QF_S` and
+    `QF_SLIA`. Use a logic with functions, or let SBV pick it.
+
   * Weakest preconditions: `wpProve` rejected programs with an `Abort` in a loop body, even if it
     could never be reached. Query `timeout` now restores the previous time-out value if the action
     it guards throws an exception.

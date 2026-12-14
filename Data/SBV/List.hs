@@ -263,6 +263,11 @@ listToListAt s offset = subList s offset 1
 -- | @`elemAt` l i@ is the value stored at location @i@, starting at 0. Unspecified if
 -- index is out of bounds: It is some value of the element type, which only depends on the list and the index.
 --
+-- For strings, SBV declares a function to the solver for the out-of-bounds value. So, indexing a symbolic
+-- string needs a logic that allows uninterpreted functions, even if the index is in bounds. This only matters
+-- if you pick the logic yourself (@setLogic@) and the solver is strict about it: CVC5 rejects such a query
+-- under @QF_S@ and @QF_SLIA@. The logic SBV picks by default is fine.
+--
 -- >>> prove $ \i -> i `inRange` (0, 4) .=> [1,1,1,1,1] `elemAt` i .== (1::SInteger)
 -- Q.E.D.
 -- >>> prove $ \i -> i .>= 0 .&& i .<= 4 .=> "AAAAA" `elemAt` i .== literal 'A'
