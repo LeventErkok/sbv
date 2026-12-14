@@ -232,6 +232,10 @@
     This also applies to literal-only computations and to named and unnamed
     query-mode fresh variables.
 
+  * Fixed a Z3 declaration error for types that recurse through a parameterized
+    type such as `Maybe` or `Either`. For example, SBV now declares `Maybe`
+    separately before declaring `data T = T Integer (Maybe T)`.
+
   * Functions defined with `smtFunction` and its variants can now be first used
     in query mode without calling `registerFunction` beforehand.
     Thanks to David Van Balen for reporting [issue #815](https://github.com/LeventErkok/sbv/issues/815).

@@ -348,7 +348,10 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
 -- | Declare ADTs
 declADT :: [(String, [(String, Kind)], [(String, [Kind])])] -> [Text]
 declADT = concatMap declGroup . DG.stronglyConnComp . map mkNode
-  where mkNode adt@(n, pks, cstrs) = (adt, n, [s | KApp s _ <- concatMap expandKinds (map snd pks ++ concatMap snd cstrs)])
+  where -- Only constructor fields determine declaration order. For example,
+        -- T may have a field of type Maybe T, but the declaration of Maybe
+        -- is independent of T even when Maybe T is its first use.
+        mkNode adt@(n, _, cstrs) = (adt, n, [s | (_, fs) <- cstrs, f <- fs, KApp s _ <- expandKinds f])
 
         declGroup (DG.AcyclicSCC d )  = singleADT d
         declGroup (DG.CyclicSCC  ds)

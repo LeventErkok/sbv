@@ -71,6 +71,13 @@ data RegistrationParamCycle = RegistrationParamEnd
 -- | A parameter carrying the return edge of a recursive dependency.
 newtype RegistrationParamLink a = RegistrationParamLink a deriving Show
 
+-- The recursion belongs to the outer type. Maybe and Either are independent
+-- declarations even when first registered with the outer type as an argument.
+data RegistrationMaybe  = RegistrationMaybe  Integer (Maybe RegistrationMaybe)       deriving Show
+data RegistrationEither = RegistrationEither Integer (Either Bool RegistrationEither) deriving Show
+
+mkSymbolic [''RegistrationMaybe, ''RegistrationEither]
+
 -- | Generate all schemas without registering any symbolic values in advance.
 mkSymbolic [''RegistrationLeaf, ''RegistrationTuple, ''RegistrationList, ''RegistrationSet, ''RegistrationKey, ''RegistrationValue, ''RegistrationSynonym, ''RegistrationParameter, ''RegistrationChain, ''RegistrationEven, ''RegistrationOdd, ''RegistrationParamCycle, ''RegistrationParamLink]
 
@@ -107,6 +114,8 @@ tests = testGroup "ADT.Registration" $
            , check interactive "transitive"    (Proxy @RegistrationChain)
            , check interactive "mutual root"   (Proxy @RegistrationEven)
            , check interactive "mutual peer"   (Proxy @RegistrationOdd)
+           , check interactive "Maybe self"    (Proxy @RegistrationMaybe)
+           , check interactive "Either self"   (Proxy @RegistrationEither)
            ]
        | (phase, interactive) <- [("symbolic", Nothing), ("query named", Just False), ("query unnamed", Just True)]
        ]
