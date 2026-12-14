@@ -34,7 +34,7 @@ module Data.SBV.Core.Kind (
         , withADTDependencies, adtKindDependencies
         , BVIsNonZero, ValidFloat, intOfProxy
         , showBaseKind, needsFlattening
-        , eqCheckIsObjectEq, containsFloats, isSomeKindOfFloat, expandKinds
+        , eqCheckIsObjectEq, containsFloats, containsFloatsDeep, isSomeKindOfFloat, expandKinds
         , substituteADTVars
         , kRoundingMode
         ) where
@@ -454,6 +454,11 @@ eqCheckIsObjectEq = not . any bad . expandKinds
 -- | Same as above, except only for floats
 containsFloats :: Kind -> Bool
 containsFloats = any isSomeKindOfFloat . expandKinds
+
+-- | Are there floats in this kind, also looking into the ADTs that it only refers to by name? A field of an ADT
+-- that is another ADT is such a reference, and what is inside that one does not show in the kind itself.
+containsFloatsDeep :: Kind -> Bool
+containsFloatsDeep k = any containsFloats (k : concatMap adtKindDependencies (expandKinds k))
 
 -- | Is some sort of a float?
 isSomeKindOfFloat :: Kind -> Bool

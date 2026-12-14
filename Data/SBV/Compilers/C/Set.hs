@@ -58,6 +58,7 @@ import Data.SBV.Compilers.C.Value      ( byValueEqual
                                        )
 import Data.SBV.Compilers.CodeGen      (CgConfig)
 import Data.SBV.Core.Data
+import Data.SBV.Core.Concrete          (canonicalSetElements, setNonElements)
 import Data.SBV.Core.Kind              (expandKinds)
 import Data.SBV.Core.Symbolic          (SetOp(..))
 
@@ -242,7 +243,9 @@ setRuntime cfg constructorsOf kinds = text . unlines . map markUnused $ commonRu
          | setSupported cfg kind = setKindRuntime cfg constructorsOf kind
          | True                  = error $ "SBV->C: Unsupported set kind: " ++ show kind
 
--- | Render a regular or complemented set constant.
+-- | Render a regular or complemented set constant. For floats, a set never has
+-- the negative zero or NaN in it, so a complemented constant leaves these out
+-- explicitly: The complement operation does the same, and the two must agree.
 setConst :: (CV -> Doc) -> CV -> Maybe Doc
 setConst renderElement (CV kind@(KSet elementKind) (CSet value))
   = Just $ text "((" P.<> text (setCType kind) P.<> text ") {"
@@ -253,8 +256,8 @@ setConst renderElement (CV kind@(KSet elementKind) (CSet value))
        P.<> text (if isComplement then "true" else "false")
        P.<> text "})"
  where (isComplement, stored) = case value of
-                                  RegularSet entries    -> (False, entries)
-                                  ComplementSet entries -> (True,  entries)
+                                  RegularSet entries    -> (False, canonicalSetElements elementKind entries)
+                                  ComplementSet entries -> (True,  canonicalSetElements elementKind entries `Set.union` Set.fromList (setNonElements elementKind))
        values = Set.toAscList stored
        elements
          | null values = text "NULL"

@@ -30,7 +30,8 @@ import qualified Data.Text            as T
 import           Data.Text            (Text)
 
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars)
+import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars, isSomeKindOfFloat)
+import Data.SBV.Core.Concrete (setNonElements)
 import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.Core.SizedFloats (fpZero)
 import Data.SBV.Control.Types
@@ -1109,12 +1110,6 @@ nameRestrictions s (SBVType inputKS) = restrict
                           [] -> error $ "SBV.declareName: Unexpected empty type for: " ++ T.unpack s
                           _  -> (init inputKS, last inputKS)
 
-        -- Does the kind KChar and KRational *not* occur in the result anywhere?
-        noCharOrRat   = all notCharOrRat (expandKinds result)
-           where notCharOrRat KChar     = False
-                 notCharOrRat KRational = False
-                 notCharOrRat _         = True
-
         needsQuant    = not $ null args
 
         resultVar | needsQuant = binder "result"
@@ -1124,7 +1119,7 @@ nameRestrictions s (SBVType inputKS) = restrict
         argTList  = ["(" <> a <> " " <> smtType k <> ")" | (a, k) <- zip argList args]
         resultExp = "(" <> s <> " " <> T.unwords argList <> ")"
 
-        restrict | noCharOrRat = []
+        restrict | null constraints = []   -- nothing to restrict in the result
                  | needsQuant  =    [               "(assert (forall (" <> T.unwords argTList <> ")"
                                     ,               "                (let ((" <> resultVar <> " " <> resultExp <> "))"
                                     ]
@@ -1247,6 +1242,9 @@ kindRestrictions nm0 = walk 0 nm0 cstr
                                                 cstrs = walk (d+1) ("(seq.nth " <> nm <> " " <> fnm <> ")") f k
                                             in mkAnd cstrs $ \hole -> ["(forall ((" <> fnm <> " " <> smtType KUnbounded <> ")) (=> (and (>= " <> fnm <> " 0) (< " <> fnm <> " (seq.len " <> nm <> "))) " <> hole <> "))"]
         walk  d  nm f (KSet k)
+          -- A set of floats does not have the values that are never elements, see 'setNonElements'. There are
+          -- only two of those, so we need no quantifier here.
+          | isSomeKindOfFloat k           = ["(not (select " <> nm <> " " <> cvtCV (CV k e) <> "))" | e <- setNonElements k]
           | charRatFree k                 = []
           | True                          = let fnm    = binder ("set" <> showText d)
                                                 -- the restrictions are those of the element, and they apply to the members of the set
@@ -1273,11 +1271,12 @@ kindRestrictions nm0 = walk 0 nm0 cstr
                                          then mkAnd cstrs $ \hole -> ["(=> " <> isC <> " " <> hole <> ")"]
                                          else cstrs
 
-        -- Does the kind KChar and KRational *not* occur in the kind anywhere?
-        charRatFree k = all notCharOrRat (expandKinds k)
-           where notCharOrRat KChar     = False
-                 notCharOrRat KRational = False
-                 notCharOrRat _         = True
+        -- Is there nothing to restrict in this kind? That is, no characters, no rationals, and no sets of floats anywhere in it.
+        charRatFree k = all unrestricted (expandKinds k)
+           where unrestricted KChar     = False
+                 unrestricted KRational = False
+                 unrestricted (KSet ek) = not (isSomeKindOfFloat ek)
+                 unrestricted _         = True
 
 -----------------------------------------------------------------------------------------------
 -- Casts supported by SMTLib. (From: <https://smt-lib.org/theories-FloatingPoint.shtml>)

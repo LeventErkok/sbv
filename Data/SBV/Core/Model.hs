@@ -122,7 +122,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
-import Data.SBV.Core.Concrete (checkedChar, checkedString)
+import Data.SBV.Core.Concrete (checkedChar, checkedString, canonicalSetElements)
 import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Sized
@@ -432,7 +432,9 @@ instance (Arbitrary a, Arbitrary b) => Arbitrary (ArrayModel a b) where
 instance (Ord a, SymVal a) => SymVal (RCSet a) where
   mkSymVal = genMkSymVar (kindOf (Proxy @(RCSet a)))
 
-  literal eur = SBV $ SVal k $ Left $ CV k $ CSet $ dir $ Set.map toCV s
+  -- For floats, a set has one zero and no NaN, as in "Data.Set". See 'canonicalSetElements'. We go through the
+  -- list of elements: A Haskell set that had a NaN put in it does not work as a set anymore.
+  literal eur = SBV $ SVal k $ Left $ CV k $ CSet $ dir $ canonicalSetElements (kindOf (Proxy @a)) $ Set.fromList $ map toCV $ Set.toList s
     where (dir, s) = case eur of
                       RegularSet x    -> (RegularSet,    x)
                       ComplementSet x -> (ComplementSet, x)

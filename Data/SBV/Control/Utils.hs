@@ -88,6 +88,7 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
 import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, expandKinds, isSomeKindOfFloat, substituteADTVars)
+import Data.SBV.Core.Concrete    (setNonElements)
 import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual)
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
@@ -1109,8 +1110,9 @@ recoverKindedValue si k e =
                                                                   CString _   -> []
                                                                   _           -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
                                                       Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
+                                   -- For floats, the solver tells us about the values that are never in a set, skip those
                                    _             -> case recoverKindedValue si ke x of
-                                                      Just v  -> [cvVal v]
+                                                      Just v  -> [cvVal v | cvVal v `notElem` setNonElements ke]
                                                       Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
 
         interpretTuple te = walk (1 :: Int) (zipWith (recoverKindedValue si) ks args) []

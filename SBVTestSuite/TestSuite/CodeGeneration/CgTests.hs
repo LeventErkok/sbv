@@ -259,7 +259,8 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "compile arbitrary-width symbolic sets" wideSymbolicSets
   , testCase "compile character symbolic sets" characterSets
   , testCase "compile arbitrary floating-point symbolic sets" arbitraryFloatSets
-  , testCase "preserve native floating-point set equality" nativeFloatSets
+  , testCase "native floating-point sets follow Data.Set" nativeFloatSets
+  , testCase "complements of floating-point sets agree with the full set" floatSetComplements
   , testCase "compile sets with mapped numeric elements" mappedNumericSets
   , testCase "return owned sets from a generated library" ownedSetLibrary
   , testCase "compile sets of exact GMP values" exactGMPSets
@@ -1953,8 +1954,8 @@ arbitraryFloatSets = do
   assertBool "Expected arbitrary-float set equality to use object equality"
              ("sbv_fp_e7_s19_obj_eq(left, right)" `isInfixOf` generated)
 
--- | Check that native floating-point set operations treat NaNs as identical
--- objects while distinguishing positive and negative zero.
+-- | Check that native floating-point set operations follow "Data.Set": NaN is
+-- never an element, and positive and negative zero are the same element.
 nativeFloatSets :: Assertion
 nativeFloatSets = withSystemTempDirectory "sbv-native-float-sets" $ \dir -> do
   let program = do
@@ -1970,12 +1971,38 @@ nativeFloatSets = withSystemTempDirectory "sbv-native-float-sets" $ \dir -> do
             positiveSet   = SS.singleton positiveValue
             negativeSet   = SS.singleton negativeValue
         cgOutput "nanMember" (nanValue `SS.member` nanSet)
-        cgOutput "zeroObjectsDiffer" (positiveSet ./== negativeSet)
+        cgOutput "zerosDiffer" (positiveSet ./== negativeSet)
         cgReturn (SS.union nanSet positiveSet)
 
   stdoutText <- compileProgramAndRunGenerated dir "nativeFloatSets" program
-  assertBool ("Expected native floating-point set object equality, received:\n" ++ stdoutText)
-             ("nanMember = 1" `isInfixOf` stdoutText && "zeroObjectsDiffer = 1" `isInfixOf` stdoutText)
+  assertBool ("Expected native floating-point sets to have no NaN and one zero, received:\n" ++ stdoutText)
+             ("nanMember = 0" `isInfixOf` stdoutText && "zerosDiffer = 0" `isInfixOf` stdoutText)
+
+-- | Check that the complement of a set of floats, the full set, and deleting
+-- from the full set all agree in generated code: None of them has NaN or the
+-- negative zero in it.
+floatSetComplements :: Assertion
+floatSetComplements = mapM_ check [0x3f800000, 0x80000000, 0x7fc00000]   -- 1, the negative zero, NaN
+  where check bitPattern = withSystemTempDirectory "sbv-float-set-complements" $ \dir -> do
+          let program = do
+                cgOverwriteFiles True
+                cgSetDriverValues [bitPattern]
+                bits <- cgInput "bits" :: SBVCodeGen SWord32
+                let x = sWord32AsSFloat bits
+                    s = SS.singleton x
+                    t = SS.union s (SS.complement s)
+                cgOutput "fullIsSubset"       (SS.full `SS.isSubsetOf` t)
+                cgOutput "unionIsFull"        (t .=== SS.full)
+                cgOutput "complementIsDelete" (SS.complement s .=== SS.delete x SS.full)
+                cgOutput "twiceIsSame"        (SS.complement (SS.complement s) .=== s)
+                cgOutput "nanInComplement"    (nan `SS.member` SS.complement s)
+                cgOutput "zeroInComplement"   ((-0) `SS.member` SS.complement s)
+                cgReturn (SS.complement SS.empty .=== (SS.full :: SSet Float))
+
+          stdoutText <- compileProgramAndRunGenerated dir "floatSetComplements" program
+          let zeroExpected = if bitPattern == 0x80000000 then "zeroInComplement = 0" else "zeroInComplement = 1"
+          assertBool ("Expected complements of floating-point sets to agree with the full set, received:\n" ++ stdoutText)
+                     (all (`isInfixOf` stdoutText) ["fullIsSubset = 1", "unionIsFull = 1", "complementIsDelete = 1", "twiceIsSame = 1", "nanInComplement = 0", zeroExpected])
 
 -- | Exercise sets after explicitly selecting the historical native mappings
 -- for unbounded integers and reals.

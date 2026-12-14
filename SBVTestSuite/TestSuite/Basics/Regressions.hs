@@ -48,6 +48,13 @@ data Tag = Tag Char (Maybe Bool)
 
 mkSymbolic [''Tag]
 
+-- | A float inside an ADT, and that ADT inside another: Used to check that sets of these are not accepted.
+data NumF = NumF Float | NoNumF deriving (Eq, Ord)
+data BoxF = BoxF NumF  | NoBoxF deriving (Eq, Ord)
+
+mkSymbolic [''NumF]
+mkSymbolic [''BoxF]
+
 -- | Run a computation, the gold file shows what it produced, or how it was rejected.
 run :: TestName -> IO String -> TestTree
 run nm act = goldenString nm $ do
@@ -236,9 +243,40 @@ tests = testGroup "Basics.Regressions"
                                        r2 <- proveWith z3 $ \(s :: SSet Float) -> S.isSubsetOf S.full s  .=> S.member    1 s
                                        r3 <- proveWith z3 $ sNot $ S.isSubsetOf S.full (S.singleton 1 :: SSet Float)
                                        r4 <- proveWith z3 $ sNot $ S.isSubsetOf (1 `S.delete` S.full) (S.empty :: SSet Float)
-                                       r5 <- proveWith z3 $ \(s :: SSet (Char, Float))     -> S.isSubsetOf s S.empty .=> S.notMember (literal ('a', 1)) s
-                                       r6 <- proveWith z3 $ \(s :: SSet (Rational, Float)) -> S.isSubsetOf s S.empty .=> S.notMember (literal (1,   1)) s
+                                       r5 <- proveWith z3 $ \(s :: SSet Double) -> S.isSubsetOf s S.empty .=> S.notMember 1 s
+                                       r6 <- proveWith z3 $ \(s :: SSet FPHalf) -> S.isSubsetOf s S.empty .=> S.notMember 1 s
                                        pure $ show (r1, r2, r3, r4, r5, r6)
+   , run "regress_setFloatZeros"  $ do r1 <- proveWith z3 $ S.member (-0) (S.insert 0 (S.empty :: SSet Float))
+                                       r2 <- proveWith z3 $ \(s :: SSet Float) -> S.member 0 s .== S.member (-0) s
+                                       r3 <- proveWith z3 $ \(x :: SFloat) y s -> x .== y .=> S.member x s .== S.member y s
+                                       r4 <- proveWith z3 $ \(s :: SSet Double) -> S.notMember 0 (S.delete (-0) s)
+                                       r5 <- proveWith z3 $ \(s :: SSet FPHalf) -> S.member (-0) (S.insert 0 s)
+                                       pure $ show (r1, r2, r3, r4, r5)
+   , run "regress_setFloatNaN"    $ do r1 <- proveWith z3 $ sNot $ S.member nan (S.insert nan (S.empty :: SSet Float))
+                                       r2 <- proveWith z3 $ \(x :: SFloat) s -> S.member x (S.insert x s) .== sNot (fpIsNaN x)
+                                       r3 <- proveWith z3 $ \(y :: SFloat) s -> S.member y (S.insert nan s) .== S.member y s
+                                       r4 <- proveWith z3 $ \(y :: SDouble) s -> S.member y (S.delete nan s) .== S.member y s
+                                       r5 <- proveWith z3 $ \(x :: SFPHalf) s -> fpIsNaN x .=> S.notMember x s
+                                       pure $ show (r1, r2, r3, r4, r5)
+   , run "regress_setFloatFull"   $ do r1 <- proveWith z3 $ \(x :: SFloat) -> S.member x S.full .== sNot (fpIsNaN x)
+                                       r2 <- proveWith z3 $ \(x :: SFloat) s -> S.member x (S.complement s) .== (sNot (fpIsNaN x) .&& S.notMember x s)
+                                       r3 <- proveWith z3 $ \(s :: SSet Float) -> let t = S.complement (S.complement s) in s `S.isSubsetOf` t .&& t `S.isSubsetOf` s
+                                       r4 <- proveWith z3 $ \(s :: SSet Double) -> S.full `S.isSubsetOf` (s `S.union` S.complement s)
+                                       r5 <- proveWith z3 $ \(s :: SSet Float) -> S.isSubsetOf S.full s .=> S.member (-0) s
+                                       pure $ show (r1, r2, r3, r4, r5)
+   , run "regress_setFloatConst"  $ pure $ show ( S.fromList [0, -0, 0/0, 1 :: Float]
+                                                , (-0) `S.insert` S.singleton (0 :: SFloat)
+                                                , S.complement (S.fromList [-0 :: Double])
+                                                , ( unliteral (S.member (-0) (S.fromList [0 :: Float]))
+                                                  , unliteral (S.member nan (nan `S.insert` (S.empty :: SSet Float)))
+                                                  , unliteral (S.member 0 ((-0) `S.delete` S.fromList [0, 1 :: Float]))
+                                                  , unliteral (S.fromList [0 :: Float] `S.isSubsetOf` S.fromList [-0, 2])
+                                                  )
+                                                )
+   , run "regress_setFloatModel"  $ show <$> satWith z3 (\(s :: SSet Float) -> S.member (-0) s .&& S.notMember 1 s .&& S.member 2 s)
+   , run "regress_setFloatNested" $ show <$> proveWith z3 (\(s :: SSet (Integer, Float)) -> S.member (literal (1, 1)) (S.insert (literal (1, 1)) s))
+   , run "regress_setFloatADT"    $ show <$> satWith z3 (\(s :: SSet NumF) -> S.member (sNumF 0) s .&& S.notMember (sNumF (-0)) s)
+   , run "regress_setFloatADTADT" $ show <$> satWith z3 (\(s :: SSet BoxF) -> S.member (sBoxF (sNumF 0)) s .&& S.notMember (sBoxF (sNumF (-0))) s)
    , run "regress_complSymbolic"  $ show <$> satWith z3 (\(s :: SSet Char) -> s .== S.complement s)
    ]
 

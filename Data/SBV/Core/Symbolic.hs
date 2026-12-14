@@ -1665,7 +1665,19 @@ registerKind st k
          KApp _ ks       -> mapM_ (registerKind st) ks
          KADT _ pks cks  -> mapM_ (registerKind st) (map snd pks ++ concatMap snd cks ++ adtKindDependencies k)
          KList     ek    -> registerKind st ek
-         KSet      ek    -> registerKind st ek
+         KSet      ek
+           | containsFloatsDeep ek && not (isSomeKindOfFloat ek)
+           -> error $ unlines [ ""
+                              , "*** Data.SBV: Unsupported: A set whose elements have floats inside them: " ++ show k
+                              , "***"
+                              , "*** Sets follow Data.Set for floats: The two zeros are the same element, and NaN is"
+                              , "*** never an element. SBV supports this for sets of floats, but not if the floats"
+                              , "*** are inside the elements, as in a set of tuples or of a data type with a float in it."
+                              , "***"
+                              , "*** Please report this as a feature request."
+                              ]
+           | True
+           -> registerKind st ek
          KTuple    eks   -> mapM_ (registerKind st) eks
          KArray    k1 k2 -> mapM_ (registerKind st) [k1, k2]
 

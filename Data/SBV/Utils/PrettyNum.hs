@@ -38,6 +38,7 @@ import qualified Numeric as N (showHFloat)
 
 import Data.SBV.Core.Data
 import Data.SBV.Core.Kind (smtType, showBaseKind, expandKinds)
+import Data.SBV.Core.Concrete (canonicalSetElements, setNonElements)
 
 import Data.SBV.Core.AlgReals    (algRealToSMTLib2)
 import Data.SBV.Core.SizedFloats (fprToSMTLib2, bfToString)
@@ -439,7 +440,7 @@ cvToSMTLib x
 
         smtLibSet :: Kind -> RCSet CVal -> Text
         smtLibSet k set = case set of
-                            RegularSet    rs -> Set.foldr' (modify "true")  (start "false") rs
+                            RegularSet    rs -> Set.foldr' (modify "true")  (start "false") (canonicalSetElements ke rs)
                             ComplementSet rs
                               | noComplement -> error $ unlines [ ""
                                                                 , "*** Data.SBV: The universal set, or the complement of a set, is not available for the type " ++ show k
@@ -451,7 +452,8 @@ cvToSMTLib x
                                                                 , "***"
                                                                 , "*** for a discussion."
                                                                 ]
-                              | True         -> Set.foldr' (modify "false") (start "true")  rs
+                              -- For floats, the solver has values that are never in a set: Leave them out of the complement too
+                              | True         -> Set.foldr' (modify "false") (start "true")  (canonicalSetElements ke rs `Set.union` Set.fromList (setNonElements ke))
           where ke = case k of
                        KSet ek -> ek
                        _       -> error $ "SBV.cvToSMTLib: Impossible case (smtLibSet), received kind: " ++ show k

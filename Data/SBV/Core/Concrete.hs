@@ -38,6 +38,7 @@ import Data.Proxy
 
 import Data.SBV.Utils.Numeric (fpIsEqualObjectH, fpCompareObjectH)
 
+import Data.Maybe (mapMaybe)
 import Data.Set (Set)
 import qualified Data.Set as Set
 
@@ -463,6 +464,34 @@ mkConstCV k@KList{}       a = error $ "Unexpected call to mkConstCV (" ++ show k
 mkConstCV k@KSet{}        a = error $ "Unexpected call to mkConstCV (" ++ show k ++ ") with value: " ++ show (toInteger a)
 mkConstCV k@KTuple{}      a = error $ "Unexpected call to mkConstCV (" ++ show k ++ ") with value: " ++ show (toInteger a)
 mkConstCV k@KArray{}      a = error $ "Unexpected call to mkConstCV (" ++ show k ++ ") with value: " ++ show (toInteger a)
+
+-- | The values of a kind that a set never has as elements. Sets follow "Data.Set" when the elements are floats: The two
+-- zeros are the same element, and @NaN@ is never one. The solver however tells the two zeros apart, and @NaN@ is a value
+-- like any other for it. So, we only ever put the positive zero in a set, to stand for both; and we make sure that the
+-- negative zero and @NaN@ are not in it. These are those two values. For kinds other than floats there are none.
+setNonElements :: Kind -> [CVal]
+setNonElements k
+  | isSomeKindOfFloat k = map cvVal [fpConstCV k (-0) (-0) (fpZero True), fpConstCV k (0/0) (0/0) fpNaN]
+  | True                = []
+
+-- | The value that stands for the given one in a set, if it can be an element. See 'setNonElements'.
+canonicalSetElement :: Kind -> CVal -> Maybe CVal
+canonicalSetElement k v
+  | not (isSomeKindOfFloat k) = Just v
+  | isNaNV                    = Nothing
+  | isZeroV                   = Just $ cvVal $ fpConstCV k 0 0 (fpZero False)
+  | True                      = Just v
+  where (isNaNV, isZeroV) = case v of
+                              CFloat  f -> (isNaN f,   f == 0)
+                              CDouble d -> (isNaN d,   d == 0)
+                              CFP     f -> (fpIsNaN f, fpIsZero f)
+                              _         -> (False,     False)
+
+-- | The elements of a set, each replaced by the value that stands for it. See 'setNonElements'.
+canonicalSetElements :: Kind -> Set CVal -> Set CVal
+canonicalSetElements k s
+  | isSomeKindOfFloat k = Set.fromList $ mapMaybe (canonicalSetElement k) (Set.toList s)
+  | True                = s
 
 -- | Create a constant value from a floating-point value.
 fpConstCV ::

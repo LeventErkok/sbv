@@ -19,6 +19,13 @@
 -- which is something you cannot do in Haskell! Conversely, you cannot compute
 -- the size of a symbolic set (as it can be infinite!), nor you can turn
 -- it into a list or necessarily enumerate its elements.
+--
+-- Sets of floats follow "Data.Set" as well: The two zeros are the same element,
+-- and @NaN@ is never an element of a set, not even of the full set. Inserting
+-- @NaN@ does nothing. (In Haskell, a set does not work as a set anymore once a
+-- @NaN@ is inserted, so there is nothing to follow there.) This is supported for
+-- sets of floats, but not for sets whose elements have floats inside them, such
+-- as a set of tuples: Those cannot be used in proofs.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE CPP                 #-}
@@ -51,11 +58,14 @@ import Prelude hiding (null)
 import Data.Proxy (Proxy(Proxy))
 import qualified Data.Set as Set
 
+import Control.Monad (foldM)
+
 import Data.SBV.Core.Data
-import Data.SBV.Core.Model () -- instances only
+import Data.SBV.Core.Model (ite)
 import Data.SBV.Core.Symbolic (SetOp(..))
 
 import Data.SBV.Core.Kind
+import Data.SBV.Core.Concrete (setNonElements, canonicalSetElement, canonicalSetElements)
 
 #ifdef DOCTEST
 -- $setup
@@ -108,8 +118,46 @@ singleton = (`insert` (empty :: SSet a))
 -- {1,2,3} :: {SInteger}
 -- >>> fromList [5,5,5,12,12,3]
 -- {3,5,12} :: {SInteger}
+--
+-- For floats, the two zeros are the same element and @NaN@ is never an element, as in "Data.Set":
+--
+-- >>> fromList [0, -0, 0/0, 1 :: Float]
+-- {0.0,1.0} :: {SFloat}
 fromList :: forall a. (Ord a, SymVal a) => [a] -> SSet a
-fromList = literal . RegularSet . Set.fromList
+fromList xs = SBV $ SVal k $ Left $ CV k $ CSet $ RegularSet $ canonicalSetElements ek $ Set.fromList $ map toCV xs
+  where ek = kindOf (Proxy @a)
+        k  = KSet ek
+
+        -- We do not go through a Haskell set of the elements: That does not work as a set if there is a NaN in the list
+        toCV x = case unSBV (literal x) of
+                   SVal _ (Left cv) -> cvVal cv
+                   _                -> error "Data.SBV.Set.fromList: Impossible happened, literal is not a constant"
+
+-- | Can we compute with constant sets of this element type in Haskell? We can, if equality of the elements is the same
+-- for Haskell and the solver. That is not the case for floats in general. But a set of floats only has values for which
+-- it is: There is one zero in it, and no @NaN@. See 'floatElement'.
+canFold :: Kind -> Bool
+canFold k = eqCheckIsObjectEq k || isSomeKindOfFloat k
+
+-- | Sets follow "Data.Set" when the elements are floats: The two zeros are the same element, and @NaN@ is never
+-- an element. (In Haskell, a set does not work as a set anymore once a @NaN@ is inserted. For us, inserting it does nothing.)
+-- The solver tells the zeros apart and has @NaN@ as a value, so we never let it see those as elements: Given an element,
+-- we return whether it is @NaN@, and the value that stands for it in a set otherwise, which only differs for the
+-- negative zero. For element types other than floats, there is nothing to do.
+floatElement :: forall a. SymVal a => SBV a -> Maybe (SBool, SBV a)
+floatElement se
+  | not (isSomeKindOfFloat k)
+  = Nothing
+  | SVal _ (Left cv) <- unSBV se
+  = Just $ case canonicalSetElement k (cvVal cv) of
+             Nothing -> (sTrue,  se)
+             Just v  -> (sFalse, SBV $ SVal k $ Left $ CV k v)
+  | True
+  = Just (is FP_IsNaN, ite (is FP_IsZero) zero se)
+  where k    = kindOf (Proxy @a)
+        zero = SBV $ SVal k $ Left $ mkConstCV k (0 :: Integer)
+        is o = SBV $ SVal KBool $ Right $ cache $ \st -> do sv <- sbvToSV st se
+                                                            newExpr st KBool $ SBVApp (IEEEFP o) [sv]
 
 -- | Is this the constant empty set? We can compute with it at any element type: There are no elements to compare.
 isE :: (Ord a, SymVal a) => SSet a -> Bool
@@ -151,6 +199,11 @@ knownFull s
 --
 -- The complement of a constant set is computed directly. For a symbolic set whose elements contain
 -- characters or rationals the complement is not supported, see 'full'.
+--
+-- For floats, the complement has no @NaN@ in it, as no set does:
+--
+-- >>> prove $ \x (s :: SSet Float) -> x `member` complement s .== (sNot (fpIsNaN x) .&& x `notMember` s)
+-- Q.E.D.
 complement :: forall a. (Ord a, SymVal a) => SSet a -> SSet a
 complement ss
   -- Concrete sets are fine at any type: We know exactly what is in them. (If the result is sent to the solver for
@@ -173,10 +226,14 @@ complement ss
         k  = KSet ek
 
         -- If there are no elements, then how they compare does not matter
-        ok es = Set.null es || eqCheckIsObjectEq ek
+        ok es = Set.null es || canFold ek
 
+        -- For floats, the solver's complement has the values that are never in a set, take them out
         r st = do svs <- sbvToSV st ss
-                  newExpr st k $ SBVApp (SetOp SetComplement) [svs]
+                  c   <- newExpr st k $ SBVApp (SetOp SetComplement) [svs]
+                  let remove cur e = do sve <- sbvToSV st (SBV (SVal ek (Left (CV ek e))) :: SBV a)
+                                        newExpr st k $ SBVApp (SetOp SetDelete) [sve, cur]
+                  foldM remove c (setNonElements ek)
 
 -- | Insert an element into a set.
 --
@@ -201,8 +258,22 @@ complement ss
 --
 -- >>> prove $ \x -> insert x full .== (full :: SSet Integer)
 -- Q.E.D.
+--
+-- For floats, the two zeros are the same element, and inserting @NaN@ does nothing:
+--
+-- >>> prove $ \(s :: SSet Float) -> (-0) `member` (0 `insert` s)
+-- Q.E.D.
+-- >>> prove $ \x (s :: SSet Float) -> x `member` (x `insert` s) .== sNot (fpIsNaN x)
+-- Q.E.D.
 insert :: forall a. (Ord a, SymVal a) => SBV a -> SSet a -> SSet a
-insert se ss
+insert elt ss
+  | Just (nanElt, e) <- floatElement elt = ite nanElt ss (ins e)
+  | True                                = ins elt
+  where ins = insertElement ss
+
+-- | Insert an element into a set, where the element is one that a set can have. See 'floatElement'.
+insertElement :: forall a. (Ord a, SymVal a) => SSet a -> SBV a -> SSet a
+insertElement ss se
   -- Case 0: Inserting into the full set does nothing, and inserting a constant into the empty set needs no comparisons
   | isU ss
   = ss
@@ -210,15 +281,15 @@ insert se ss
   = literal $ RegularSet $ Set.singleton e
 
   -- Case 1: Constant regular set, just add it:
-  | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
+  | canFold ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
   = literal $ RegularSet $ e `Set.insert` rs
 
   -- Case 2: Constant complement set, with element in the complement, just remove it:
-  | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (ComplementSet cs) <- unliteral ss, e `Set.member` cs
+  | canFold ka, Just e <- unliteral se, Just (ComplementSet cs) <- unliteral ss, e `Set.member` cs
   = literal $ ComplementSet $ e `Set.delete` cs
 
   -- Case 3: Constant complement set, with element not in the complement. It's already there:
-  | eqCheckIsObjectEq ka, Just _ <- unliteral se, Just ComplementSet{} <- unliteral ss
+  | canFold ka, Just _ <- unliteral se, Just ComplementSet{} <- unliteral ss
   = ss
 
   -- Otherwise, go symbolic
@@ -255,7 +326,14 @@ insert se ss
 -- >>> prove $ \x -> delete x empty .== (empty :: SSet Integer)
 -- Q.E.D.
 delete :: forall a. (Ord a, SymVal a) => SBV a -> SSet a -> SSet a
-delete se ss
+delete elt ss
+  | Just (nanElt, e) <- floatElement elt = ite nanElt ss (del e)
+  | True                                = del elt
+  where del = deleteElement ss
+
+-- | Delete an element from a set, where the element is one that a set can have. See 'floatElement'.
+deleteElement :: forall a. (Ord a, SymVal a) => SSet a -> SBV a -> SSet a
+deleteElement ss se
   -- Case 0: Deleting from the empty set does nothing, and deleting a constant from the full set needs no comparisons
   | isE ss
   = ss
@@ -263,15 +341,15 @@ delete se ss
   = literal $ ComplementSet $ Set.singleton e
 
   -- Case 1: Constant regular set, just remove it:
-  | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
+  | canFold ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
   = literal $ RegularSet $ e `Set.delete` rs
 
   -- Case 2: Constant complement set, with element missing in the complement, just add it:
-  | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (ComplementSet cs) <- unliteral ss, e `Set.notMember` cs
+  | canFold ka, Just e <- unliteral se, Just (ComplementSet cs) <- unliteral ss, e `Set.notMember` cs
   = literal $ ComplementSet $ e `Set.insert` cs
 
   -- Case 3: Constant complement set, with element in the complement. It's already missing:
-  | eqCheckIsObjectEq ka, Just _ <- unliteral se, Just ComplementSet{} <- unliteral ss
+  | canFold ka, Just _ <- unliteral se, Just ComplementSet{} <- unliteral ss
   = ss
 
   -- Otherwise, go symbolic
@@ -294,8 +372,22 @@ delete se ss
 --
 -- >>> prove $ \x -> x `member` (full :: SSet Integer)
 -- Q.E.D.
+--
+-- For floats, the two zeros are the same element, and @NaN@ is never an element:
+--
+-- >>> prove $ \(s :: SSet Float) -> 0 `member` s .== (-0) `member` s
+-- Q.E.D.
+-- >>> prove $ \x -> x `member` (full :: SSet Float) .== sNot (fpIsNaN x)
+-- Q.E.D.
 member :: forall a. (Ord a, SymVal a) => SBV a -> SSet a -> SBool
-member se ss
+member elt ss
+  | Just (nanElt, e) <- floatElement elt = sNot nanElt .&& mem e
+  | True                                = mem elt
+  where mem = memberElement ss
+
+-- | Test for membership, where the element is one that a set can have. See 'floatElement'.
+memberElement :: forall a. (Ord a, SymVal a) => SSet a -> SBV a -> SBool
+memberElement ss se
   -- Case 0: Nothing is in the empty set, and everything is in the full one. No need to look at the element.
   | isE ss
   = sFalse
@@ -303,11 +395,11 @@ member se ss
   = sTrue
 
   -- Case 1: Constant regular set, just check:
-  | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
+  | canFold ka, Just e <- unliteral se, Just (RegularSet rs) <- unliteral ss
   = literal $ e `Set.member` rs
 
   -- Case 2: Constant complement set, check for non-member
-  | eqCheckIsObjectEq ka, Just e <- unliteral se, Just (ComplementSet cs) <- unliteral ss
+  | canFold ka, Just e <- unliteral se, Just (ComplementSet cs) <- unliteral ss
   = literal $ e `Set.notMember` cs
 
   -- Otherwise, go symbolic
@@ -400,16 +492,16 @@ isSubsetOf sa sb
   = literal b
 
   -- Case 1: Constant regular sets, just check:
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ a `Set.isSubsetOf` b
 
   -- Case 2: Constant complement sets, check in the reverse direction:
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ b `Set.isSubsetOf` a
 
   -- Case 3: Constant regular set and a complement set, check they're disjoint. (Note that we don't
   -- handle the reverse case, as that depends on whether the element type is finite.)
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ a `Set.disjoint` b
 
   -- Otherwise, go symbolic
@@ -497,17 +589,17 @@ union sa sb
   | isU sb = sb
 
   -- Case 1: Constant regular sets, just compute
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.union` b
 
   -- Case 2: Constant complement sets, complement the intersection:
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ ComplementSet $ a `Set.intersection` b
 
   -- Case 3: Constant regular and complement sets, complement the difference:
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ ComplementSet $ b `Set.difference` a
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ ComplementSet $ a `Set.difference` b
 
   -- Otherwise, go symbolic
@@ -552,17 +644,17 @@ intersection sa sb
   | isU sb = sa
 
   -- Case 1: Constant regular sets, just compute
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.intersection` b
 
   -- Case 2: Constant complement sets, complement the union:
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ ComplementSet $ a `Set.union` b
 
   -- Case 3: Constant regular and complement sets, remove the complement from the regular one:
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.difference` b
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ b `Set.difference` a
 
   -- Otherwise, go symbolic
@@ -603,15 +695,15 @@ difference sa sb
   | isU sa = complement sb
 
   -- Case 1: Constant regular sets, just compute
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.difference` b
 
   -- Other constant cases, using: a `difference` b = a `intersection` complement b
-  | eqCheckIsObjectEq ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (RegularSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ RegularSet $ a `Set.intersection` b
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (RegularSet b) <- unliteral sb
   = literal $ ComplementSet $ a `Set.union` b
-  | eqCheckIsObjectEq ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
+  | canFold ka, Just (ComplementSet a) <- unliteral sa, Just (ComplementSet b) <- unliteral sb
   = literal $ RegularSet $ b `Set.difference` a
 
   -- Otherwise, go symbolic
