@@ -176,6 +176,7 @@
 [GOOD] (set-option :pp.decimal_precision 16)
 [SEND] (get-value (s14))
 [RECV] ((s14 11.0))
+[GOOD] (set-option :pp.decimal false)
 [SEND] (get-value (s15))
 [RECV] ((s15 12))
 [SEND] (get-value (s16))

@@ -1097,23 +1097,20 @@ recoverKindedValue si k e =
 
                  mbAssocs = parseSExprFunction setExpr
 
-                 decode (args, r) | isTrue r = ComplementSet $ Set.fromList [x | (x, False) <- concatMap (contents True)  args]  -- deletions from universal
-                                  | True     = RegularSet    $ Set.fromList [x | (x, True)  <- concatMap (contents False) args]  -- additions to empty
+                 decode (args, r) | isTrue r = ComplementSet $ Set.fromList [x | (x, False) <- concatMap contents args]  -- deletions from universal
+                                  | True     = RegularSet    $ Set.fromList [x | (x, True)  <- concatMap contents args]  -- additions to empty
 
-                 contents cvt ([v], r) = let t = isTrue r in map (, t) (element cvt v)
-                 contents _   bad      = tbd $ "Multi-valued set member seen: " ++ show bad
+                 contents ([v], r) = let t = isTrue r in map (, t) (element v)
+                 contents bad      = tbd $ "Multi-valued set member seen: " ++ show bad
 
-                 element cvt x = case (cvt, ke) of
-                                   (True, KChar) -> case recoverKindedValue si KString x of
-                                                      Just v  -> case cvVal v of
-                                                                  CString [c] -> [CChar c]
-                                                                  CString _   -> []
-                                                                  _           -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
-                                                      Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
-                                   -- For floats, the solver tells us about the values that are never in a set, skip those
-                                   _             -> case recoverKindedValue si ke x of
-                                                      Just v  -> [cvVal v | cvVal v `notElem` setNonElements ke]
-                                                      Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
+                 -- The solver also tells us about keys that are not values of the element kind: A string that is not a
+                 -- character where a character is expected (see 'notAValue'), and for floats the values that are never
+                 -- in a set. None of these is an element of a set, so we skip them.
+                 element x
+                   | notAValue si ke x = []
+                   | True              = case recoverKindedValue si ke x of
+                                           Just v  -> [cvVal v | cvVal v `notElem` setNonElements ke]
+                                           Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
 
         interpretTuple te = walk (1 :: Int) (zipWith (recoverKindedValue si) ks args) []
                 where (ks, n) = case k of
@@ -1221,6 +1218,50 @@ recoverKindedValue si k e =
                                                   , "   Kind: " ++ show someK
                                                   ]
 
+-- | Is this value of the solver not a value of the given kind for us? The solver represents characters by strings and
+-- rationals by reals, and it has strings that are not characters and reals that are not rationals. A set over a kind
+-- that has these in it can have such keys in the model the solver gives, and we skip them when we read the set. We
+-- only say so if we positively see such a value where a character or a rational is expected: If we cannot make sense
+-- of the expression, we leave it to 'recoverKindedValue' to complain. In particular, a real that the solver printed as
+-- a decimal which is cut off is not known to be irrational, and we do not skip it.
+notAValue :: SInfo -> Kind -> SExpr -> Bool
+notAValue si = go
+  where go k e = case k of
+          KChar     | ECon s <- e, Just str <- quoted s -> length (qfsToString str) /= 1
+          KRational | EReal AlgPolyRoot{} <- e          -> True   -- A root of a polynomial that the solver did not reduce to a rational
+
+          KApp n ks        -> case [(nm, ps, cstrs) | KADT nm ps cstrs <- sInfoKinds si, nm == n] of
+                                [(nm, ps, cstrs)] | length ks == length ps -> go (KADT nm (zip (map fst ps) ks) cstrs) e
+                                _                                          -> False
+
+          KADT nm dict def -> case dropAs e of
+                                EApp (ECon c : fs) | Just fks <- c `lookup` def, length fks == length fs
+                                  -> or $ zipWith go (map (substituteADTVars nm dict) fks) fs
+                                _ -> False
+
+          KTuple ks        -> case dropAs e of
+                                EApp (ECon c : fs) | "mkSBVTuple" `isPrefixOf` c, length fs == length ks -> or $ zipWith go ks fs
+                                _                                                                      -> False
+
+          KList ek         -> any (go ek) (items e)
+
+          _                -> False
+
+        -- The contents of a string constant
+        quoted s | length s >= 2 && "\"" `isPrefixOf` s && "\"" `isSuffixOf` s = Just $ drop 1 (init s)
+                 | True                                                        = Nothing
+
+        -- Drop the type ascription off of a constructor, if there is one
+        dropAs (EApp [ECon "as", i, _]) = dropAs i
+        dropAs (EApp (f@EApp{} : as))   = EApp (dropAs f : as)
+        dropAs o                        = o
+
+        -- The elements of a sequence
+        items (EApp [ECon "as", v, _])      = items v
+        items (EApp [ECon "seq.unit", v])   = [v]
+        items (EApp (ECon "seq.++" : rest)) = concatMap items rest
+        items _                             = []
+
 -- | Generalization of 'Data.SBV.Control.getValueCV'
 getValueCV :: (MonadIO m, MonadQuery m) => Maybe Int -> SV -> m CV
 getValueCV mbi s
@@ -1235,6 +1276,10 @@ getValueCV mbi s
                   send True   "(set-option :pp.decimal true)"
                   send True $ "(set-option :pp.decimal_precision " <> showText (printRealPrec cfg) <> ")"
                   rep2 <- getValueCVHelper mbi s
+
+                  -- Do not leave decimals on: Whatever is read next has to come as it is. A rational, by itself
+                  -- or inside something else, is not recognized as one if it comes as a decimal that is cut off.
+                  send True "(set-option :pp.decimal false)"
 
                   let bad = unexpected "getValueCV" "get-value" ("a real-valued binding for " ++ show s) Nothing (show (rep1, rep2)) Nothing
 

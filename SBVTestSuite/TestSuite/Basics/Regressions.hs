@@ -48,6 +48,61 @@ data Tag = Tag Char (Maybe Bool)
 
 mkSymbolic [''Tag]
 
+-- | A type that takes a parameter, to nest in itself: Not a recursive type. It has one constructor, so there is
+-- no other way to make a value of it than to go through the parameter.
+data Wrap a = Wrap a Integer
+
+mkSymbolic [''Wrap]
+
+-- | A type with a character, and a field where a type is nested in itself
+data Tag2 = Tag2 Char (Wrap (Wrap Bool))
+
+mkSymbolic [''Tag2]
+
+-- | A type nested in itself nine deep, as a type and as a field
+type Wrap9 a = Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap (Wrap a))))))))
+
+data Tag9 = Tag9 Char (Wrap9 Bool)
+
+mkSymbolic [''Tag9]
+
+-- | The same type used nine deep next to a short use of it, in either order; and nine deep around a parameter
+data ShortFirst = ShortFirst Char (Wrap Integer) (Wrap9 Bool)
+data LongFirst  = LongFirst  Char (Wrap9 Bool) (Wrap Integer)
+data Param a    = Param Char (Wrap9 a)
+
+mkSymbolic [''ShortFirst]
+mkSymbolic [''LongFirst]
+mkSymbolic [''Param]
+
+-- | A recursive type with a character, where the first constructor leads back to the type
+data Tr = TrF Tr Tr | TrL Char
+
+mkSymbolic [''Tr]
+
+-- | A recursive type that uses itself at a larger type each time, so no instance of it ever repeats
+data Grow a = Grow (Grow (a, a)) Integer | Stop Char
+
+mkSymbolic [''Grow]
+
+-- | A recursive type that uses itself at another type, but only once: After one step the type repeats. Nested in itself nine deep.
+data Stable a b = End Char a b | Next a (Stable a (a, a))
+
+mkSymbolic [''Stable]
+
+type St a  = Stable a Bool
+type St9 a = St (St (St (St (St (St (St (St (St a))))))))
+
+-- | Two types that are recursive with each other, where only the second one grows: The way back to the first is at a fixed type.
+-- The first one nested in itself nine deep. The second one has the constructor that grows first, so making a value of it
+-- has to run into the limit before it gets to the one that ends.
+data Outer a = OutEnd Char a | OutStep a (Inner a)
+data Inner b = InStep (Inner (b, b)) | InEnd Char b | Back (Outer Bool)
+
+mkSymbolic [''Outer, ''Inner]
+
+type Outer9 a = Outer (Outer (Outer (Outer (Outer (Outer (Outer (Outer (Outer a))))))))
+
 -- | A float inside an ADT, and that ADT inside another: Used to check that sets of these are not accepted.
 data NumF = NumF Float | NoNumF deriving (Eq, Ord)
 data BoxF = BoxF NumF  | NoBoxF deriving (Eq, Ord)
@@ -187,6 +242,38 @@ tests = testGroup "Basics.Regressions"
    , run "regress_accDefined"     $ show <$> satWith z3 (\c -> E.fromLeft (E.sLeft c :: SEither Char Integer) ./= c)
    , run "regress_accArray"       $ show <$> satWith z3 (\(a :: SArray Integer Char) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
    , run "regress_accArrayCVC5"   $ show <$> satWith cvc5 (\(a :: SArray Integer Char) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+   , run "regress_accArrayTag"    $ do r1 <- satWith z3   (\(a :: SArray Integer Tag) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith z3   (\(i :: SInteger) -> C.ord (getTag_1 (readArray (M.fromJust (M.sNothing :: SMaybe (ArrayModel Integer Tag))) i)) .< 0)
+                                       r3 <- satWith z3   (\(l :: SList (ArrayModel Integer Tag)) -> L.length l .== 1 .&& readArray (l `L.elemAt` 0) 0 ./= readArray (L.head l) 0)
+                                       r4 <- satWith cvc5 (\(a :: SArray Integer Tag) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       pure $ show (r1, r2, r3, r4)
+   , run "regress_accArrayWrap"   $ do r1 <- satWith z3   (\(a :: SArray Integer (Wrap (Wrap Char))) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith cvc5 (\(a :: SArray Integer (Wrap (Wrap Char))) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r3 <- satWith z3   (\(a :: SArray Integer Tag2) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r4 <- satWith z3   (\(i :: SInteger) -> C.ord (getTag2_1 (readArray (M.fromJust (M.sNothing :: SMaybe (ArrayModel Integer Tag2))) i)) .< 0)
+                                       pure $ show (r1, r2, r3, r4)
+   , run "regress_accArrayDeep"   $ do r1 <- satWith z3   (\(a :: SArray Integer (Wrap9 Char)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith cvc5 (\(a :: SArray Integer (Wrap9 Char)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r3 <- satWith z3   (\(a :: SArray Integer Tag9) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       pure $ show (r1, r2, r3)
+   , run "regress_accArrayOrder"  $ do r1 <- satWith z3   (\(a :: SArray Integer ShortFirst)      -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith z3   (\(a :: SArray Integer LongFirst)       -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r3 <- satWith z3   (\(a :: SArray Integer (Param Bool))    -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r4 <- satWith z3   (\(a :: SArray Integer (Param Integer)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r5 <- satWith cvc5 (\(a :: SArray Integer ShortFirst)      -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r6 <- satWith cvc5 (\(a :: SArray Integer (Param Bool))    -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       pure $ show (r1, r2, r3, r4, r5, r6)
+   , run "regress_accArrayGrow"   $ show <$> satWith z3 (\(a :: SArray Integer (Grow Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+   , run "regress_accArrayStable" $ do r1 <- satWith z3   (\(a :: SArray Integer (St9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith cvc5 (\(a :: SArray Integer (St9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       pure $ show (r1, r2)
+   , run "regress_accArrayMutual" $ do r1 <- satWith z3   (\(a :: SArray Integer (Outer9 Bool)) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith z3   (\(a :: SArray Integer (Inner Bool))  -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       pure $ show (r1, r2)
+   , run "regress_accArrayRec"    $ do r1 <- satWith z3   (\(a :: SArray Integer Tr) -> readArray (M.fromJust (M.sJust a)) 0 ./= readArray a 0)
+                                       r2 <- satWith z3   (\(i :: SInteger) -> let t = readArray (M.fromJust (M.sNothing :: SMaybe (ArrayModel Integer Tr))) i
+                                                                               in isTrL t .&& C.ord (getTrL_1 t) .< 0)
+                                       pure $ show (r1, r2)
    , run "regress_nthTag"         $ show <$> satWith z3 (\(x :: SBV Tag) -> L.elemAt (L.singleton x) 0 ./= x)
    , run "regress_nthTagChar"     $ show <$> satWith z3 (C.ord (getTag_1 (L.elemAt (literal [] :: SList Tag) 0)) .< 0)
 
@@ -273,6 +360,16 @@ tests = testGroup "Basics.Regressions"
                                                   , unliteral (S.fromList [0 :: Float] `S.isSubsetOf` S.fromList [-0, 2])
                                                   )
                                                 )
+   , run "regress_setCharModel"   $ do r1 <- satWith z3 (\(s :: SSet (Char, Bool)) -> S.member (literal ('a', True)) s)
+                                       r2 <- satWith z3 (\(s :: SSet (Char, Bool)) -> S.notMember (literal ('a', True)) s .&& S.member (literal ('b', False)) s)
+                                       r3 <- satWith z3 (\(s :: SSet (Maybe Char)) -> S.member (M.sJust (literal 'a')) s .&& S.member M.sNothing s)
+                                       r4 <- satWith z3{validateModel = True} (\(s :: SSet (Char, Bool)) -> S.member (literal ('a', True)) s)
+                                       pure $ show (r1, r2, r3, r4)
+   , run "regress_ratAfterReal"   $ do r1 <- satWith z3 (\(x :: SReal) (s :: SSet (Char, Rational)) -> x .== 1 .&& s .== S.fromList [('a', 1 % 3)])
+                                       r2 <- satWith z3 (\(s :: SSet (Char, Rational)) (x :: SReal) -> x .== 1 .&& s .== S.fromList [('a', 1 % 3)])
+                                       r3 <- satWith z3 (\(x :: SReal) (q :: SRational) -> x .== 1 .&& q .== literal (1 % 3))
+                                       r4 <- satWith z3 (\(x :: SReal) (s :: SSet Rational) -> x * x .== 2 .&& s .== S.fromList [1 % 3, 2 % 7])
+                                       pure $ show (r1, r2, r3, r4)
    , run "regress_setFloatModel"  $ show <$> satWith z3 (\(s :: SSet Float) -> S.member (-0) s .&& S.notMember 1 s .&& S.member 2 s)
    , run "regress_setFloatNested" $ show <$> proveWith z3 (\(s :: SSet (Integer, Float)) -> S.member (literal (1, 1)) (S.insert (literal (1, 1)) s))
    , run "regress_setFloatADT"    $ show <$> satWith z3 (\(s :: SSet NumF) -> S.member (sNumF 0) s .&& S.notMember (sNumF (-0)) s)

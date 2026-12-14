@@ -18,6 +18,7 @@
 
 module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions) where
 
+import Control.Monad (mapAndUnzipM)
 import Data.List  (intercalate, partition, nub, elemIndex)
 import Data.Maybe (listToMaybe, catMaybes)
 
@@ -30,7 +31,7 @@ import qualified Data.Text            as T
 import           Data.Text            (Text)
 
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars, isSomeKindOfFloat)
+import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars, isSomeKindOfFloat, adtKindDependencies)
 import Data.SBV.Core.Concrete (setNonElements)
 import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.Core.SizedFloats (fpZero)
@@ -1164,51 +1165,137 @@ validResult k term = case kindRestrictions v k of
         conj rs  = "(and " <> T.unwords rs <> ")"
 
         -- A value of the given kind that satisfies its restrictions, given the term for a value of that kind which
-        -- might not. We keep the parts that have no restrictions as they are, and replace those that do.
+        -- might not. We keep the parts that have no restrictions as they are, and replace those that do. The first
+        -- argument has the definitions of the ADTs we have seen on the way, see 'closed'.
         fallback :: Text -> Kind -> Maybe Text
-        fallback nm kd
+        fallback = fix []
+
+        fix :: [Kind] -> Text -> Kind -> Maybe Text
+        fix env nm kd
           | null (kindRestrictions nm kd) = Just nm
           | True                          = case kd of
               KChar           -> Just $ cvtCV $ CV kd $ CChar '\NUL'
               KRational       -> Just $ cvtCV $ CV kd $ CRational 0
               KList{}         -> Just $ cvtCV $ CV kd $ CList []
               KSet{}          -> Just $ cvtCV $ CV kd $ CSet (RegularSet Set.empty)
-              KArray _ k2     -> cvtCV . CV kd . CArray . ArrayModel [] <$> closed k2
+              KArray k1 k2    -> do (k2', d) <- closed env [] k2
+                                    pure $ cvtCV $ CV (KArray k1 k2') $ CArray $ ArrayModel [] d
               KTuple ks       -> do let tt = "SBVTuple" <> showText (length ks)
-                                    fs <- sequence [fallback ("(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")") fk | (i, fk) <- zip [(1::Int)..] ks]
+                                    fs <- sequence [fix env ("(proj_" <> showText i <> "_" <> tt <> " " <> nm <> ")") fk | (i, fk) <- zip [(1::Int)..] ks]
                                     pure $ "(mk" <> tt <> " " <> T.unwords fs <> ")"
               KADT ty dict cs -> listToMaybe [ if null fs then con else "(" <> con <> " " <> T.unwords fs <> ")"
                                              | (c, fks) <- cs
                                              , let con = "(as " <> T.pack c <> " " <> smtType kd <> ")"
-                                             , Just fs <- [sequence [ fallback ("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")") (substituteADTVars ty dict fk)
+                                             , Just fs <- [sequence [ fix (defs kd env) ("(get" <> T.pack c <> "_" <> showText i <> " " <> nm <> ")") (substituteADTVars ty dict fk)
                                                                     | (i, fk) <- zip [(1::Int)..] fks]]
                                              ]
               _               -> Nothing
 
+        -- The definitions of the ADTs that an ADT refers to, and its own, added to those we already have. A field
+        -- that is another ADT only has the name of that ADT in its kind, and this is where we find what it is.
+        defs :: Kind -> [Kind] -> [Kind]
+        defs adt env = adt : adtKindDependencies adt ++ env
+
         -- Some constant of the given kind, if we can make one up. Only needed for the elements of an array, where
-        -- there is no term to start from.
-        closed :: Kind -> Maybe CVal
-        closed KVar{}             = Nothing
-        closed KApp{}             = Nothing
-        closed KBool              = Just $ CInteger 0
-        closed KBounded{}         = Just $ CInteger 0
-        closed KUnbounded         = Just $ CInteger 0
-        closed KReal              = Just $ CAlgReal 0
-        closed KFloat             = Just $ CFloat 0
-        closed KDouble            = Just $ CDouble 0
-        closed KRational          = Just $ CRational 0
-        closed (KFP eb sb)        = Just $ CFP (fpZero False eb sb)
-        closed KChar              = Just $ CChar '\NUL'
-        closed KString            = Just $ CString ""
-        closed KList{}            = Just $ CList []
-        closed KSet{}             = Just $ CSet (RegularSet Set.empty)
-        closed (KTuple ks)        = CTuple <$> mapM closed ks
-        closed (KArray _ k2)      = CArray . ArrayModel [] <$> closed k2
-        closed (KADT ty dict cs)  = listToMaybe [ CADT (c, zip fks vs)
-                                                | (c, fs) <- cs
-                                                , let fks = map (substituteADTVars ty dict) fs
-                                                , Just vs <- [mapM closed fks]
-                                                ]
+        -- there is no term to start from. We return the kind along with the value: It is the one we are given, except
+        -- that a reference to an ADT is replaced by its definition, which is what a constant has to carry. The first argument
+        -- has the definitions of the ADTs we know of. The second has the ADTs we are in the middle of making a value
+        -- for, each with the types it is applied to: If a constructor leads back to one of them, we have to pick
+        -- another constructor. The same ADT at other types is fine, as in a type nested in itself, however deep.
+        -- The one case where this does not end is an ADT that 'grows', see below: We give up on such an ADT if we
+        -- are already making this many values of it.
+        closed :: [Kind] -> [(String, [Kind])] -> Kind -> Maybe (Kind, CVal)
+        closed env busy kd = case kd of
+            KVar{}          -> Nothing
+            KApp nm args    -> case [(ps, cs) | KADT n ps cs <- env, n == nm] of
+                                 (ps, cs) : _ | length ps == length args -> closed env busy $ KADT nm (zip (map fst ps) args) cs
+                                 _                                       -> Nothing
+            KBool           -> val $ CInteger 0
+            KBounded{}      -> val $ CInteger 0
+            KUnbounded      -> val $ CInteger 0
+            KReal           -> val $ CAlgReal 0
+            KFloat          -> val $ CFloat 0
+            KDouble         -> val $ CDouble 0
+            KRational       -> val $ CRational 0
+            KFP eb sb       -> val $ CFP (fpZero False eb sb)
+            KChar           -> val $ CChar '\NUL'
+            KString         -> val $ CString ""
+            KList{}         -> val $ CList []
+            KSet{}          -> val $ CSet (RegularSet Set.empty)
+            KTuple ks       -> do (ks', vs) <- mapAndUnzipM (closed env busy) ks
+                                  pure (KTuple ks', CTuple vs)
+            KArray k1 k2    -> do (k2', d) <- closed env busy k2
+                                  pure (KArray k1 k2', CArray (ArrayModel [] d))
+            KADT ty dict cs
+              | me `elem` busy                                               -> Nothing
+              | grows known ty && length [() | (n, _) <- busy, n == ty] >= 8 -> Nothing
+              | True                                                         -> listToMaybe [ (kd, CADT (c, kvs))
+                                                                                            | (c, fs) <- cs
+                                                                                            , Just kvs <- [mapM (closed known (me : busy) . substituteADTVars ty dict) fs]
+                                                                                            ]
+              where me    = (ty, map (byName . snd) dict)
+                    known = defs kd env
+          where val c = Just (kd, c)
+
+        -- A kind where each ADT is given by its name and the types it is applied to, leaving its definition out. This
+        -- is how we tell whether two ADT types are the same: A kind can have the definition, or only refer to it.
+        byName :: Kind -> Kind
+        byName = G.transform name
+          where name (KADT n ps _) = KApp n (map snd ps)
+                name o             = o
+
+        -- Can making a value of the named ADT lead to the same ADT at larger and larger types, without end? The
+        -- argument has the definitions we know of. An example is @data T a = More (T (a, a)) | Done@: A value of
+        -- @T Bool@ can have one of @T (Bool, Bool)@ in it, and so on. For this, the ADT has to be recursive, and
+        -- a parameter has to get back to itself bigger than it was: In the definitions the ADT is recursive with,
+        -- we follow each parameter to the parameters it is passed to, noting if it is passed inside a larger type.
+        -- If a parameter of this ADT comes back to itself that way, then the ADT grows. In the example, @a@ is passed
+        -- to @a@ inside a tuple. Compare @data S a b = Some (S a (a, a)) | None@: There @a@ is passed to @b@ inside
+        -- a tuple, but @b@ is passed to nothing, so this stops at @S a (a, a)@. It has to be a parameter of this very
+        -- ADT: One it is recursive with can grow while this one does not, if the way back here is at a fixed type.
+        -- If we keep away from the ADTs that grow, no parameter comes back bigger, so there are only so many
+        -- types each parameter can be, and only so many types the ADTs come up at.
+        grows :: [Kind] -> String -> Bool
+        grows known ty = or [ from `elem` me : reach passes me && me `elem` to : reach passes to
+                            | me <- [(ty, p) | p <- params ty]
+                            , (from, to, True) <- passed
+                            ]
+          where -- The parameters of the given ADT
+                params :: String -> [String]
+                params n = concat $ take 1 [map fst ps | KADT n' ps _ <- known, n' == n]
+
+                -- The ADTs that the definition of the given one mentions, each with the types it is applied to there
+                uses :: String -> [(String, [Kind])]
+                uses n = concat $ take 1 [[(m, as) | (_, fs) <- cs, f <- fs, KApp m as <- G.universe (byName f)] | KADT n' _ cs <- known, n' == n]
+
+                -- What we get to from the given start, in one step or more
+                reach :: Eq a => (a -> [a]) -> a -> [a]
+                reach next = go [] . next
+                  where go seen []       = seen
+                        go seen (x : xs)
+                          | x `elem` seen = go seen xs
+                          | True          = go (x : seen) (xs ++ next x)
+
+                -- The ADTs that the one we are asked about is recursive with, and itself
+                group :: [String]
+                group = ty : [n | n <- reach (map fst . uses) ty, ty `elem` reach (map fst . uses) n]
+
+                -- A parameter of an ADT in the group, the parameter of an ADT in the group it is passed to, and
+                -- whether it is passed inside a larger type, as opposed to on its own
+                passed :: [((String, String), (String, String), Bool)]
+                passed = [ ((n, var), (m, p), inside)
+                         | n <- group
+                         , (m, as) <- uses n
+                         , m `elem` group
+                         , (p, a) <- zip (params m) as
+                         , let inside = case a of
+                                          KVar{} -> False
+                                          _      -> True
+                         , KVar var <- G.universe a
+                         ]
+
+                passes :: (String, String) -> [(String, String)]
+                passes from = [to | (f, to, _) <- passed, f == from]
 
 -- | The restrictions a value of the given kind has to satisfy, as SMTLib booleans, given the name of the value. The
 -- representation we use for characters (strings) and rationals (reals) admit values that are not valid,

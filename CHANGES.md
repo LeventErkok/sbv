@@ -84,6 +84,10 @@
   * CVC5 is now called with `--arrays-exp` by default, which it needs for constant arrays. If you set
     `SBV_CVC5_OPTIONS`, add it to your list.
 
+  * Reading the model of a set failed with an error if its elements had characters inside them, as in a
+    set of tuples with a character. Reading a rational from a model could fail if a real was read before it.
+    Both fixed.
+
   * Sets of floats now follow `Data.Set`: The two zeros are the same element, and `NaN` is never an element.
     They used to be compared as the solver does, where the zeros differ and `NaN` is equal to itself, so
     `fromList [0, -0]` had one zero as a member but not the other. Inserting `NaN` does nothing. Sets whose

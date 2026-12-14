@@ -1,0 +1,10 @@
+RESULT:
+(Satisfiable. Model:
+  s0 =           1.0 :: Real
+  s1 = {('a',1 % 3)} :: {(Char, Rational)},Satisfiable. Model:
+  s0 = {('a',1 % 3)} :: {(Char, Rational)}
+  s1 =           1.0 :: Real,Satisfiable. Model:
+  s0 =   1.0 :: Real
+  s1 = 1 % 3 :: Rational,Satisfiable. Model:
+  s0 = root(2, x^2 = 2) = 1.414213562373095... :: Real
+  s1 =                           {2 % 7,1 % 3} :: {Rational})

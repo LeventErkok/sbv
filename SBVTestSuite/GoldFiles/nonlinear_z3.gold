@@ -31,6 +31,7 @@
 [GOOD] (set-option :pp.decimal_precision 16)
 [SEND] (get-value (s0))
 [RECV] ((s0 (- 1.4142135623730950?)))
+[GOOD] (set-option :pp.decimal false)
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

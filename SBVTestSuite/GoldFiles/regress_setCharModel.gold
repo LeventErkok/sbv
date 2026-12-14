@@ -1,0 +1,6 @@
+RESULT:
+(Satisfiable. Model:
+  s0 = U :: {(Char, Bool)},Satisfiable. Model:
+  s0 = {('b',False)} :: {(Char, Bool)},Satisfiable. Model:
+  s0 = {Just 'a',Nothing} :: {Maybe Char},Satisfiable. Model:
+  s0 = U :: {(Char, Bool)})
