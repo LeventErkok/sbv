@@ -1684,7 +1684,9 @@ contractQueueCount = do
 --
 -- >>> runTP contractGreedyWeights
 -- Lemma: contractQueueCount                       Q.E.D.
--- Lemma: contractGreedyWeights                    Q.E.D.
+-- Lemma: contractGreedyWeights
+--   Step: 1                                       Q.E.D.
+--   Result:                                       Q.E.D.
 -- Functions proven terminating:
 --   above, cost, count, deepestPair, depth, frequencyCount, height, insert, leafDepth,
 --   locate, ordered, outsideCost, outsideCount, outsideWeight, plug, replace, replaceOutside, weight
@@ -1693,9 +1695,14 @@ contractGreedyWeights :: TP (Proof (Forall "a" Integer -> Forall "b" Integer -> 
 contractGreedyWeights = do
   cq <- recall contractQueueCount
 
-  lemmaWith cvc5 "contractGreedyWeights"
-    (\(Forall a) (Forall b) (Forall xs) (Forall t) -> ordered (a .: b .: xs) .&& sameWeights (a .: b .: xs) t .=> sameWeights (insert (a+b) xs) (contractGreedy a b t))
-    [proofOf cq]
+  calc "contractGreedyWeights"
+    (\(Forall a) (Forall b) (Forall xs) (Forall t) ->
+       ordered (a .: b .: xs) .&& sameWeights (a .: b .: xs) t .=>
+       sameWeights (insert (a+b) xs) (contractGreedy a b t)) $ \a b xs t ->
+      [ordered (a .: b .: xs), sameWeights (a .: b .: xs) t] |- sameWeights (insert (a+b) xs) (contractGreedy a b t)
+                                                             ?? cq
+                                                             =: sTrue
+                                                             =: qed
 
 -- * Optimality and correctness
 
