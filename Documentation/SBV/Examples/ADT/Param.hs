@@ -152,40 +152,44 @@ genE = sat $ do e1 :: SExpr String Integer <- free "e1"
                 constrain $ eval e1 .== 3
                 constrain $ eval e1 .== eval e2 + 5
 
--- | Query mode example.
+-- | Find two integer expressions, then extend the model with a rational
+-- expression. Since the constraints on @e3@ are independent, we can keep
+-- the first two solutions fixed. This avoids asking Z3 to search both
+-- recursive expression types at once.
 --
 -- >>> queryE
--- e1: (let a = (-1 * 1) in ((((0 + a) + (a + a)) + 2) * (3 * a)))
+-- e1: (let a = (-1 * 1) in (-3 * (a + (0 + 0))))
 -- e2: -2
--- e3: (let d = 4 % 1 in d)
+-- e3: (let d = 2 % 1 in d)
 queryE :: IO ()
 queryE = runSMT $ do
            e1 :: SExpr String Integer <- free "e1"
            e2 :: SExpr String Integer <- free "e2"
 
-           e3 :: SExpr String Rational <- free "e3"
-
            constrain $ isValid isId e1
            constrain $ isValid isId e2
-           constrain $ isValid isId e3
 
            constrain $ e1 ./== e2
            constrain $ isLet e1
            constrain $ eval e1 .== 3
            constrain $ eval e1 .== eval e2 + 5
 
-           constrain $ isLet e3
            constrain $ isMul (getLet_2 e1)
            constrain $ isMul (getLet_3 e1)
 
-           query $ do cs <- checkSat
-                      case cs of
-                        Sat -> do e1v <- getValue e1
-                                  e2v <- getValue e2
-                                  e3v <- getValue e3
-                                  io $ putStrLn $ "e1: " ++ show e1v
-                                  io $ putStrLn $ "e2: " ++ show e2v
-                                  io $ putStrLn $ "e3: " ++ show e3v
-                        _   -> error $ "Unexpected result: " ++ show cs
+           query $ do ensureSat
+                      e1v <- getValue e1
+                      e2v <- getValue e2
+                      constrain $ e1 .== literal e1v .&& e2 .== literal e2v
+
+                      e3 :: SExpr String Rational <- freshVar "e3"
+                      constrain $ isValid isId e3
+                      constrain $ isLet e3
+
+                      ensureSat
+                      e3v <- getValue e3
+                      io $ putStrLn $ "e1: " ++ show e1v
+                      io $ putStrLn $ "e2: " ++ show e2v
+                      io $ putStrLn $ "e3: " ++ show e3v
 
 {- HLint ignore module "Reduce duplication" -}
