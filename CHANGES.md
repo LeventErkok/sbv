@@ -70,9 +70,14 @@
     characters from quantifiers and `chr`, and invalid characters or rationals
     from out-of-bounds indexing and partial ADT accessors.
 
-  * Preserve definitions and type restrictions across `pop` and `resetAssertions`.
+  * Preserve definitions, symbolic tables and type restrictions across `pop` and `resetAssertions`.
     Fix nested and interrupted query timeouts, and model reading for sets
     containing characters and for rationals read after reals.
+
+  * Use `getOptimizeResult` in queries for lexicographic, independent or Pareto
+    optimization. `resetAssertions` preserves objectives. Pareto searches keep
+    completed fronts if the solver returns `Unknown`. `getSMTResult` and `caseSplit`
+    report extension fields. Each `Independent` result carries only its own optimum.
 
   * Fix rotations with negative or narrow counts. For concrete `IntN`, fix
     `popCount` on negative values and `quotRem`/`divMod` of `minBound` by `-1`.

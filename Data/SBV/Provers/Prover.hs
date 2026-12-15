@@ -271,20 +271,8 @@ class ExtractIO m => SatisfiableM m a where
                                                          in IndependentResult <$> w xs []
                                 ParetoResult (b, rs)  -> ParetoResult . (b, ) <$> mapM v rs
 
-    where opt = do mbDirs <- Control.startOptimizer config style
-
-                   case mbDirs of
-                     Nothing   -> error $ unlines [ ""
-                                                  , "*** Data.SBV: Unsupported call to optimize when no objectives are present."
-                                                  , "*** Use \"sat\" for plain satisfaction"
-                                                  ]
-                     Just (objectives, optimizerDirectives) -> do
-                       mapM_ (Control.send True . T.pack) optimizerDirectives
-
-                       case style of
-                         Lexicographic -> LexicographicResult <$> Control.getLexicographicOptResults
-                         Independent   -> IndependentResult   <$> Control.getIndependentOptResults (map objectiveName objectives)
-                         Pareto mbN    -> ParetoResult        <$> Control.getParetoOptResults mbN
+    where opt = do Control.getObjectives >>= Control.registerObjectives
+                   Control.collectOptimizeResult style
 
 -- | Find a satisfying assignment to a property with multiple solvers, running them in separate threads. The
 -- results will be returned in the order produced.

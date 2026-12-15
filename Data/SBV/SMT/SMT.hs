@@ -51,7 +51,7 @@ import Control.Monad      (zipWithM, mplus)
 import Data.Char          (isSpace)
 import Data.Maybe         (isJust)
 import Data.Int           (Int8, Int16, Int32, Int64)
-import Data.List          (intercalate, isPrefixOf, transpose, isInfixOf)
+import Data.List          (intercalate, isPrefixOf, transpose, isInfixOf, unsnoc)
 import Data.Word          (Word8, Word16, Word32, Word64)
 
 import GHC.TypeLits
@@ -122,9 +122,10 @@ data AllSatResult = AllSatResult { allSatMaxModelCountReached  :: !Bool         
 -- | A 'Data.SBV.safe' call results in a t'SafeResult'
 newtype SafeResult = SafeResult (Maybe String, String, SMTResult)
 
--- | An 'Data.SBV.optimize' call results in a 'OptimizeResult'. In the 'ParetoResult' case, the boolean is 'True'
--- if we reached pareto-query limit and so there might be more unqueried results remaining. If 'False',
--- it means that we have all the pareto fronts returned. See the 'Pareto' 'OptimizeStyle' for details.
+-- | Result of 'Data.SBV.optimize' or 'Data.SBV.Control.getOptimizeResult'.
+-- In a 'ParetoResult', 'True' means the requested limit was reached.
+-- With 'False', enumeration is complete unless the list ends in 'Unknown',
+-- which records why the solver stopped after the preceding models.
 data OptimizeResult = LexicographicResult SMTResult
                     | ParetoResult        (Bool, [SMTResult])
                     | IndependentResult   [(String, SMTResult)]
@@ -205,6 +206,10 @@ instance Show OptimizeResult where
 
                IndependentResult   rs  -> multi "objectives" (map (uncurry shI) rs)
 
+               ParetoResult (False, rs)
+                 | Just (models, Unknown _ reason) <- unsnoc rs
+                 -> intercalate "\n" $ zipWith shP [(1::Int)..] models
+                                   ++ ["*** Pareto enumeration incomplete. Solver returned Unknown (" ++ show reason ++ ")."]
                ParetoResult (False, [r]) -> sh ("Unique pareto front: " ++) r
                ParetoResult (False, rs)  -> multi "pareto optimal values" (zipWith shP [(1::Int)..] rs)
                ParetoResult (True,  rs)  ->    multi "pareto optimal values" (zipWith shP [(1::Int)..] rs)
@@ -428,7 +433,9 @@ class Modelable a where
                      Right (_, b) -> Just b
                      _            -> Nothing
 
-  -- | Extract model objective values, for all optimization goals.
+  -- | Extract the objective values for this result, including bounds in
+  -- an extension field. An 'IndependentResult' gives each numeric goal
+  -- its own model with just that goal's optimum.
   getModelObjectives :: a -> M.Map String GeneralizedCV
 
   -- | Extract the value of an objective
@@ -1058,6 +1065,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                                  , queryTerminate           = cleanUp
                                                  , queryTimeOutValue        = Nothing
                                                  , queryAssertionStackDepth = 0
+                                                 , queryObjectives          = []
                                                  , queryDeclAssertions      = []
                                                  , queryDefinitionsSent     = length (progDefinitions pInfo)
                                                  }

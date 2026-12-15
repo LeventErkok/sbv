@@ -490,6 +490,7 @@ Test-Suite SBVTest
                   , TestSuite.Optimization.Floats
                   , TestSuite.Optimization.NoOpt
                   , TestSuite.Optimization.Quantified
+                  , TestSuite.Optimization.Query
                   , TestSuite.Optimization.Reals
                   , TestSuite.Optimization.Tuples
                   , TestSuite.Overflows.Arithmetic

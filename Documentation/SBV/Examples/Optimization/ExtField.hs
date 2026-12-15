@@ -22,25 +22,18 @@ import Data.SBV
 -- >>> import Data.SBV
 #endif
 
--- | Optimization goals where min/max values might require assignments
--- to values that are infinite (integer case), or infinite/epsilon (real case).
--- This simple example demonstrates how SBV can be used to extract such values.
+-- | Maximizing @1 - x@ has no finite solution. The other two goals
+-- both attain their minima at @z = 5@. With 'Independent', we can
+-- read @z@ from those two models even though the first goal is unbounded.
 --
--- We have:
---
--- >>> optimize Independent problem
--- Objective "one-x": Optimal in an extension field:
---   one-x =  oo :: Integer
---   min_y = 7.0 :: Real
---   min_z = 5.0 :: Real
--- Objective "min_y": Optimal in an extension field:
---   one-x =  oo :: Integer
---   min_y = 7.0 :: Real
---   min_z = 5.0 :: Real
--- Objective "min_z": Optimal in an extension field:
---   one-x =  oo :: Integer
---   min_y = 7.0 :: Real
---   min_z = 5.0 :: Real
+-- >>> :{
+-- do results <- optIndependent problem
+--    let report (name, r) = (name, getModelObjectiveValue name r, getModelValue "z" r :: Maybe AlgReal)
+--    mapM_ (print . report) results
+-- :}
+-- ("one-x",Just oo :: Integer,Nothing)
+-- ("min_y",Just 7.0 :: Real,Just 5.0)
+-- ("min_z",Just 5.0 :: Real,Just 5.0)
 problem :: ConstraintSet
 problem = do x <- sInteger "x"
              y <- sReal "y"

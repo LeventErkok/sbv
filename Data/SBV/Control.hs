@@ -22,7 +22,7 @@ module Data.SBV.Control (
 
      -- * Querying the solver
      -- ** Extracting values
-     , getFunction, getModel, getAssignment, getSMTResult, getUnknownReason, getObservables
+     , getFunction, getModel, getAssignment, getSMTResult, getOptimizeResult, getUnknownReason, getObservables
 
      -- ** Extracting the unsat core
      , getUnsatCore
@@ -84,7 +84,8 @@ import Data.SBV.Utils.ExtractIO (ExtractIO(..))
 
 import qualified Data.SBV.Control.Utils as Trans
 
--- | Run a custom query
+-- | Run a custom query. With optimization objectives, 'checkSat' uses
+-- lexicographic priority. Use 'getOptimizeResult' to choose a different style.
 query :: Query a -> Symbolic a
 query = Trans.executeQuery QueryExternal
 
@@ -156,6 +157,26 @@ Just (11,-1)
 
 demonstrating that the user has full contact with the solver and can guide it as the program executes. SBV
 provides access to many SMTLib features in the query mode, as exported from this very module.
+
+Declare optimization goals before entering 'query'. Here the two maxima
+occur in different models, so we ask for them independently.
+
+>>> import Data.SBV
+>>> :{
+runSMT $ do
+  x <- sInteger "x"
+  y <- sInteger "y"
+  constrain $ x .>= 0 .&& y .>= 0 .&& x + y .== 10
+  maximize "first" x
+  maximize "second" y
+  query $ do
+    result <- getOptimizeResult Independent
+    let value name m = getModelValue name m :: Maybe Integer
+    case result of
+      IndependentResult models -> pure [(value "x" m, value "y" m) | (_, m) <- models]
+      _                        -> error "Expected independent models"
+:}
+[(Just 10,Just 0),(Just 0,Just 10)]
 
 For other examples see:
 

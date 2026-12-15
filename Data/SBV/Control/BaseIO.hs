@@ -18,8 +18,9 @@ module Data.SBV.Control.BaseIO where
 import Data.SBV.Control.Query (Assignment)
 import Data.SBV.Control.Types (CheckSatResult, SMTInfoFlag, SMTInfoResponse, SMTOption, SMTReasonUnknown)
 import Data.SBV.Core.Concrete (CV)
-import Data.SBV.Core.Data     (Symbolic, SymVal, SBool, SBV, SBVType)
+import Data.SBV.Core.Data     (OptimizeStyle, Symbolic, SymVal, SBool, SBV, SBVType)
 import Data.SBV.Core.Symbolic (Query, QueryContext, QueryState(..), QueryT(..), MonadQuery(..), State(..), SMTModel, SMTResult, SV, Name)
+import Data.SBV.SMT.SMT       (OptimizeResult)
 
 import Control.Exception          (onException)
 import Control.Monad.Trans.Reader (ReaderT(..))
@@ -66,29 +67,31 @@ getObservables = Trans.getObservables
 getUIs :: Query [(String, (Bool, Maybe [String], SBVType))]
 getUIs = Trans.getUIs
 
--- | Issue check-sat and get an SMT Result out.
+-- | Issue check-sat and return the result. With optimization goals this
+-- uses lexicographic priority. If a bound requires infinity or epsilon,
+-- the result is 'Data.SBV.SatExtField'. Inspect the bounds with
+-- 'Data.SBV.getModelObjectives'.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getSMTResult'
 getSMTResult :: Query SMTResult
 getSMTResult = Trans.getSMTResult
 
--- | Issue check-sat and get results of a lexicographic optimization.
+-- | Optimize the objectives declared before 'Data.SBV.Control.query' under
+-- the current constraints. Each call starts a new search, including after
+-- a limited Pareto search. Inspect the returned models directly. To use
+-- 'getValue' again, issue a fresh 'checkSat', which uses lexicographic priority.
 --
--- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getLexicographicOptResults'
-getLexicographicOptResults :: Query SMTResult
-getLexicographicOptResults = Trans.getLexicographicOptResults
-
--- | Issue check-sat and get results of an independent (boxed) optimization.
+-- Requires at least one objective. Interactive queries cannot be replayed
+-- for validation, so use 'Data.SBV.optimizeWith' if @optimizeValidateConstraints@
+-- is enabled.
 --
--- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getIndependentOptResults'
-getIndependentOptResults :: [String] -> Query [(String, SMTResult)]
-getIndependentOptResults = Trans.getIndependentOptResults
-
--- | Construct a pareto-front optimization result
+-- With 'Data.SBV.Independent', soft assertions in the same group share
+-- a model. If Pareto enumeration is interrupted, the last result is
+-- 'Data.SBV.Unknown' and the limit flag is false.
 --
--- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getParetoOptResults'
-getParetoOptResults :: Maybe Int -> Query (Bool, [SMTResult])
-getParetoOptResults = Trans.getParetoOptResults
+-- See also 'Data.SBV.Trans.Control.getOptimizeResult'.
+getOptimizeResult :: OptimizeStyle -> Query OptimizeResult
+getOptimizeResult = Trans.getOptimizeResult
 
 -- | Collect model values. It is implicitly assumed that we are in a check-sat
 -- context. See 'getSMTResult' for a variant that issues a check-sat first and
@@ -170,6 +173,7 @@ caseSplit = Trans.caseSplit
 -- state while leaving the bindings intact. Pops all assertion levels. Declarations and
 -- definitions resulting from the 'Data.SBV.setLogic' command are unaffected. Note that SBV
 -- implicitly uses global-declarations, so bindings will remain intact.
+-- Optimization objectives are restored, but their original constraints are cleared.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.resetAssertions'
 resetAssertions :: Query ()

@@ -119,7 +119,7 @@ inSubState scope inState comp = do
                    , rSMTOptions           = share rSMTOptions
                    , rOptGoals             = share rOptGoals
                    , rAsserts              = share rAsserts
-                   , rOutstandingAsserts   = share rOutstandingAsserts
+                   , rModelState           = share rModelState
                    , rPartitionVars        = share rPartitionVars
 
                    -- Everything else is fresh in the substate; i.e., will not copy back

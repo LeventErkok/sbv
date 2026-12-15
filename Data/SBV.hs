@@ -757,8 +757,9 @@ Optimal model:
     * ['Lexicographic']. The solver will optimize the goals in the given order, optimizing
       the latter ones under the model that optimizes the previous ones.
 
-    * ['Independent']. The solver will optimize the goals independently of each other. In this case the user will
-      be presented a model for each goal given.
+    * ['Independent']. Each goal has its own result. A goal with an infinite
+      or infinitesimal bound gives 'SatExtField' without affecting access to
+      the other models. Soft assertions in the same group share a model.
 
     * ['Pareto']. Finally, the user can query for pareto-fronts. A pareto front is an model such that no goal can be made
       "better" without making some other goal "worse."
@@ -1875,13 +1876,13 @@ optLexicographicWith config p = do
      _                     -> error $ "A lexicographic optimization call resulted in a bad result:"
                                     ++ "\n" ++ show res
 
--- | Pareto front optimization, with the default solver.
+-- | Pareto front optimization, with the default solver. See 'optParetoWith' for the result format.
 optPareto :: Satisfiable a => Maybe Int -> a -> IO (Bool, [SMTResult])
 optPareto = optParetoWith defaultSMTCfg
 
--- | Pareto front optimization, with the given solver. The optional integer argument is the number of fronts to return. If 'Nothing', then
--- we will return all pareto fronts. If the first component of the result is 'True' then we reached the pareto-query limit specified by
--- the user, so there might be more unqueried results remaining. If 'False', it means that all the pareto fronts are returned.
+-- | Enumerate Pareto fronts with the given solver. 'Nothing' requests all fronts.
+-- The flag is 'True' only when the requested limit was reached. If the solver
+-- stops early, the list ends in 'Unknown' after any models already found.
 optParetoWith :: Satisfiable a => SMTConfig -> Maybe Int -> a -> IO (Bool, [SMTResult])
 optParetoWith config mbLim p = do
    res <- optimizeWith config (Pareto mbLim) p

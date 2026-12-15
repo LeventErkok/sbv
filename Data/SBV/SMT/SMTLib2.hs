@@ -299,7 +299,7 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
              <> [ "; --- assignments ---" ]
              <> declDefs curProgInfo cfg tableMap scaled consts asgns
              <> [ "; --- delayedEqualities ---" ]
-             <> map (\s -> "(assert " <> s <> ")") delayedEqualities
+             <> delayedEqualities
              <> [ "; --- formula ---" ]
              <> finalAssert
 
@@ -313,7 +313,12 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
 
         (tableMap, constTables, nonConstTables) = constructTables consts tbls
 
-        delayedEqualities = concatMap snd nonConstTables
+        -- Symbolic entries refer to assignments above. Both internal queries
+        -- (e.g. safe) and user queries can pop frames and restore tables by
+        -- name. Only a single check can use anonymous assertions.
+        delayedEqualities
+          | QuerySingleCheck <- ctx = ["(assert " <> s <> ")" | (_, es) <- nonConstTables, s <- es]
+          | True                    = concatMap (snd . mkTable) nonConstTables
 
         finalAssert
           | noConstraints = []

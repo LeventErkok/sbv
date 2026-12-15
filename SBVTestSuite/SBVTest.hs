@@ -101,6 +101,7 @@ import qualified TestSuite.Optimization.Combined
 import qualified TestSuite.Optimization.ExtensionField
 import qualified TestSuite.Optimization.Floats
 import qualified TestSuite.Optimization.NoOpt
+import qualified TestSuite.Optimization.Query
 import qualified TestSuite.Optimization.Quantified
 import qualified TestSuite.Optimization.Reals
 import qualified TestSuite.Optimization.Tuples
@@ -243,6 +244,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Optimization.ExtensionField.tests
                       , TestSuite.Optimization.Floats.tests
                       , TestSuite.Optimization.NoOpt.tests
+                      , TestSuite.Optimization.Query.tests
                       , TestSuite.Optimization.Tuples.tests
                       , TestSuite.Optimization.Quantified.tests
                       , TestSuite.Optimization.Reals.tests

@@ -34,7 +34,7 @@ module Data.SBV.Control.Utils (
      , inNewContext, freshVar, freshVar_
      , getTopLevelInputs, parse, unexpected
      , timeout, queryDebug, retrieveResponse, runProofOn, executeQuery
-     , startOptimizer, getObjectiveValues, getModel, getModelAtIndex
+     , registerObjectives, getObjectiveValues, getObjectiveInfo, getModel, getModelAtIndex
      ) where
 
 import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub)
@@ -56,7 +56,7 @@ import Control.Monad.IO.Class   (MonadIO, liftIO)
 import Control.Monad.Trans      (lift)
 import Control.Monad.Reader     (runReaderT)
 
-import Data.Maybe (isNothing, isJust, catMaybes, listToMaybe)
+import Data.Maybe (isNothing, isJust, mapMaybe, listToMaybe)
 
 import Data.IORef (readIORef, writeIORef, IORef, newIORef, modifyIORef')
 
@@ -71,11 +71,11 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , Result(..), SMTProblem(..), trueSV, SymVal(..), SBVPgm(..), SMTSolver(..), SBVRunMode(..)
                               , SBVType(..), forceSVArg, (.=>)
                               , RCSet(..), QuantifiedBool(..), ArrayModel(..), SInfo(..), getSInfo
-                              , OptimizeStyle(..), GeneralizedCV(..), ExtCV(..)
+                              , GeneralizedCV(..), ExtCV(..)
                               )
 
 import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV, symbolicEnv, SymbolicT
-                              , MonadQuery(..), QueryContext(..), VarContext(..)
+                              , MonadQuery(..), QueryContext(..), VarContext(..), ModelState(..)
                               , registerLabel, svMkSymVar, validationRequested, checkMeasureContext
                               , isSafetyCheckingIStage, isSetupIStage, isRunIStage, IStage(..), QueryT(..)
                               , extractSymbolicSimulationState, MonadSymbolic(..)
@@ -148,7 +148,7 @@ addQueryConstraint isSoft atts b = do sv <- inNewContext (\st -> liftIO $ do map
 getConfig :: (MonadIO m, MonadQuery m) => m SMTConfig
 getConfig = queryConfig <$> getQueryState
 
--- | Get the objectives
+-- | Goals declared by the program. Only 'queryObjectives' have been sent to the solver.
 getObjectives :: (MonadIO m, MonadQuery m) => m [Objective (SV, SV)]
 getObjectives = do State{rOptGoals} <- queryState
                    io $ reverse <$> readIORef rOptGoals
@@ -311,11 +311,15 @@ queryDebug msgs = do QueryState{queryConfig} <- getQueryState
 trackAsserts :: (MonadIO m, MonadQuery m) => T.Text -> m ()
 trackAsserts s
    | isCheckSat || isAssert
-   = do State{rOutstandingAsserts} <- queryState
-        liftIO $ writeIORef rOutstandingAsserts isAssert
+   = do State{rModelState} <- queryState
+        liftIO $ if isCheckSat then writeIORef rModelState NoPendingAsserts
+                               else modifyIORef' rModelState asserted
    | True
    = pure ()
-  where trimmedS   = T.dropWhile isSpace s
+  where asserted AfterOptimize = AfterOptimize
+        asserted _             = PendingAsserts
+
+        trimmedS   = T.dropWhile isSpace s
         isCheckSat = "(check-sat" `T.isPrefixOf` trimmedS
         isAssert   = "(assert"    `T.isPrefixOf` trimmedS
 
@@ -413,21 +417,22 @@ getValue s = do
 
       -- If we're issuing get-value, we gotta make sure there are no outstanding asserts
       -- This can happen if we sent some ourselves. See https://github.com/LeventErkok/sbv/issues/682
-      outstandingAsserts <- do State{rOutstandingAsserts} <- queryState
-                               liftIO $ readIORef rOutstandingAsserts
-
-      when outstandingAsserts $ do
-        queryDebug ["[NOTE] getValue: There are outstanding asserts. Ensuring we're still sat."]
-        r <- checkSat
-        let bad = unexpected "checkSat" "check-sat" "one of sat/unsat/unknown" Nothing (show r) Nothing
-        case r of
-          Sat    -> pure ()
-          DSat{} -> pure ()
-          Unk    -> bad
-          Unsat  -> bad
+      State{rModelState} <- queryState
+      liftIO (readIORef rModelState) >>= \case
+        NoPendingAsserts -> pure ()
+        AfterOptimize    -> error "Data.SBV.getValue: Call checkSat after getOptimizeResult or inspect the returned models directly."
+        PendingAsserts   -> do
+          queryDebug ["[NOTE] getValue: There are outstanding asserts. Ensuring we're still sat."]
+          r <- checkSat
+          let bad = unexpected "checkSat" "check-sat" "one of sat/unsat/unknown" Nothing (show r) Nothing
+          case r of
+            Sat    -> pure ()
+            DSat{} -> pure ()
+            Unk    -> bad
+            Unsat  -> bad
 
       -- Are we in an optimization context? If so, we must ensure that the model is not in an extended field
-      objs <- getObjectives
+      QueryState{queryObjectives = objs} <- getQueryState
       unless (null objs) $ do
          ovs <- getObjectiveValues
          case [() | (_, ExtendedCV _) <- ovs] of
@@ -445,8 +450,8 @@ getValue s = do
                                 "Data.SBV.getValue: The current solver state is satisfiable in an extension field."
                               , "That is, the optimized values assume epsilon/infinity values."
                               , ""
-                              , "Calls to getValue is not supported in this context. Instead, use the 'optimize' method"
-                              , "directly and inspect the objective values explicitly."
+                              , "Use 'getOptimizeResult Lexicographic' in a query or 'optimize' directly"
+                              , "and inspect the objective values explicitly."
                               , ""
                               , "The current model is:"
                               , ""
@@ -1448,18 +1453,23 @@ getTopLevelInputs = do State{rinps}                     <- queryState
 
 -- | Get observables, i.e., those explicitly labeled by the user with a call to 'Data.SBV.observe'.
 getObservables :: (MonadIO m, MonadQuery m) => m [(Name, CV)]
-getObservables = do State{rObservables} <- queryState
+getObservables = getObservablesAtIndex Nothing
 
-                    rObs <- liftIO $ readIORef rObservables
+-- Independent objectives can have different models, including their observables.
+getObservablesAtIndex :: (MonadIO m, MonadQuery m) => Maybe Int -> m [(Name, CV)]
+getObservablesAtIndex mbi = do
+  State{rObservables} <- queryState
 
-                    -- This intentionally reverses the result; since 'rObs' stores in reversed order
-                    let walk []             !sofar = pure sofar
-                        walk ((n, f, s):os) !sofar = do cv <- getValueCV Nothing s
-                                                        if f cv
-                                                          then walk os ((n, cv) : sofar)
-                                                          else walk os            sofar
+  rObs <- liftIO $ readIORef rObservables
 
-                    walk (F.toList rObs) []
+  -- This intentionally reverses the result; since 'rObs' stores in reversed order
+  let walk []             !sofar = pure sofar
+      walk ((n, f, s):os) !sofar = do cv <- getValueCV mbi s
+                                      if f cv
+                                        then walk os ((n, cv) : sofar)
+                                        else walk os            sofar
+
+  walk (F.toList rObs) []
 
 -- | Get UIs, both constants and functions. This call returns both the before and after query ones.
 -- Generalization of 'Data.SBV.Control.getUIs'.
@@ -2106,15 +2116,12 @@ executeQuery queryContext originalQuery = do
                            Nothing                         -> pure ()
                            Just QueryState{queryTerminate} -> queryTerminate maybeForwardedException
 
-                  -- If this is an external query and there are objectives, let's add those to the list before we run
-                  -- Here we only allow Lexicographic; we might want to make that configurable later.
+                  -- Ordinary checkSat uses the default lexicographic priority.
+                  -- getOptimizeResult changes it only for the duration of a search.
                   let restQuery = case queryContext of
                                     QuerySingleCheck -> originalQuery
                                     QueryInternal    -> originalQuery
-                                    QueryExternal    -> do mbDirs <- startOptimizer cfg Lexicographic
-                                                           case mbDirs of
-                                                             Nothing        -> pure ()
-                                                             Just (_, cmds) -> mapM_ (send True . T.pack) cmds
+                                    QueryExternal    -> do getObjectives >>= registerObjectives
                                                            originalQuery
 
                       userQuery = do unless (null infiniteCases) $ do
@@ -2187,74 +2194,69 @@ executeQuery queryContext originalQuery = do
                                           , "*** and each call to runSMT should have only one query call inside."
                                           ]
 
--- | Preparing for optimization. If we have objectives, returns the directives for the solver. If not, it returns nothing.
-startOptimizer :: (MonadIO m, MonadQuery m) => SMTConfig -> OptimizeStyle -> m (Maybe ([Objective (SV, SV)], [String]))
-startOptimizer config style = do
-  objectives <- getObjectives
+-- | Register the objective trackers and goals at setup and after reset-assertions.
+registerObjectives :: (MonadIO m, MonadQuery m) => [Objective (SV, SV)] -> m ()
+registerObjectives objectives =
+  unless (null objectives) $ do
+    config <- getConfig
+    unless (supportsOptimization (capabilities (solver config))) $
+      error $ unlines [ ""
+                      , "*** Data.SBV: The backend solver " ++ show (name (solver config)) ++ " does not support optimization goals."
+                      , "*** Please use a solver that has support, such as z3"
+                      ]
 
-  if null objectives
-     then pure Nothing
-     else do unless (supportsOptimization (capabilities (solver config))) $
-                    error $ unlines [ ""
-                                    , "*** Data.SBV: The backend solver " ++ show (name (solver config)) ++ "does not support optimization goals."
-                                    , "*** Please use a solver that has support, such as z3"
-                                    ]
+    when (validateModel config && not (optimizeValidateConstraints config)) $
+           error $ unlines [ ""
+                           , "*** Data.SBV: Model validation is not supported in optimization calls."
+                           , "***"
+                           , "*** Instead, use `cfg{optimizeValidateConstraints = True}`"
+                           , "***"
+                           , "*** which checks that the results satisfy the constraints but does"
+                           , "*** NOT ensure that they are optimal."
+                           ]
 
-             when (validateModel config && not (optimizeValidateConstraints config)) $
-                    error $ unlines [ ""
-                                    , "*** Data.SBV: Model validation is not supported in optimization calls."
-                                    , "***"
-                                    , "*** Instead, use `cfg{optimizeValidateConstraints = True}`"
-                                    , "***"
-                                    , "*** which checks that the results satisfy the constraints but does"
-                                    , "*** NOT ensure that they are optimal."
-                                    ]
+    mapM_ (send True . T.pack) (concatMap minmax objectives)
+    modifyQueryState $ \qs -> qs{queryObjectives = objectives}
+  where mkEq (x, y) = "(assert (= " ++ show x ++ " " ++ show y ++ "))"
 
+        minmax (Minimize          _  xy@(_, v))     = [mkEq xy, "(minimize "    ++ show v                 ++ ")"]
+        minmax (Maximize          _  xy@(_, v))     = [mkEq xy, "(maximize "    ++ show v                 ++ ")"]
+        minmax (AssertWithPenalty nm xy@(_, v) mbp) = [mkEq xy, "(assert-soft " ++ show v ++ penalize mbp ++ ")"]
+          where penalize DefaultPenalty    = ""
+                penalize (Penalty w mbGrp)
+                   | w <= 0 = error $ unlines [ "SBV.AssertWithPenalty: Goal " ++ show nm ++ " is assigned a non-positive penalty: " ++ shw
+                                              , "All soft goals must have > 0 penalties associated."
+                                              ]
+                   | True   = " :weight " ++ shw ++ maybe "" group mbGrp
+                   where shw = show (fromRational w :: Double)
 
-             let optimizerDirectives = concatMap minmax objectives ++ priority style
-                   where mkEq (x, y) = "(assert (= " ++ show x ++ " " ++ show y ++ "))"
-
-                         minmax (Minimize          _  xy@(_, v))     = [mkEq xy, "(minimize "    ++ show v                 ++ ")"]
-                         minmax (Maximize          _  xy@(_, v))     = [mkEq xy, "(maximize "    ++ show v                 ++ ")"]
-                         minmax (AssertWithPenalty nm xy@(_, v) mbp) = [mkEq xy, "(assert-soft " ++ show v ++ penalize mbp ++ ")"]
-                           where penalize DefaultPenalty    = ""
-                                 penalize (Penalty w mbGrp)
-                                    | w <= 0 = error $ unlines [ "SBV.AssertWithPenalty: Goal " ++ show nm ++ " is assigned a non-positive penalty: " ++ shw
-                                                               , "All soft goals must have > 0 penalties associated."
-                                                               ]
-                                    | True   = " :weight " ++ shw ++ maybe "" group mbGrp
-                                    where shw = show (fromRational w :: Double)
-
-                                 group g = " :id " ++ g
-
-                         priority Lexicographic = [] -- default, no option needed
-                         priority Independent   = ["(set-option :opt.priority box)"]
-                         priority (Pareto _)    = ["(set-option :opt.priority pareto)"]
-
-             pure $ Just (objectives, optimizerDirectives)
+                group g = " :id " ++ g
 
 -- | Just after a check-sat is issued, collect objective values. Used
 -- internally only, not exposed to the user.
-getObjectiveValues :: forall m. (MonadIO m, MonadQuery m) => m [(String, GeneralizedCV)]
-getObjectiveValues = do let cmd = "(get-objectives)" :: T.Text
+getObjectiveValues :: (MonadIO m, MonadQuery m) => m [(String, GeneralizedCV)]
+getObjectiveValues = mapMaybe snd <$> getObjectiveInfo
 
-                            bad = unexpected "getObjectiveValues" cmd "a list of objective values" Nothing
+-- | Keep each tracker with its value in solver order. Soft groups have a
+-- model index but no tracker value. The default group also has no name.
+getObjectiveInfo :: forall m. (MonadIO m, MonadQuery m) => m [(Maybe String, Maybe (String, GeneralizedCV))]
+getObjectiveInfo = do
+  let cmd = "(get-objectives)" :: T.Text
+      bad = unexpected "getObjectiveValues" cmd "a list of objective values" Nothing
 
-                        r <- ask cmd
-
-                        si <- queryState >>= getSInfo
-
-                        inputs <- F.toList <$> getTopLevelInputs
-
-                        parse r bad $ \case EApp (ECon "objectives" : es) -> catMaybes <$> mapM (getObjValue si (bad r) inputs) es
-                                            _                             -> bad r Nothing
+  r <- ask cmd
+  si <- queryState >>= getSInfo
+  inputs <- F.toList <$> getTopLevelInputs
+  parse r bad $ \case
+    EApp (ECon "objectives" : es) -> mapM (getObjValue si (bad r) inputs) es
+    _                             -> bad r Nothing
 
   where -- | Parse an objective value out.
-        getObjValue :: SInfo -> (forall a. Maybe [String] -> m a) -> [NamedSymVar] -> SExpr -> m (Maybe (String, GeneralizedCV))
+        getObjValue :: SInfo -> (forall a. Maybe [String] -> m a) -> [NamedSymVar] -> SExpr -> m (Maybe String, Maybe (String, GeneralizedCV))
         getObjValue si bailOut inputs expr =
                 case expr of
-                  EApp [_]          -> pure Nothing            -- Happens when a soft-assertion has no associated group.
-                  EApp [ECon nm, v] -> locate nm v               -- Regular case
+                  EApp [_]          -> pure (Nothing, Nothing)
+                  EApp [ECon nm, v] -> (Just (unBar nm),) <$> locate nm v
                   _                 -> dontUnderstand (show expr)
 
           where locate nm v = case listToMaybe [p | p@(NamedSymVar sv _) <- inputs, show sv == nm] of
@@ -2309,7 +2311,7 @@ getModelAtIndex mbi = do
           uis <- getUIs
 
           allModelInputs <- getTopLevelInputs
-          obsvs          <- getObservables
+          obsvs          <- getObservablesAtIndex mbi
 
           inputAssocs <- let grab (NamedSymVar sv nm) = let wrap !c = (sv, (nm, c)) in wrap <$> getValueCV mbi sv
                          in mapM grab allModelInputs

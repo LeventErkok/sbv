@@ -57,7 +57,7 @@ module Data.SBV.Core.Symbolic
   , SolverCapabilities(..)
   , extractSymbolicSimulationState, CnstMap
   , OptimizeStyle(..), Objective(..), Penalty(..), objectiveName, addSValOptGoal
-  , MonadQuery(..), QueryT(..), Query, QueryState(..), QueryContext(..)
+  , MonadQuery(..), QueryT(..), Query, QueryState(..), QueryContext(..), ModelState(..)
   , SMTScript(..), Solver(..), SMTSolver(..), SMTResult(..), SMTModel(..), SMTConfig(..), TPOptions(..), SMTEngine
   , validationRequested, outputSVal, ProgInfo(..), mustIgnoreVar, getRootState, checkMeasureContext, Unchecked(..), uncheckedFunctions
   , LambdaInfo(..), CompileFrame(..), showNROp
@@ -813,6 +813,9 @@ objectiveName (Minimize          s _)   = s
 objectiveName (Maximize          s _)   = s
 objectiveName (AssertWithPenalty s _ _) = s
 
+-- | Whether getValue should issue a check, or require the user to do so.
+data ModelState = NoPendingAsserts | PendingAsserts | AfterOptimize
+
 -- | The state we keep track of as we interact with the solver
 data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> IO String
                              , querySend                :: Maybe Int -> Text -> IO ()
@@ -821,6 +824,7 @@ data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> 
                              , queryTerminate           :: Maybe C.SomeException -> IO ()
                              , queryTimeOutValue        :: Maybe Int
                              , queryAssertionStackDepth :: !Int
+                             , queryObjectives          :: [Objective (SV, SV)] -- ^ Goals registered with this solver. Some queries, such as safe, ignore declared goals.
                              , queryDeclAssertions      :: [(Int, [Text])]   -- ^ Assertions that came with declarations and definitions made in an assertion frame, with the
                                                                              -- depth of that frame. These need to be put back when the frame is popped, since what they are about survives.
                              , queryDefinitionsSent     :: !Int              -- ^ How many of the constraints in 'progDefinitions' we have accounted for.
@@ -1334,7 +1338,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rSMTOptions           :: IORef [SMTOption]
                     , rOptGoals             :: IORef [Objective (SV, SV)]
                     , rAsserts              :: IORef [(String, Maybe CallStack, SV)]
-                    , rOutstandingAsserts   :: IORef Bool            -- Did we send an assert after the last check-sat call?
+                    , rModelState           :: IORef ModelState
                     , rSVCache              :: IORef (Cache SV)
                     , rQueryState           :: IORef (Maybe QueryState)
                     , parentState           :: Maybe State  -- Pointer to our parent if we're in a sublevel
@@ -2039,7 +2043,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      smtOpts            <- newIORef []
      optGoals           <- newIORef []
      asserts            <- newIORef []
-     outstandingAsserts <- newIORef False
+     modelState         <- newIORef NoPendingAsserts
      istate             <- newIORef =<< newIncState
      qstate             <- newIORef Nothing
      ctx                <- genSBVContext
@@ -2082,7 +2086,7 @@ mkNewState cfg currentRunMode = liftIO $ do
                   , rSMTOptions           = smtOpts
                   , rOptGoals             = optGoals
                   , rAsserts              = asserts
-                  , rOutstandingAsserts   = outstandingAsserts
+                  , rModelState           = modelState
                   , rQueryState           = qstate
                   , parentState           = Nothing
                   }

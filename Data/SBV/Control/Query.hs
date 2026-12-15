@@ -22,7 +22,7 @@ module Data.SBV.Control.Query (
      , getUnsatCore, getProof, getInterpolantMathSAT, getInterpolantZ3, getAbduct, getAbductNext, getAssignment, getOption
      , push, pop, getAssertionStackDepth
      , inNewAssertionStack, echo, caseSplit, resetAssertions, exit, getAssertions, getModel, getSMTResult
-     , getLexicographicOptResults, getIndependentOptResults, getParetoOptResults, getAllSatResult, getUnknownReason, getObservables, ensureSat
+     , getOptimizeResult, collectOptimizeResult, getAllSatResult, getUnknownReason, getObservables, ensureSat
      , SMTOption(..), SMTInfoFlag(..), SMTErrorBehavior(..), SMTReasonUnknown(..), SMTInfoResponse(..), getInfo
      , Logic(..), Assignment(..)
      , ignoreExitCode, timeout
@@ -31,10 +31,10 @@ module Data.SBV.Control.Query (
      , io
      ) where
 
-import Control.Monad          (unless, when, zipWithM)
+import Control.Monad          (unless, when)
 import Control.Monad.IO.Class (MonadIO)
 
-import Data.IORef (readIORef)
+import Data.IORef (readIORef, writeIORef)
 
 import qualified Data.Map.Strict as M
 import qualified Data.Text       as T
@@ -43,13 +43,14 @@ import qualified Data.Foldable   as F
 
 import Data.Char      (toLower)
 import Data.List      (intercalate, nubBy, partition)
-import Data.Maybe     (fromMaybe)
+import Data.Maybe     (fromMaybe, maybeToList)
 import Data.Function  (on)
 
 import Data.SBV.Core.Data
 
-import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), incrementInternalCounter, getSV, Inputs(..), ProgInfo(..))
+import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), ModelState(..), incrementInternalCounter, getSV, Inputs(..), ProgInfo(..), objectiveName)
 
+import Data.SBV.SMT.SMT     (OptimizeResult(..))
 import Data.SBV.SMT.SMTLib2 (declAssertions)
 import Data.SBV.SMT.Utils   (mergeSExpr)
 
@@ -214,77 +215,111 @@ getSMTResult = do cfg <- getConfig
                   cs  <- checkSat
                   case cs of
                     Unsat  -> Unsatisfiable cfg   <$> getUnsatCoreIfRequested
-                    Sat    -> Satisfiable   cfg   <$> getModel
+                    Sat    -> getSatResult cfg
                     DSat p -> DeltaSat      cfg p <$> getModel
                     Unk    -> Unknown       cfg   <$> getUnknownReason
 
--- | Classify a model based on whether it has unbound objectives or not.
+-- A concrete witness need not attain the optimum. Check the objectives
+-- before exposing it as an ordinary model, also under caseSplit assumptions.
+getSatResult :: (MonadIO m, MonadQuery m) => SMTConfig -> m SMTResult
+getSatResult cfg = do
+  QueryState{queryObjectives = objectives} <- getQueryState
+  if null objectives
+     then Satisfiable cfg <$> getModel
+     else classifyModel cfg <$> getModelWithObjectives
+
+-- | A strict bound or an infinite optimum requires an extension field.
 classifyModel :: SMTConfig -> SMTModel -> SMTResult
 classifyModel cfg m
   | any isExt (modelObjectives m) = SatExtField cfg m
   | True                          = Satisfiable cfg m
   where isExt (_, v) = not $ isRegularCV v
 
--- | Generalization of 'Data.SBV.Control.getLexicographicOptResults'
-getLexicographicOptResults :: (MonadIO m, MonadQuery m) => m SMTResult
-getLexicographicOptResults = do cfg <- getConfig
-                                cs  <- checkSat
-                                case cs of
-                                  Unsat  -> Unsatisfiable cfg <$> getUnsatCoreIfRequested
-                                  Sat    -> classifyModel cfg <$> getModelWithObjectives
-                                  DSat{} -> classifyModel cfg <$> getModelWithObjectives
-                                  Unk    -> Unknown       cfg <$> getUnknownReason
-   where getModelWithObjectives = do objectiveValues <- getObjectiveValues
-                                     m               <- getModel
-                                     pure m {modelObjectives = objectiveValues}
+-- | Generalization of 'Data.SBV.Control.getOptimizeResult'.
+getOptimizeResult :: (MonadIO m, MonadQuery m) => OptimizeStyle -> m OptimizeResult
+getOptimizeResult style = do
+  cfg <- getConfig
+  when (optimizeValidateConstraints cfg) $
+    error "Data.SBV.getOptimizeResult: Cannot replay an interactive query to validate constraints. Use optimizeWith or disable optimizeValidateConstraints."
 
--- | Generalization of 'Data.SBV.Control.getIndependentOptResults'
-getIndependentOptResults :: forall m. (MonadIO m, MonadQuery m) => [String] -> m [(String, SMTResult)]
-getIndependentOptResults objNames = do cfg <- getConfig
-                                       cs  <- checkSat
+  -- A pop clears Z3's search state, including any remaining Pareto fronts,
+  -- but does not restore the priority. Ordinary checks must use lex again.
+  result <- inNewAssertionStack (collectOptimizeResult style)
+  send True "(set-option :opt.priority lex)"
+  -- Even if pop reasserted table initializers, getValue must not silently
+  -- start a different search and return its lexicographic model.
+  State{rModelState} <- queryState
+  io $ writeIORef rModelState AfterOptimize
+  pure result
 
-                                       case cs of
-                                         Unsat  -> getUnsatCoreIfRequested >>= \mbUC -> pure [(nm, Unsatisfiable cfg mbUC) | nm <- objNames]
-                                         Sat    -> continue (classifyModel cfg)
-                                         DSat{} -> continue (classifyModel cfg)
-                                         Unk    -> do ur <- Unknown cfg <$> getUnknownReason
-                                                      pure [(nm, ur) | nm <- objNames]
+-- | Run a search over already registered objectives. Both optimizeWith and
+-- getOptimizeResult enter with the default lexicographic priority.
+collectOptimizeResult :: (MonadIO m, MonadQuery m) => OptimizeStyle -> m OptimizeResult
+collectOptimizeResult style = do
+  QueryState{queryObjectives = objectives} <- getQueryState
+  when (null objectives) $
+    error $ unlines [ ""
+                    , "*** Data.SBV: Unsupported call to optimize when no objectives are present."
+                    , "*** Use \"sat\" for plain satisfaction"
+                    ]
+  case style of
+    Lexicographic -> LexicographicResult <$> getSMTResult
+    Independent   -> do send True "(set-option :opt.priority box)"
+                        IndependentResult <$> getIndependentOptResults objectives
+    Pareto limit  -> do send True "(set-option :opt.priority pareto)"
+                        ParetoResult <$> getParetoOptResults limit
 
-  where continue classify = do objectiveValues <- getObjectiveValues
-                               nms <- zipWithM getIndependentResult [0..] objNames
-                               pure [(n, classify (m {modelObjectives = objectiveValues})) | (n, m) <- nms]
+getModelWithObjectives :: (MonadIO m, MonadQuery m) => m SMTModel
+getModelWithObjectives = do objectiveValues <- getObjectiveValues
+                            m <- getModel
+                            pure m {modelObjectives = objectiveValues}
 
-        getIndependentResult :: Int -> String -> m (String, SMTModel)
-        getIndependentResult i s = do m <- getModelAtIndex (Just i)
-                                      pure (s, m)
+getIndependentOptResults :: (MonadIO m, MonadQuery m) => [Objective (SV, SV)] -> m [(String, SMTResult)]
+getIndependentOptResults objectives = do
+  cfg <- getConfig
+  let same r = [(objectiveName o, r) | o <- objectives]
+      collect = do
+        -- Z3 numbers models by objective, with just one for each soft group.
+        -- Even a softConstrain before the first named goal can shift the indices.
+        info <- getObjectiveInfo
+        -- Each independent optimum belongs only to its own model. An
+        -- unbounded goal must not hide a finite model for another goal.
+        let indices = M.fromList [(k, (i, v)) | (i, (k, v)) <- zip [0..] info]
+            grab (i, v) = do m <- getModelAtIndex (Just i)
+                             pure $ classifyModel cfg m{modelObjectives = maybeToList v}
+        when (M.size indices /= length info) $
+          error "Data.SBV: Ambiguous objective names in independent optimization."
+        models <- traverse grab indices
+        let result o = case M.lookup (key o) models of
+                         Just r  -> (objectiveName o, r)
+                         Nothing -> error $ "Data.SBV: Missing independent model for " ++ objectiveName o
+        pure $ map result objectives
+  checkSat >>= \case
+    Unsat  -> same . Unsatisfiable cfg <$> getUnsatCoreIfRequested
+    Sat    -> collect
+    DSat{} -> collect
+    Unk    -> same . Unknown cfg <$> getUnknownReason
+  where key (Minimize _ (_, v))                     = Just (show v)
+        key (Maximize _ (_, v))                     = Just (show v)
+        key (AssertWithPenalty _ _ DefaultPenalty)  = Nothing
+        key (AssertWithPenalty _ _ (Penalty _ grp)) = unBar <$> grp
 
--- | Generalization of 'Data.SBV.Control.getParetoOptResults'
+-- A final Unknown records an interrupted enumeration. The flag only
+-- indicates that the caller's limit was reached.
 getParetoOptResults :: (MonadIO m, MonadQuery m) => Maybe Int -> m (Bool, [SMTResult])
-getParetoOptResults (Just i)
-        | i <= 0             = pure (True, [])
-getParetoOptResults mbN      = do cfg <- getConfig
-                                  cs  <- checkSat
-
-                                  case cs of
-                                    Unsat  -> pure (False, [])
-                                    Sat    -> continue (classifyModel cfg)
-                                    DSat{} -> continue (classifyModel cfg)
-                                    Unk    -> do ur <- getUnknownReason
-                                                 pure (False, [ProofError cfg [show ur] Nothing])
-
-  where continue classify = do m <- getModel
-                               (limReached, fronts) <- getParetoFronts (subtract 1 <$> mbN) [m]
-                               pure (limReached, reverse (map classify fronts))
-
-        getParetoFronts :: (MonadIO m, MonadQuery m) => Maybe Int -> [SMTModel] -> m (Bool, [SMTModel])
-        getParetoFronts (Just i) sofar | i <= 0 = pure (True, sofar)
-        getParetoFronts mbi      sofar          = do cs <- checkSat
-                                                     let more = getModel >>= \m -> getParetoFronts (subtract 1 <$> mbi) (m : sofar)
-                                                     case cs of
-                                                       Unsat  -> pure (False, sofar)
-                                                       Sat    -> more
-                                                       DSat{} -> more
-                                                       Unk    -> more
+getParetoOptResults limit = do
+  cfg <- getConfig
+  let loop (Just n) acc | n <= 0 = pure (True, reverse acc)
+      loop remaining acc = do
+        let more = do m <- getModelWithObjectives
+                      loop (subtract 1 <$> remaining) (classifyModel cfg m : acc)
+        checkSat >>= \case
+          Unsat  -> pure (False, reverse acc)
+          Sat    -> more
+          DSat{} -> more
+          Unk    -> do reason <- getUnknownReason
+                       pure (False, reverse (Unknown cfg reason : acc))
+  loop limit []
 
 -- | Generalization of 'Data.SBV.Control.checkSatAssuming'
 checkSatAssuming :: (MonadIO m, MonadQuery m) => [SBool] -> m CheckSatResult
@@ -455,7 +490,7 @@ caseSplit printCases cases = do cfg <- getConfig
                                                  go cfg ncs
 
                                   Sat      -> do notify "Satisfiable"
-                                                 res <- Satisfiable cfg <$> getModel
+                                                 res <- getSatResult cfg
                                                  pure $ Just (n, res)
 
                                   DSat mbP -> do notify $ "Delta satisfiable" ++ maybe "" (" (precision: " ++) mbP
@@ -476,6 +511,10 @@ resetAssertions = do send True "(reset-assertions)"
 
                      -- Likewise for the assertions that came with the declarations
                      restoreAllDeclAssertions
+
+                     -- Z3 also drops the objectives and their tracker equalities.
+                     QueryState{queryObjectives} <- getQueryState
+                     registerObjectives queryObjectives
 
 -- | Generalization of 'Data.SBV.Control.echo'
 echo :: (MonadIO m, MonadQuery m) => String -> m ()

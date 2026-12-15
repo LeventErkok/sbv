@@ -95,8 +95,8 @@ EXCEPTION CAUGHT:
 *** Data.SBV.getValue: The current solver state is satisfiable in an extension field.
 *** That is, the optimized values assume epsilon/infinity values.
 ***
-*** Calls to getValue is not supported in this context. Instead, use the 'optimize' method
-*** directly and inspect the objective values explicitly.
+*** Use 'getOptimizeResult Lexicographic' in a query or 'optimize' directly
+*** and inspect the objective values explicitly.
 ***
 *** The current model is:
 ***
