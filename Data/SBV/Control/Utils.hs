@@ -1444,12 +1444,14 @@ rawCheckSat cmd   = do let bad = unexpected "checkSat" (T.pack cmd) "one of sat/
                                            ECon "delta-sat" -> DSat <$> getPrecision
                                            _                -> bad r Nothing
 
--- | What are the top level inputs? Trackers are returned as top level existentials
+-- | Include optimization trackers only when the solver has their defining
+-- equalities. Goals are registered together, and safe registers none.
 getTopLevelInputs :: (MonadIO m, MonadQuery m) => m UserInputs
-getTopLevelInputs = do State{rinps}                     <- queryState
-                       Inputs{userInputs, internInputs} <- liftIO $ readIORef rinps
-
-                       pure $ userInputs <> internInputs
+getTopLevelInputs = do
+  State{rinps} <- queryState
+  Inputs{userInputs, internInputs} <- liftIO $ readIORef rinps
+  QueryState{queryObjectives} <- getQueryState
+  pure $ if null queryObjectives then userInputs else userInputs <> internInputs
 
 -- | Get observables, i.e., those explicitly labeled by the user with a call to 'Data.SBV.observe'.
 getObservables :: (MonadIO m, MonadQuery m) => m [(Name, CV)]
