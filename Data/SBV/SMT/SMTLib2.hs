@@ -34,6 +34,7 @@ import Data.SBV.Core.Data
 import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTVars, isSomeKindOfFloat, adtDefinitions, resolveADT, needsValidity
                           , needsValidityIn, recursiveADTs, byName)
 import Data.SBV.Core.Concrete (setNonElements)
+import Data.SBV.SMT.Rational (rationalRoot, scaleRationals)
 import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.Core.SizedFloats (fpZero)
 import Data.SBV.Control.Types
@@ -133,8 +134,8 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
         hasADTs        = not . null $ adtsNoRM
         solverCaps     = capabilities (solver cfg)
 
-        (needsQuantifiers, needsSpecialRels) = case curProgInfo of
-           ProgInfo hasQ srs tcs _ _ -> (hasQ, not (null srs && null tcs))
+        needsQuantifiers = hasQuants curProgInfo
+        needsSpecialRels = not (null (progSpecialRels curProgInfo) && null (progTransClosures curProgInfo))
 
         -- Is there a reason why we can't handle this problem?
         -- NB. There's probably a lot more checking we can do here, but this is a start:
@@ -157,11 +158,13 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
         -- Some cases require all, some require none.
         setAll reason = [logicString cfg Logic_ALL <> " ; "  <> T.pack reason <> ", using catch-all."]
 
+        explicitLogics = [l | SetLogic l <- solverSetOptions cfg]
+
         -- Determining the logic is surprisingly tricky!
         logic :: [Text]
         logic
            -- user told us what to do: so just take it:
-           | Just l <- case [l | SetLogic l <- solverSetOptions cfg] of
+           | Just l <- case explicitLogics of
                          []  -> Nothing
                          [l] -> Just l
                          ls  -> error $ T.unpack $ T.unlines [ ""
@@ -214,12 +217,9 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
            -- If we're in a user query context, we'll pick ALL, otherwise
            -- we'll stick to some bit-vector logic based on what we see in the problem.
            -- This is controversial, but seems to work well in practice.
-           | True
-           = case ctx of
-               QueryExternal -> [logicString cfg Logic_ALL <> " ; external query, using all logics."]
-               QueryInternal -> if supportsBitVectors solverCaps
-                                then [logicString cfg picked]
-                                else [logicString cfg Logic_ALL] -- fall-thru
+           | QueryExternal <- ctx = [logicString cfg Logic_ALL <> " ; external query, using all logics."]
+           | supportsBitVectors solverCaps = [logicString cfg picked]
+           | True = [logicString cfg Logic_ALL]
           where picked
                   | needsQuantifiers = Logic_ALL
                   | True             = case (hasArrays, null uis && null tbls) of
@@ -261,6 +261,17 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
                                                       , "*** Saw: " ++ show ps
                                                       ]
 
+        (auxiliaries, scaled)
+          | hasRational, QuerySingleCheck <- ctx, null explicitLogics
+          , not needsQuantifiers, null trackerVars, null uis, null defs, null tbls
+          , not (any (\(soft, _, _) -> soft) cstrs)
+          = scaleRationals (name (solver cfg)) (map getSV inputs) consts asgns
+          | True = ([], M.empty)
+
+        declInput (getSV -> s)
+          | Just value <- M.lookup s scaled = defineFun cfg (s, value) (userName s)
+          | True = declareFun s (SBVType [kindOf s]) (userName s)
+
         pgm  =  map (T.pack . ("; " <>)) comments
              <> settings
              <> [ "; --- tuples ---" ]
@@ -269,11 +280,12 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
              <> (if containsRationals kindInfo then declRationals else [])
              <> [ "; --- ADTs  --- " | not (null adtsNoRM)]
              <> declADT adtsNoRM
-             <> declValidity curProgInfo
+             <> declValidity TryIntegerFirst curProgInfo
              <> [ "; --- literal constants ---" ]
              <> concatMap (declConst cfg) consts
              <> [ "; --- top level inputs ---"]
-             <> concat [declareFun s (SBVType [kindOf s]) (userName s) | var <- inputs, let s = getSV var]
+             <> auxiliaries
+             <> concatMap declInput inputs
              <> [ "; --- optimization tracker variables ---" | not (null trackerVars) ]
              <> concat [declareFun s (SBVType [kindOf s]) (Just ("tracks " <> getUserName var)) | var <- trackerVars, let s = getSV var]
              <> [ "; --- constant tables ---" ]
@@ -285,7 +297,7 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
              <> [ "; --- user defined functions ---"]
              <> userDefs
              <> [ "; --- assignments ---" ]
-             <> concatMap (declDef curProgInfo cfg tableMap) asgns
+             <> declDefs curProgInfo cfg tableMap scaled consts asgns
              <> [ "; --- delayedEqualities ---" ]
              <> map (\s -> "(assert " <> s <> ")") delayedEqualities
              <> [ "; --- formula ---" ]
@@ -415,17 +427,19 @@ validityName = binder . ("valid." <>) . encode . byName
 
         args ks = showText (length ks) <> "." <> T.concat (map encode ks)
 
+data RationalCheck = CheckRational | TryIntegerFirst
+
 -- | Sort by calls between concrete instances, not by the declaration
 -- graph. A recursive type can call a different instance that calls itself.
 -- In a query, references outside this batch have already been defined.
-declValidity :: ProgInfo -> [Text]
-declValidity p = map emit $ DG.stronglyConnComp
+declValidity :: RationalCheck -> ProgInfo -> [Text]
+declValidity check p = map emit $ DG.stronglyConnComp
     [(definition k env, k, deps) | (k, (env, deps)) <- M.toList (progValidity p)]
   where v = binder "value"
 
         definition k@(KApp n args) env =
            (validityName k <> " ((" <> v <> " " <> smtType k <> ")) Bool",
-            conjunction (restrictionsIn env True v (resolveADT env n args)))
+            conjunction (restrictionsIn env (Just check) v (resolveADT env n args)))
         definition k _ = error $ "Data.SBV: Invalid predicate instance " ++ show k
 
         -- Use define-fun-rec even for a single instance that only calls
@@ -496,7 +510,7 @@ declRationals = [ "(define-fun sbv.rat.isRational ((x Real)) Bool"
 -- for a list of what we include, in case something doesn't show up
 -- and you need it!
 cvtInc :: SMTLibIncConverter [Text]
-cvtInc curProgInfo inps newKs (_, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs cfg =
+cvtInc curProgInfo inps newKs (allConsts, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs cfg =
             -- any new settings?
                settings
             -- Tuples precede ADTs that may use them, as in non-incremental output.
@@ -506,7 +520,9 @@ cvtInc curProgInfo inps newKs (_, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs 
             <> (if containsRationals newKs then declRationals else [])
             -- sorts
             <> declADT [(s, pks, cs) | k@(KADT s pks cs) <- newKinds, not (isRoundingMode k)]
-            <> declValidity curProgInfo
+            -- In the staged ADT.Param.queryE, Z3 times out if the integer
+            -- shortcut is used for a predicate introduced after check-sat.
+            <> declValidity CheckRational curProgInfo
             -- constants
             <> concatMap (declConst cfg) consts
             -- inputs
@@ -518,12 +534,15 @@ cvtInc curProgInfo inps newKs (_, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs 
             -- user defined functions
             <> concatMap T.lines (declUserFuns defs)
             -- expressions
-            <> concatMap (declDef curProgInfo cfg tableMap) asgnsSeq
+            <> declDefs curProgInfo cfg tableMap M.empty knownConsts (F.toList asgnsSeq)
             -- table setups
             <> concat tableAssigns
             -- extra constraints
             <> map (\(isSoft, attr, v) -> "(assert" <> (if isSoft then "-soft " else " ") <> addAnnotations attr (cvtSV v) <> ")") (F.toList cstrs)
   where newKinds = Set.toList newKs
+
+        -- Earlier constants can reappear in a polynomial in this batch.
+        knownConsts = [(s, c) | (c, s) <- M.toList allConsts]
 
         declInp (getSV -> s) = declareFun s (SBVType [kindOf s]) Nothing
 
@@ -540,13 +559,11 @@ cvtInc curProgInfo inps newKs (_, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs 
           = []
           where solverCaps = capabilities (solver cfg)
 
-declDef :: ProgInfo -> SMTConfig -> TableMap -> (SV, SBVExpr) -> [Text]
-declDef curProgInfo cfg tableMap (s, expr) =
-        case expr of
-          SBVApp  (Label m) [e] -> defineFun cfg (s, cvtSV                                   e) (Just $ T.pack m)
-          e                     -> defineFun cfg (s, cvtExp cfg curProgInfo caps rm tableMap e) Nothing
-  where caps = capabilities (solver cfg)
-        rm   = roundingMode cfg
+declDefs :: ProgInfo -> SMTConfig -> TableMap -> M.Map SV Text -> [(SV, CV)] -> [(SV, SBVExpr)] -> [Text]
+declDefs info cfg tableMap scaled consts assignments = concatMap decl assignments
+  where convert = cvtExp cfg info tableMap consts assignments
+        decl (s, SBVApp (Label m) [e]) = defineFun cfg (s, cvtSV e) (Just $ T.pack m)
+        decl (s, e)                    = defineFun cfg (s, M.findWithDefault (convert e) s scaled) Nothing
 
 defineFun :: SMTConfig -> (SV, Text) -> Maybe Text -> [Text]
 defineFun cfg (s, def) mbComment
@@ -748,9 +765,29 @@ getTable m i
   | Just tn <- i `IM.lookup` m = tn
   | True                       = "table" <> showText i
 
-cvtExp :: SMTConfig -> ProgInfo -> SolverCapabilities -> RoundingMode -> TableMap -> SBVExpr -> Text
-cvtExp cfg curProgInfo caps rm tableMap expr@(SBVApp _ arguments) = sh expr
-  where hasPB       = supportsPseudoBooleans caps
+-- The rational root theorem relies on rationality at every use. SBV
+-- restricts declarations (including uninterpreted function results), guards
+-- quantified variables, repairs unspecified accessor results, and ensures
+-- conversions return rationals. Lambda parameters have no guard of their
+-- own, but SBV supplies rational arguments to rational parameters.
+-- Keep the extra condition inside the equality, even under negation.
+cvtExp :: SMTConfig -> ProgInfo -> TableMap -> [(SV, CV)] -> [(SV, SBVExpr)] -> SBVExpr -> Text
+cvtExp cfg info tableMap consts assignments = convert
+  where root = rationalRoot consts assignments
+        convert (SBVApp op [x,y])
+          | isRational x, isRational y
+          , op == Equal True || op == Equal False || op == NotEqual
+          , Just (v, k) <- root x y
+          = let kv = if k == 1 then cvtSV v else "(* " <> showText k <> ".0 " <> cvtSV v <> ")"
+                eq = "(and (= " <> cvtSV x <> " " <> cvtSV y <> ") (is_int " <> kv <> "))"
+            in if op == NotEqual then "(not " <> eq <> ")" else eq
+        convert e = renderExp cfg info tableMap e
+
+renderExp :: SMTConfig -> ProgInfo -> TableMap -> SBVExpr -> Text
+renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
+  where caps        = capabilities (solver cfg)
+        rm          = roundingMode cfg
+        hasPB       = supportsPseudoBooleans caps
         hasDistinct = supportsDistinct       caps
         specialRels = progSpecialRels        curProgInfo
 
@@ -1297,23 +1334,31 @@ validResult k term = case kindRestrictions v k of
 -- and these have to be ruled out wherever such a value is introduced: declarations and quantifiers.
 kindRestrictions :: Text -> Kind -> [Text]
 kindRestrictions nm k
-  | needsValidity k = restrictionsIn (adtDefinitions k) False nm k
+  | needsValidity k = restrictionsIn (adtDefinitions k) Nothing nm k
   | True            = []
 
 -- | Use the same declarations when checking a field of an accessor result as
 -- when checking the whole value. A field may only name its type (KApp).
--- Unfold the root exactly once when emitting a predicate definition.
-restrictionsIn :: [Kind] -> Bool -> Text -> Kind -> [Text]
-restrictionsIn env defining = walk 0
+-- Only predicate definitions supply a rational check and unfold the root once.
+restrictionsIn :: [Kind] -> Maybe RationalCheck -> Text -> Kind -> [Text]
+restrictionsIn env definition = walk 0
   where mkAnd [] _context = []
         mkAnd [c] context = context c
         mkAnd cs  context = context $ "(and " <> T.unwords cs <> ")"
 
+        defining  = isJust definition
         recursive = recursiveADTs env
 
         walk :: Int -> Text -> Kind -> [Text]
         walk _ nm KChar     = ["(= 1 (str.len " <> nm <> "))"]
-        walk _ nm KRational = ["(sbv.rat.isRational " <> nm <> ")"]
+        -- An integer has denominator one. Giving Z3 this alternative inside
+        -- initial recursive definitions helps it find models (combined queryE).
+        -- Outside them the extra branch can make even simple intervals slow.
+        walk _ nm KRational
+          | Just TryIntegerFirst <- definition
+          = ["(or (is_int " <> nm <> ") " <> rational <> ")"]
+          | True = [rational]
+          where rational = "(sbv.rat.isRational " <> nm <> ")"
         walk d nm (KApp n args) = walk d nm (resolveADT env n args)
         walk d nm k@(KADT n _ _)
           | n `elem` recursive, d > 0 || not defining

@@ -2045,9 +2045,10 @@ executeQuery queryContext originalQuery = do
 
      -- Make sure the phases match:
      () <- liftIO $ case (queryContext, rm) of
-                      (QueryInternal, _)                                -> pure ()  -- no worries, internal
-                      (QueryExternal, SMTMode QueryExternal ISetup _ _) -> pure () -- legitimate runSMT call
-                      _                                                 -> invalidQuery rm
+                      (QuerySingleCheck, SMTMode QuerySingleCheck ISetup _ _) -> pure ()
+                      (QueryInternal, _)                                      -> pure ()
+                      (QueryExternal, SMTMode QueryExternal ISetup _ _)       -> pure ()
+                      _                                                       -> invalidQuery rm
 
      case rm of
         -- Transitioning from setup
@@ -2108,12 +2109,13 @@ executeQuery queryContext originalQuery = do
                   -- If this is an external query and there are objectives, let's add those to the list before we run
                   -- Here we only allow Lexicographic; we might want to make that configurable later.
                   let restQuery = case queryContext of
-                                    QueryInternal -> originalQuery
-                                    QueryExternal -> do mbDirs <- startOptimizer cfg Lexicographic
-                                                        case mbDirs of
-                                                          Nothing        -> pure ()
-                                                          Just (_, cmds) -> mapM_ (send True . T.pack) cmds
-                                                        originalQuery
+                                    QuerySingleCheck -> originalQuery
+                                    QueryInternal    -> originalQuery
+                                    QueryExternal    -> do mbDirs <- startOptimizer cfg Lexicographic
+                                                           case mbDirs of
+                                                             Nothing        -> pure ()
+                                                             Just (_, cmds) -> mapM_ (send True . T.pack) cmds
+                                                           originalQuery
 
                       userQuery = do unless (null infiniteCases) $ do
                                         checkInfiniteCases

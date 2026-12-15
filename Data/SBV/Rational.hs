@@ -6,7 +6,35 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Symbolic rationals, corresponds to Haskell's 'Rational' type
+-- Symbolic rationals correspond to Haskell's 'Rational' type. SBV uses
+-- SMT reals and requires each rational to have an integer numerator and a
+-- positive integer denominator. Finding these witnesses can be expensive.
+--
+-- For linear comparisons in a single @sat@ or @prove@ call with Z3 or
+-- cvc5, SBV can give the free rational inputs a common positive denominator.
+-- For example, writing @x = n/d@ turns @1/3 < x < 2/5@ into the integer
+-- comparisons @d < 3*n@ and @5*n < 2*d@. The model still gives the value
+-- of @x@. Division by a nonzero rational constant works like multiplication
+-- by its reciprocal. Z3 can also benefit when rounding or a conditional
+-- expression leaves some comparisons over reals. With cvc5, SBV requires
+-- all rational comparisons to scale and skips this optimization for rounding.
+--
+-- SBV uses the general encoding for interactive queries, @allSat@,
+-- optimization, explicit logic choices and problems with mixed input
+-- types other than booleans. Adding a constraint can change which
+-- encoding SBV selects and how quickly the solver answers.
+--
+-- For a small polynomial equality in one rational variable with constant
+-- coefficients, SBV can use the rational root theorem to help the solver.
+-- For example, a rational solution to @x*x .== 2@ would have to be an
+-- integer. Writing @x*x .<= 2 .&& x*x .>= 2@ instead gives the solver the
+-- same problem without this hint. Such inequalities, symbolic coefficients
+-- and mixed real and rational arithmetic can still time out.
+--
+-- For recursive datatype checks defined in the initial problem, SBV also
+-- lets the solver establish rationality immediately for integers. Checks
+-- introduced later in query mode use the general predicate. The effect on
+-- solving time depends on the solver and its version.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE FlexibleInstances #-}

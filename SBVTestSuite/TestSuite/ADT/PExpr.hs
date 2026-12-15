@@ -20,8 +20,13 @@
 
 module TestSuite.ADT.PExpr(tests) where
 
+import Control.Monad (guard)
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
+import Data.List (isInfixOf)
+import Data.Maybe (isJust)
 import Data.SBV
 import Data.SBV.Control
+import Test.Tasty.HUnit (assertEqual)
 import Utils.SBVTestFramework
 
 import Documentation.SBV.Examples.ADT.Param
@@ -37,7 +42,9 @@ mkSymbolic [''A]
 tests :: TestTree
 tests =
   testGroup "ADT" [
-      goldenCapturedIO "adt_pexpr00c" $ evalCheck  (eval e00,  3)
+      testCase "combined queryE" combinedQuery
+    , testCase "fractional field" fractionalField
+    , goldenCapturedIO "adt_pexpr00c" $ evalCheck  (eval e00,  3)
     , goldenCapturedIO "adt_pexpr00"  $ evalCheckS eval (e00,  3)
 
     , goldenCapturedIO "adt_pexpr01c" $ evalCheck  (eval e01,  7)
@@ -116,6 +123,62 @@ tests =
           e03 = sLet a e02 (sVar a + e01)        -- 28
           e04 = e03 + sLet a e03 (sVar a + e01)  -- 28 + 28 + 7 = 63
           e05 = sLet b e04 (sVar b * sVar b)     -- 63 * 63 = 3969
+
+-- Preserve the non-integral branch in recursive validity predicates.
+fractionalField :: IO ()
+fractionalField = do
+  let problem = do e :: SExpr String Rational <- free "e"
+                   constrain $ e .== sVal (1/3)
+                   pure e
+  smt <- generateSMTBenchmarkSat (problem >> pure sTrue)
+  assert $ "(or (is_int " `isInfixOf` smt
+  v <- runSMT $ do setTimeOut 5000
+                   e <- problem
+                   query $ do ensureSat
+                              getValue e
+  case v of
+    Val r -> assertEqual "fraction" (1/3) r
+    _     -> assert False
+
+-- The original queryE searches both recursive types in a single check.
+-- Z3's search is sensitive to the form of the rationality test and varies
+-- across versions. Allow ample time and check the model, not its spelling.
+combinedQuery :: IO ()
+combinedQuery = do
+  (u,v,w) <- runSMTWith z3 $ do
+    setTimeOut 30000
+    e1 :: SExpr String Integer  <- free "e1"
+    e2 :: SExpr String Integer  <- free "e2"
+    e3 :: SExpr String Rational <- free "e3"
+    constrain $ isValid isId e1
+    constrain $ isValid isId e2
+    constrain $ isValid isId e3
+    constrain $ e1 ./== e2
+    constrain $ isLet e1
+    constrain $ eval e1 .== 3
+    constrain $ eval e1 .== eval e2 + 5
+    constrain $ isLet e3
+    constrain $ isMul (getLet_2 e1)
+    constrain $ isMul (getLet_3 e1)
+    query $ do ensureSat
+               (,,) <$> getValue e1 <*> getValue e2 <*> getValue e3
+  assertEqual "integer values" (Just 3, Just (-2)) (value [] u, value [] v)
+  assert $ case (u,w) of
+             (Let _ Mul{} Mul{}, Let{}) -> isJust (value [] w)
+             _                          -> False
+ where -- Independently check variable bindings and arithmetic in Haskell.
+       value :: Num a => [(String,a)] -> Expr String a -> Maybe a
+       value env expr = case expr of
+          Val i     -> Just i
+          Var s     -> lookup s env
+          Add l r   -> (+) <$> value env l <*> value env r
+          Mul l r   -> (*) <$> value env l <*> value env r
+          Let s l r -> do guard (identifier s)
+                          i <- value env l
+                          value ((s,i):env) r
+
+       identifier []     = False
+       identifier (c:cs) = isAsciiLower c && all (\x -> isAsciiLower x || isAsciiUpper x || isDigit x) cs
 
 evalCheck :: SymVal a => (SBV a, a) -> FilePath -> IO ()
 evalCheck (sv, v) rf = runSMTWith z3{verbose=True, redirectVerbose = Just rf} $ do

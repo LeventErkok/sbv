@@ -47,6 +47,7 @@ import System.Exit (ExitCode(ExitSuccess))
 import System.IO.Unsafe (unsafeInterleaveIO)             -- only used safely!
 
 import System.Directory  (getCurrentDirectory)
+import Data.IORef (readIORef)
 import Data.Time (getZonedTime, NominalDiffTime, UTCTime, getCurrentTime, diffUTCTime)
 import Data.List (intercalate, isPrefixOf, stripPrefix, genericIndex, genericLength)
 
@@ -214,21 +215,18 @@ class ExtractIO m => SatisfiableM m a where
 
   -- | Generalization of 'Data.SBV.satWith'
   satWith :: SMTConfig -> a -> m SatResult
-  satWith cfg a = do r <- runWithQuery satArgReduce True (checkNoOptimizations >> Control.getSMTResult) cfg a
+  satWith cfg a = do r <- runWithQuery QuerySingleCheck satArgReduce True (checkNoOptimizations >> Control.getSMTResult) cfg a
                      SatResult <$> if validationRequested cfg
                                    then validate satArgReduce True cfg a r
                                    else pure r
 
-  -- | Generalization of 'Data.SBV.sat'
+  -- | Generalization of 'Data.SBV.dsat'
   dsat :: a -> m SatResult
   dsat = dsatWith defaultDeltaSMTCfg
 
-  -- | Generalization of 'Data.SBV.satWith'
+  -- | Generalization of 'Data.SBV.dsatWith'
   dsatWith :: SMTConfig -> a -> m SatResult
-  dsatWith cfg a = do r <- runWithQuery satArgReduce True (checkNoOptimizations >> Control.getSMTResult) cfg a
-                      SatResult <$> if validationRequested cfg
-                                    then validate satArgReduce True cfg a r
-                                    else pure r
+  dsatWith = satWith
 
   -- | Generalization of 'Data.SBV.allSat'
   allSat :: a -> m AllSatResult
@@ -236,7 +234,7 @@ class ExtractIO m => SatisfiableM m a where
 
   -- | Generalization of 'Data.SBV.allSatWith'
   allSatWith :: SMTConfig -> a -> m AllSatResult
-  allSatWith cfg a = do asr <- runWithQuery satArgReduce True (checkNoOptimizations >> Control.getAllSatResult) cfg a
+  allSatWith cfg a = do asr <- runWithQuery QueryInternal satArgReduce True (checkNoOptimizations >> Control.getAllSatResult) cfg a
                         if validationRequested cfg
                            then do rs' <- mapM (validate satArgReduce True cfg a) (allSatResults asr)
                                    pure asr{allSatResults = rs'}
@@ -261,7 +259,7 @@ class ExtractIO m => SatisfiableM m a where
   -- | Generalization of 'Data.SBV.optimizeWith'
   optimizeWith :: SMTConfig -> OptimizeStyle -> a -> m OptimizeResult
   optimizeWith config style optGoal = do
-                   res <- runWithQuery satArgReduce True opt config optGoal
+                   res <- runWithQuery QueryInternal satArgReduce True opt config optGoal
                    if not (optimizeValidateConstraints config)
                       then pure res
                       else let v :: SMTResult -> m SMTResult
@@ -311,7 +309,7 @@ satWithAny = (`sbvWithAny` satWith)
 satConcurrentWithAny :: Satisfiable a => SMTConfig -> [Query b] -> a -> IO (Solver, NominalDiffTime, SatResult)
 satConcurrentWithAny solver qs a = do (slvr,time,result) <- sbvConcurrentWithAny solver go qs a
                                       pure (slvr, time, SatResult result)
-  where go cfg a' q = runWithQuery satArgReduce True (do _ <- q; checkNoOptimizations >> Control.getSMTResult) cfg a'
+  where go cfg a' q = runWithQuery QueryInternal satArgReduce True (do _ <- q; checkNoOptimizations >> Control.getSMTResult) cfg a'
 
 -- | Find a satisfying assignment to a property using a single solver, but run
 -- each query problem in a separate isolated thread and wait for each thread to
@@ -319,7 +317,7 @@ satConcurrentWithAny solver qs a = do (slvr,time,result) <- sbvConcurrentWithAny
 satConcurrentWithAll :: Satisfiable a => SMTConfig -> [Query b] -> a -> IO [(Solver, NominalDiffTime, SatResult)]
 satConcurrentWithAll solver qs a = do results <- sbvConcurrentWithAll solver go qs a
                                       pure $ (\(a',b,c) -> (a',b,SatResult c)) <$> results
-  where go cfg a' q = runWithQuery satArgReduce True (do _ <- q; checkNoOptimizations >> Control.getSMTResult) cfg a'
+  where go cfg a' q = runWithQuery QueryInternal satArgReduce True (do _ <- q; checkNoOptimizations >> Control.getSMTResult) cfg a'
 
 -- | A type @a@ is provable if we can turn it into a predicate, i.e., it has to return a boolean.
 -- This class captures essentially prove calls.
@@ -333,7 +331,7 @@ class ExtractIO m => ProvableM m a where
 
   -- | Generalization of 'Data.SBV.proveWith'
   proveWith :: SMTConfig -> a -> m ThmResult
-  proveWith cfg a = do r <- runWithQuery proofArgReduce False (checkNoOptimizations >> Control.getSMTResult) cfg a
+  proveWith cfg a = do r <- runWithQuery QuerySingleCheck proofArgReduce False (checkNoOptimizations >> Control.getSMTResult) cfg a
                        ThmResult <$> if validationRequested cfg
                                      then validate proofArgReduce False cfg a r
                                      else pure r
@@ -344,10 +342,7 @@ class ExtractIO m => ProvableM m a where
 
   -- | Generalization of 'Data.SBV.dproveWith'
   dproveWith :: SMTConfig -> a -> m ThmResult
-  dproveWith cfg a = do r <- runWithQuery proofArgReduce False (checkNoOptimizations >> Control.getSMTResult) cfg a
-                        ThmResult <$> if validationRequested cfg
-                                      then validate proofArgReduce False cfg a r
-                                      else pure r
+  dproveWith = proveWith
 
   -- | Generalization of 'Data.SBV.isVacuousProof'
   isVacuousProof :: a -> m Bool
@@ -399,14 +394,14 @@ proveWithAll  = (`sbvWithAll` proveWith)
 proveConcurrentWithAny :: Provable a => SMTConfig -> [Query b] -> a -> IO (Solver, NominalDiffTime, ThmResult)
 proveConcurrentWithAny solver qs a = do (slvr,time,result) <- sbvConcurrentWithAny solver go qs a
                                         pure (slvr, time, ThmResult result)
-  where go cfg a' q = runWithQuery proofArgReduce False (do _ <- q;  checkNoOptimizations >> Control.getSMTResult) cfg a'
+  where go cfg a' q = runWithQuery QueryInternal proofArgReduce False (do _ <- q;  checkNoOptimizations >> Control.getSMTResult) cfg a'
 
 -- | Prove a property by running many queries each isolated to their own thread
 -- concurrently and wait for each to finish returning all results
 proveConcurrentWithAll :: Provable a => SMTConfig -> [Query b] -> a -> IO [(Solver, NominalDiffTime, ThmResult)]
 proveConcurrentWithAll solver qs a = do results <- sbvConcurrentWithAll solver go qs a
                                         pure $ (\(a',b,c) -> (a',b,ThmResult c)) <$> results
-  where go cfg a' q = runWithQuery proofArgReduce False (do _ <- q; checkNoOptimizations >> Control.getSMTResult) cfg a'
+  where go cfg a' q = runWithQuery QueryInternal proofArgReduce False (do _ <- q; checkNoOptimizations >> Control.getSMTResult) cfg a'
 
 -- | Validate a model obtained from the solver
 validate :: MonadIO m => (a -> SymbolicT m SBool) -> Bool -> SMTConfig -> a -> SMTResult -> m SMTResult
@@ -779,11 +774,17 @@ generateSMTBenchMarkGen isSat reduce render a = do
       let comments = ["Automatically created by SBV on " ++ show t]
           cfg      = defaultSMTCfg { smtLibVersion = SMTLib2 }
 
-      (_, res) <- runSymbolic cfg (SMTMode QueryInternal ISetup isSat cfg) $ reduce a >>= output
+      -- Benchmarks bypass executeQuery, so forward the requested logic
+      -- explicitly. Leave solver session options out of the script.
+      (opts, res) <- runSymbolic cfg (SMTMode QuerySingleCheck ISetup isSat cfg) $ do
+                        _ <- reduce a >>= output
+                        st <- symbolicEnv
+                        liftIO $ readIORef (rSMTOptions st)
 
-      let SMTProblem{smtLibPgm} = Control.runProofOn (SMTMode QueryInternal IRun isSat cfg) QueryInternal comments res
+      let cfg' = cfg { solverSetOptions = solverSetOptions cfg ++ [o | o@Control.SetLogic{} <- reverse opts] }
+          SMTProblem{smtLibPgm} = Control.runProofOn (SMTMode QuerySingleCheck IRun isSat cfg') QuerySingleCheck comments res
 
-      pure $ render (smtLibPgm cfg)
+      pure $ render (smtLibPgm cfg')
 
 checkNoOptimizations :: MonadIO m => QueryT m ()
 checkNoOptimizations = do objectives <- Control.getObjectives
@@ -957,10 +958,10 @@ runSMTWith :: MonadIO m => SMTConfig -> SymbolicT m a -> m a
 runSMTWith cfg a = fst <$> runSymbolic cfg (SMTMode QueryExternal ISetup True cfg) a
 
 -- | Runs with a query.
-runWithQuery :: ExtractIO m => (a -> SymbolicT m SBool) -> Bool -> QueryT m b -> SMTConfig -> a -> m b
-runWithQuery reducer isSAT q cfg a = fst <$> runSymbolic cfg (SMTMode QueryInternal ISetup isSAT cfg) comp
+runWithQuery :: ExtractIO m => QueryContext -> (a -> SymbolicT m SBool) -> Bool -> QueryT m b -> SMTConfig -> a -> m b
+runWithQuery ctx reducer isSAT q cfg a = fst <$> runSymbolic cfg (SMTMode ctx ISetup isSAT cfg) comp
   where comp =  do _ <- reducer a >>= output
-                   Control.executeQuery QueryInternal q
+                   Control.executeQuery ctx q
 
 -- | Check if a safe-call was safe or not, turning a t'SafeResult' to a Bool.
 isSafe :: SafeResult -> Bool

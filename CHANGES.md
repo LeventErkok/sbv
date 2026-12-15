@@ -3,133 +3,88 @@
 
 ### Version 14.10, Not yet released
 
-  * [BACKWARDS COMPATIBILITY] Printed diagnostics now use `Counterexample` instead of
-    `Counter-example`. This is mostly cosmetic, but if you have any scripts that match the old
-    wording, you might need to update them. Note that the programmatic API remains the same,
-    this is purely pretty-printing.
+  * [SOUNDNESS] [BACKWARDS COMPATIBILITY] Earlier versions could prove false
+    statements. Some previously accepted programs now need changes.
 
-  * [SOUNDNESS] [BACKWARDS COMPATIBILITY] Fix a number of soundness bugs, each of which could be
-    exploited to prove false statements. SBV now rejects:
+      - In **TP**, give distinct functions distinct names within `runTP`. `recall`
+        now checks types. Dry-run proofs and induction hypotheses cannot escape
+        their scope. Proofs using axioms are marked `[Modulo: Axioms ...]` and
+        `rootOfTrust` lists the axioms.
 
-      - TP: Different functions sharing a name in a `runTP` call; `recall` of a proposition
-        that differs from the proven one only in types; proofs of the dry run and induction
-        hypotheses used outside of where they belong. Proofs that rely on user axioms are now
-        marked `[Modulo: Axioms a, b]` instead of `[Proven]`, and `rootOfTrust` reports them.
-      - Termination: Measures, contracts, and measure helpers that refer to the function they
-        are for, or rely on anything unchecked (`smtFunctionNoTermination`, `sorry`, quick-check);
-        contracts that only hold if assumed for all recursive calls; shared recursive calls that
-        do not decrease the measure at each use; recursive calls made from inside a `lambdaArray`
-        or a quantified formula.
-      - Infinite lists: Productive functions outside of TP, including `[n ..]` and `[n, m ..]`
-        over integers and reals, and all enumerations over floats. In TP, proofs using them are
-        marked `[Modulo: f is infinite]` instead of `[Proven]`. Productive functions must have
-        each recursive call under a constructor of the result. Outside of TP, `[n, m .. k]` (and
-        `[n, m ..]` over bounded types) needs a constant step, or a constraint such as
-        `constrain $ n ./= m`, since it is infinite when the step is zero.
-      - Names: Uninterpreted names of the form `sN`, `lN_sN`, `argsN`; a name used both as an
-        uninterpreted value, a defined function, or a value picked by `some`; a relation name
-        (`mkTransitiveClosure`, `isPartialOrder`, etc.) used for two different relations; a name
-        containing `|`, `\`, or a control character, which could pass commands to the solver.
-        Names starting with `sbv.` are now reserved: All the names SBV itself uses for the
-        functions and values it defines start with this prefix, and user given names cannot.
-        This includes the bound variables SBV generates, which could capture user names such
-        as `seq0`, `set0`, `a1`, `result`.
-      - Weakest preconditions: Loop measures with a component that can go negative. A false
-        post-condition was accepted if the body of the loop it follows contained a loop that
-        does not terminate. (A fix, nothing is rejected.)
-      - Quantifiers: Quantified characters that are not a single character. (Free variables
-        were already restricted.)
-      - Nested and recursive data types: SBV now checks characters, rationals and sets of floats
-        in fields reached through other ADTs, including mutually recursive types. Restrictions
-        on the universal set and set complement also apply to nested fields. Ordinary
-        equality and list operations that compare elements now reject unsupported comparisons
-        when a nested ADT stores floats. These could previously distinguish the two zeros
-        or treat NaN as equal to itself. Use `.===` for explicit object equality.
-        Recursive validity checks can slow down solving considerably. SBV rejects growing
-        recursive types that need these checks at registration, even when a query never
-        inspects their fields. For example, `data Grow a = More (Grow (a, a)) | Stop Char`
-        requires infinitely many predicates even for `Grow Bool`. Recursive types that
-        store no restricted values need no predicate.
-      - Rationals: These are now reals that are restricted to be rational for the solver, instead
-        of pairs of integers. With pairs, equal rationals were not interchangeable in lists, tuples,
-        arrays, and as arguments to uninterpreted functions; `n .% d` was wrong for negative `d`,
-        and was equal to everything for zero `d`. `sRealToSRational` used to assume its argument
-        is rational; it is now a function that is unspecified for other reals.
-      - Lists: `minimum` and `maximum` of a symbolic list could be a value that is not in
-        the list. `\\` on symbolic lists removed all occurrences of each element, instead of
-        just the first, as Haskell does. Over lists with float elements, `elem`, `notElem`,
-        `isInfixOf`, `isPrefixOf`, `isSuffixOf`, `replace`, `indexOf`, `offsetIndexOf` compared
-        elements as the solver does, taking `NaN` to be equal to itself, and the two zeros to
-        be different. (These are fixes, nothing is rejected.)
-      - Characters: Character and string constants beyond `'\x2FFFF'`, the largest character
-        SMTLib has. In a string, such a character was silently taken as several characters.
-        A backslash in a string or a regular expression could be read as the start of an
-        escape sequence, so that `"\\u{41}"` was the same as `"A"`. Indexing a string out of
-        bounds, and a character used after `pop` or `resetAssertions`, could be a value that
-        is not a character. So could `chr` of an integer that is not a code point, the element
-        of a list indexed out of bounds, and the field of an ADT value built with another
-        constructor (`fromJust sNothing`). The last two applied to rationals as well, which
-        could be irrational. (These are fixes.)
-      - Queries: Values that SBV defines with a constraint (`some`, float to word conversions,
-        rational division) lost their definition after `pop` or `resetAssertions`, if they
-        were created in a query. (A fix.)
-      - Sets: The universal set, and the complement of a set, when the elements contain
-        characters or rationals. (`complement` was already rejected for characters.) The
-        complement of a constant set is still fine, it is computed without the solver, and
-        so are the functions of `Data.SBV.Set` when all their set arguments are the constant
-        empty or full set. (Comparing such sets with `.==` is not.)
+      - **Termination checks** reject circular and unchecked dependencies in
+        measures, contracts and helpers. Replace self-referential measures with
+        contracts (see `TP/Reverse.hs`). Every recursive call must decrease the
+        measure at each use. SBV rejects recursion inside `lambdaArray` or quantifiers.
 
-    Backwards compatibility: Some correct programs are rejected as well, and need changes.
-    Uses of productive functions, infinite or float enumerations in `prove`/`sat` must move to TP.
-    Enumerations with a symbolic step need the constraint above. A measure that refers to its
-    own function must be restated as a contract (see `Documentation/SBV/Examples/TP/Reverse.hs`).
-    For an arbitrary real `x`, `sRationalToSReal (sRealToSRational x) .== x` is no longer provable:
-    It holds exactly when `x` is rational, and can be used as a constraint to say so. For rationals,
-    a literal zero as the denominator of `.%` or the divisor of `/` is now an error, and a symbolic
-    one gives an unspecified value. Generated C aborts in these cases.
+      - Use TP for **infinite lists**, productive functions and floating-point
+        enumerations. Each recursive call in a productive function must
+        occur under a result constructor. TP marks proofs that depend on these
+        functions `[Modulo: f is infinite]`. Outside TP, use `constrain $ n ./= m`
+        to rule out a zero symbolic step in `[n, m .. k]` or bounded `[n, m ..]`.
 
-  * [BACKWARDS COMPATIBILITY] Removed `maxBVWith` and `minBVWith` from `Data.SBV.Tools.BVOptimize`. Their
-    configuration argument never selected a solver: These functions run inside `runSMT`/`runSMTWith`,
-    which picks it. Use `maxBV` and `minBV` instead.
+      - **Reserved names** include the `sbv.` prefix, `sN`, `lN_sN` and `argsN`.
+        SBV rejects conflicting names for functions, relations, uninterpreted
+        values and `some`, and names containing `|`, `\` or control characters.
 
-  * CVC5 is now called with `--arrays-exp` by default, which it needs for constant arrays. If you set
-    `SBV_CVC5_OPTIONS`, add it to your list.
+      - Equal **rationals** are now interchangeable in containers and function
+        arguments. `.%` handles negative denominators.
+        For `.%` and `/`, a literal zero divisor is an error, a symbolic zero
+        gives an unspecified rational, and generated C aborts on division by zero.
+        `sRealToSRational` is unspecified for irrational inputs. To require
+        `x` to be rational, use `constrain $ sRationalToSReal (sRealToSRational x) .== x`.
 
-  * Reading the model of a set failed with an error if its elements had characters inside them, as in a
-    set of tuples with a character. Reading a rational from a model could fail if a real was read before it.
-    Both fixed.
+      - In **nested and recursive ADTs**, SBV checks characters, rationals and
+        float sets. Recursive checks can be slow. SBV rejects growing types
+        that need infinitely many checks when registering the type.
+        Equality and list operations now reject unsupported comparisons of
+        ADTs containing floats. Use `.===` for object equality.
 
-  * Sets of floats now follow `Data.Set`: The two zeros are the same element, and `NaN` is never an element.
-    They used to be compared as the solver does, where the zeros differ and `NaN` is equal to itself, so
-    `fromList [0, -0]` had one zero as a member but not the other. Inserting `NaN` does nothing. Sets whose
-    elements have floats inside them (a set of tuples with a float, for instance) are rejected in proofs.
+      - **Sets of floats** treat both zeros as one element and exclude `NaN`.
+        Proofs reject composite elements containing floats. For elements
+        containing characters or rationals, `full` and `complement` work only
+        when SBV can evaluate them without the solver.
 
-  * Indexing a symbolic string, and `chr` of a symbolic integer, now need a logic that allows uninterpreted
-    functions. This matters only if you set the logic yourself: CVC5 rejects such queries under `QF_S` and
-    `QF_SLIA`. Use a logic with functions, or let SBV pick it.
+      - SBV rejects **characters** above `'\x2FFFF'` in character and string literals.
+        Symbolic string indexing and `chr` require a logic with uninterpreted functions.
+        On cvc5, replace `QF_S` or `QF_SLIA` with `ALL` or let SBV choose.
 
-  * Weakest preconditions: `wpProve` rejected programs with an `Abort` in a loop body, even if it
-    could never be reached. Query `timeout` now restores the previous time-out value if the action
-    it guards throws an exception.
+  * [BACKWARDS COMPATIBILITY] Replace `maxBVWith` and `minBVWith` with `maxBV`
+    and `minBV`. Select the solver with `runSMTWith`. Both functions now report
+    the solver used.
 
-  * Fix rotation by a negative amount (`sRotateLeft`, `sRotateRight` with a signed count), which
-    could rotate in the wrong direction or produce zero, and barrel rotation with a symbolic count
-    too narrow to hold the size of the rotated value. Fix `quotRem`/`divMod` of `minBound` by `-1`
-    and `popCount` of negative values for concrete `IntN`. Nested calls to `timeout` in a query
-    no longer cancel the outer one. `maxBV`/`minBV` report the solver actually used.
-    `traceExecution` now detects an invariant broken by the last iteration of a loop.
+  * [BACKWARDS COMPATIBILITY] Diagnostics now print `Counterexample` instead
+    of `Counter-example`.
 
-  * Add `Data.SBV.List.delete`, removing the first occurrence of an element from a list. Proofs
-    about `delete` and `\\` are in `Documentation/SBV/Examples/TP/Lists.hs`.
+  * cvc5 now uses `--arrays-exp` for constant arrays. Include this flag if you
+    override `SBV_CVC5_OPTIONS`.
 
-  * Add `Documentation/SBV/Examples/TP/AllHorsesAreNotTheSameColor.hs`, showing how SBV
-    rejects the classic false proof that all horses are the same color. The inductive
-    argument fails with a counterexample of exactly two horses, which is where it goes wrong.
+  * Z3 and cvc5 solve more linear `SRational` problems in `sat` and `prove`.
+    Z3 also handles rounding better. SBV uses the rational root theorem for
+    equalities such as `x*x .== 2`. Nonlinear inequalities can still time out.
 
-  * Add `Documentation/SBV/Examples/TP/AES.hs`, proving that decrypting an
-    encrypted plaintext returns the original for every AES-128 plaintext and key
-    in the existing AES implementation. The proof covers ordinary AES-128
-    decryption; AES-192/256 and on-the-fly decryption are not covered.
+  * Add `Data.SBV.List.delete`. Like Haskell's `delete`, it removes the first
+    occurrence. Fix list difference (`\\`), `minimum`, `maximum` and comparisons
+    involving floating-point elements.
+
+  * Fix backslash escaping in strings and regular expressions. Fix invalid
+    characters from quantifiers and `chr`, and invalid characters or rationals
+    from out-of-bounds indexing and partial ADT accessors.
+
+  * Preserve definitions and type restrictions across `pop` and `resetAssertions`.
+    Fix nested and interrupted query timeouts, and model reading for sets
+    containing characters and for rationals read after reals.
+
+  * Fix rotations with negative or narrow counts. For concrete `IntN`, fix
+    `popCount` on negative values and `quotRem`/`divMod` of `minBound` by `-1`.
+
+  * `wpProve` now requires every loop measure component to be nonnegative,
+    checks termination of nested loops correctly and allows unreachable
+    `Abort` in loops. `traceExecution` checks invariants after the last iteration.
+
+  * New proofs in `Documentation/SBV/Examples/TP` cover `delete` and `\\`
+    (`Lists.hs`), the two-horse counterexample to a flawed induction
+    (`AllHorsesAreNotTheSameColor.hs`) and the AES-128 round trip for every
+    plaintext and key (`AES.hs`).
 
 ### Version 14.9, 2026-10-28
 

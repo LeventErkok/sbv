@@ -480,7 +480,7 @@ toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgn
                  where mkAsgn (sv, e@(SBVApp (Label l) _)) = ((sv, converter e), Just l)
                        mkAsgn (sv, e)                      = ((sv, converter e), Nothing)
 
-                       converter = cvtExp cfg curProgInfo (capabilities (solver cfg)) rm tableMap
+                       converter = cvtExp cfg curProgInfo tableMap constants assignments
 
 
                out :: SV
@@ -489,8 +489,6 @@ toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgn
                        _   -> bad [ "Unexpected non-singular output"
                                   , "   Saw: " ++ show outputs
                                   ]
-
-               rm = roundingMode cfg
 
                -- Tables are local to this lambda. Constant tables can be bound
                -- immediately, while tables containing symbolic elements must be

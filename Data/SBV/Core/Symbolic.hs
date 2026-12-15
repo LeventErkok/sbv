@@ -2622,13 +2622,15 @@ data SMTSolver = SMTSolver {
        }
 
 -- | Query execution context
-data QueryContext = QueryInternal       -- ^ Triggered from inside SBV
-                  | QueryExternal       -- ^ Triggered from user code
+data QueryContext = QuerySingleCheck    -- ^ The complete problem is known at translation time (sat, prove, their delta variants and benchmarks).
+                  | QueryInternal       -- ^ SBV manages a session that may extend the problem, as in allSat or optimization.
+                  | QueryExternal       -- ^ The user drives the session with query inside runSMT or runSMTWith.
 
 -- | Show instance for 'QueryContext', for debugging purposes
 instance Show QueryContext where
-   show QueryInternal = "Internal Query"
-   show QueryExternal = "User Query"
+   show QuerySingleCheck = "Single Check"
+   show QueryInternal    = "Internal Query"
+   show QueryExternal    = "User Query"
 
 {- HLint ignore type FPOp "Use camelCase" -}
 {- HLint ignore type PBOp "Use camelCase" -}

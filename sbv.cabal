@@ -349,6 +349,7 @@ Library
                   , Data.SBV.Lambda
                   , Data.SBV.SCase
                   , Data.SBV.SEnum
+                  , Data.SBV.SMT.Rational
                   , Data.SBV.SMT.SMT
                   , Data.SBV.SMT.SMTLib
                   , Data.SBV.SMT.SMTLib2
