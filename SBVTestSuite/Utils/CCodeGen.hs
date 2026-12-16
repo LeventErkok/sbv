@@ -16,31 +16,18 @@
 module Utils.CCodeGen (locateLibBF, generatedMakeOptions) where
 
 import Control.Exception (IOException, catch)
-import Control.Concurrent.MVar (MVar, modifyMVar, newMVar)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
 import System.Directory (doesDirectoryExist, doesFileExist, listDirectory)
 import System.Environment (lookupEnv)
 import System.FilePath ((</>), takeDirectory)
 import System.Process (readProcessWithExitCode)
 import System.Exit (ExitCode(..))
-import System.IO.Unsafe (unsafePerformIO)
 
 -- | Locate the header and static archive installed for the Haskell @libBF@
 -- dependency so integration tests exercise the same C implementation.
+-- Honor explicit overrides, otherwise find both files in one Cabal package.
 locateLibBF :: IO (FilePath, FilePath)
-locateLibBF = modifyMVar libBFLocation $ \cached -> do
-  result <- maybe discoverLibBF pure cached
-  pure (Just result, result)
-
--- | Share immutable dependency discovery across parallel integration tests.
-{-# NOINLINE libBFLocation #-}
-libBFLocation :: MVar (Maybe (FilePath, FilePath))
-libBFLocation = unsafePerformIO (newMVar Nothing)
-
--- | Allow explicit installations; otherwise find a matching header/archive
--- pair from one Cabal package, never from different package versions.
-discoverLibBF :: IO (FilePath, FilePath)
-discoverLibBF = do
+locateLibBF = do
   includeOverride <- lookupEnv "SBV_C_LIBBF_INCLUDE"
   libraryOverride <- lookupEnv "SBV_C_LIBBF_LIBRARY"
   case (includeOverride, libraryOverride) of
