@@ -634,13 +634,37 @@ instance Show SetOp where
 -- Show instance for 'Op'. Note that this is largely for debugging purposes, not used
 -- for being read by any tool.
 instance Show Op where
-  show Shl    = "<<"
-  show Shr    = ">>"
+  show Plus          = "+"
+  show Times         = "*"
+  show Minus         = "-"
+  show UNeg          = "-"
+  show Abs           = "abs"
+  show Quot          = "quot"
+  show Rem           = "rem"
+  show (Equal True)  = "==="
+  show (Equal False) = "=="
+  show Implies       = "=>"
+  show NotEqual      = "/="
+  show LessThan      = "<"
+  show GreaterThan   = ">"
+  show LessEq        = "<="
+  show GreaterEq     = ">="
+  show Ite           = "if_then_else"
+  show And           = "&"
+  show Or            = "|"
+  show XOr           = "^"
+  show Not           = "~"
+  show Shl           = "<<"
+  show Shr           = ">>"
 
   show (Rol i) = "<<<" ++ show i
   show (Ror i) = ">>>" ++ show i
 
-  show (Extract i j) = "choose [" ++ show i ++ ":" ++ show j ++ "]"
+  show (Divides n)    = "(_ divisible "   ++ show n ++ ")"
+  show (Extract i j)  = "choose [" ++ show i ++ ":" ++ show j ++ "]"
+  show Join           = "#"
+  show (ZeroExtend n) = "(_ zero_extend " ++ show n ++ ")"
+  show (SignExtend n) = "(_ sign_extend " ++ show n ++ ")"
 
   show (LkUp (ti, at, rt, l) i e)
         = "lookup(" ++ tinfo ++ ", " ++ show i ++ ", " ++ show e ++ ")"
@@ -649,6 +673,7 @@ instance Show Op where
   show (KindCast fr to)     = "cast_" ++ show fr ++ "_" ++ show to
   show (Uninterpreted i)    = "[uninterpreted] " ++ T.unpack i
   show (QuantifiedBool i)   = "[quantified boolean] " ++ T.unpack i
+  show (SpecialRelOp _ op)  = show op
 
   show (Label s)            = "[label] " ++ s
 
@@ -670,24 +695,16 @@ instance Show Op where
   show (TupleAccess      i n) = "proj_" ++ show i ++ "_SBVTuple" ++ show n
 
   show RationalConstructor    = "SBV.Rational"
+
+  show (ADTOp (ADTConstructor nm _)) = T.unpack nm
+  show (ADTOp (ADTTester      nm _)) = T.unpack nm
+  show (ADTOp (ADTAccessor    nm _)) = T.unpack nm
+
   show (ArrayInit k)          = case k of
                                   Left (a, b) -> "const-array[" ++ show a ++ " -> " ++ show b ++ "]"
                                   Right s     -> show s
   show ReadArray              = "select"
   show WriteArray             = "store"
-
-  show op
-    | Just s <- op `lookup` syms = s
-    | True                       = error "impossible happened; can't find op!" -- NB. Can't display the OP here! it's the show instance after all.
-    where syms = [ (Plus, "+"), (Times, "*"), (Minus, "-"), (UNeg, "-"), (Abs, "abs")
-                 , (Quot, "quot")
-                 , (Rem,  "rem")
-                 , (Equal True, "==="), (Equal False, "=="), (NotEqual, "/="), (Implies, "=>")
-                 , (LessThan, "<"), (GreaterThan, ">"), (LessEq, "<="), (GreaterEq, ">=")
-                 , (Ite, "if_then_else")
-                 , (And, "&"), (Or, "|"), (XOr, "^"), (Not, "~")
-                 , (Join, "#")
-                 ]
 
 -- | Quantifiers: forall or exists. Note that we allow arbitrary nestings.
 data Quantifier = ALL | EX deriving (Eq, G.Data)

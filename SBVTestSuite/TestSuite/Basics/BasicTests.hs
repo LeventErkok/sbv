@@ -18,10 +18,12 @@ module TestSuite.Basics.BasicTests(tests) where
 
 import Data.SBV.Control
 import Data.SBV.Internals hiding (free, output)
+import qualified Data.SBV.Maybe as M
 import Utils.SBVTestFramework
 
 import Control.Monad       (void)
 import Control.Monad.Trans (liftIO)
+import Data.List           (isInfixOf)
 
 import System.Random
 
@@ -64,7 +66,23 @@ tests = testGroup "Basics.BasicTests"
    , goldenCapturedIO   "nested2"   $ nested nested2
    , goldenCapturedIO   "nested3"   $ nested nested3
    , goldenCapturedIO   "nested4"   $ nested nested4
+   , testGroup "Show Op"
+       [ testCase "constructor"  $ checkAssignment "Just"      $ M.sJust    <$> sInteger "x"
+       , testCase "tester"       $ checkAssignment "is-Just"   $ M.isJust   <$> (M.sMaybe "x" :: Symbolic (SMaybe Integer))
+       , testCase "accessor"     $ checkAssignment "getJust_1" $ M.fromJust <$> (M.sMaybe "x" :: Symbolic (SMaybe Integer))
+       , testCase "relation"     $ checkAssignment "IsPartialOrder" $ pure $ isPartialOrder "le" (uncurry ((.<=) :: SInteger -> SInteger -> SBool))
+       , testCase "divisibility" $ Divides 3    `showsAs` "(_ divisible 3)"
+       , testCase "zero extend"  $ ZeroExtend 8 `showsAs` "(_ zero_extend 8)"
+       , testCase "sign extend"  $ SignExtend 4 `showsAs` "(_ sign_extend 4)"
+       ]
    ]
+
+-- Printing a symbolic result goes through Show SBVExpr and then Show Op.
+checkAssignment :: Outputtable a => String -> Symbolic a -> Assertion
+checkAssignment op program = do
+  result <- runSAT program
+  let rendered = show result
+  (" = " ++ op ++ " ") `isInfixOf` rendered @? rendered
 
 test0 :: (forall a. Num a => (a -> a -> a)) -> Word8
 test0 f = f (3 :: Word8) 2
