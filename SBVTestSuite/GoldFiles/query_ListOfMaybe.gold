@@ -42,9 +42,9 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (seq.unit (Just "A"))))
+[RECV] ((s0 (seq.unit (Just "\u{2ffff}"))))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 
 FINAL OUTPUT:
-[Just 'A']
+[Just '\196607']

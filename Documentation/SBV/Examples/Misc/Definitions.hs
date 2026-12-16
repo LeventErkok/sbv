@@ -108,14 +108,14 @@ pingPong = sat $ \x -> x .> 0 .&& ping x sTrue .> x
                            False -> a
                         |]
 
--- | Usual way to define even-odd mutually recursively. While the termination measure
--- is verified, current SMT solvers do not terminate when evaluating mutually recursive
--- @define-funs-rec@ definitions. See 'isEvenOdd' for a single-function alternative
--- that is more solver-friendly.
+-- | Mutually recursive definitions of even and odd. Z3 5.5.0 solves this
+-- example within the time limit. See 'isEvenOdd' for a single-function
+-- alternative that also works on older versions of Z3.
 --
 -- >>> evenOdd
--- Unknown.
---   Reason: timeout
+-- Satisfiable. Model:
+--   a =   20 :: Integer
+--   r = True :: Bool
 evenOdd :: IO SatResult
 evenOdd = sat $ do setTimeOut 5000
                    a <- sInteger "a"

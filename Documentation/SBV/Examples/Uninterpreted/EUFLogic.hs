@@ -306,15 +306,13 @@ interpEUF = runInterpM . interpEUFExpr
 --
 -- >>> sat $ interpEUF example
 -- Satisfiable. Model:
---   a =  996506182 :: Word32
---   b = 3298461113 :: Word32
---   c = 1445036292 :: Word32
+--   a =    1048591 :: Word32
+--   b =    2097168 :: Word32
+--   c = 4293918704 :: Word32
 -- <BLANKLINE>
 --   f :: Word32 -> Word32
---   f 0          = 4188219399
---   f 3298461113 = 4054018119
---   f 1445036292 = 285239361
---   f 996506182  = 4054018119
+--   f 1048591    = 2
+--   f 4293918704 = 2
 --   f _          = 0
 --
 --  Note that the original example is unsatisfiable over integers. It is however satisfiable

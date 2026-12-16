@@ -29,7 +29,7 @@ import Data.List (isInfixOf)
 import qualified Data.SBV.List as L
 import Data.SBV.Control (query, checkSatAssuming)
 import qualified Data.SBV.Dynamic as D
-import Data.SBV.TP (runTPWith, lemma, Proposition)
+import Data.SBV.TP (runTPWith, lemma, Proposition, calc, (|-), (=:), qed)
 import Data.Typeable (Typeable)
 
 import qualified Control.Exception as C
@@ -558,7 +558,13 @@ tests = testGroup "Basics.Recursive"
             spg :: SInteger -> SList Integer
             spg = smtProductiveFunction "spg26" $ \n ->
                     ite (n .<= 0) (L.singleton 0) (n L..: spf (n - 1))
-        inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (spf n) .== n
+        -- Expose the positive argument in a calculation. Z3 5.5.0
+        -- stalls on the directly quantified version of this same lemma.
+        captured rf $ runTPWith z3{verbose=True, redirectVerbose=Just rf} $
+          calc "property" (\(Forall @"n" n) -> n .> 0 .=> L.head (spf n) .== n) $
+            \n -> [n .> 0] |- L.head (spf n)
+                          =: n
+                          =: qed
 
    -- Test 3-way mutually-recursive productive streams.
    -- pa -> pb -> pc -> pa, all guarded by L..:

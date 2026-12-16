@@ -1,4 +1,4 @@
 RESULT:
 Satisfiable. Model:
-  s0 = {('A',False)} :: {(Char, Bool)}
-  s1 =   ('A',False) :: (Char, Bool)
+  s0 = {('!',False)} :: {(Char, Bool)}
+  s1 =   ('!',False) :: (Char, Bool)

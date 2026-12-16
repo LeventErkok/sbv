@@ -569,12 +569,12 @@ mapEquiv f g = do
 
    induct "mapEquiv"
           (\(Forall xs) -> f'eq'g .=> map f xs .== map g xs) $
-          \ih (x, xs) -> [f'eq'g] |- map f (x .: xs) .== map g (x .: xs)
-                                  =: f x .: map f xs .== g x .: map g xs
-                                  =: f x .: map f xs .== f x .: map g xs
+          \ih (x, xs) -> [f'eq'g] |- map f (x .: xs)
+                                  =: f x .: map f xs
+                                  =: g x .: map f xs
                                   ?? ih
-                                  =: f x .: map f xs .== f x .: map f xs
-                                  =: map f (x .: xs) .== map f (x .: xs)
+                                  =: g x .: map g xs
+                                  =: map g (x .: xs)
                                   =: qed
 
 -- | @map f (xs ++ ys) == map f xs ++ map f ys@
@@ -1154,6 +1154,7 @@ takeDropWhile f =
    induct "takeDropWhile"
           (\(Forall xs) -> takeWhile f xs ++ dropWhile f xs .== xs) $
           \ih (x, xs) -> [] |- takeWhile f (x .: xs) ++ dropWhile f (x .: xs)
+                            ?? (f x .=> dropWhile f (x .: xs) .== dropWhile f xs)
                             =: cases [ f x        ==> x .: takeWhile f xs ++ dropWhile f xs
                                                    ?? ih
                                                    =: x .: xs
@@ -1354,6 +1355,8 @@ deleteAppendOut = induct "deleteAppendOut"
 --     Step: 1.3.1                  Q.E.D.
 --     Step: 1.3.2                  Q.E.D.
 --     Step: 1.3.3                  Q.E.D.
+--     Step: 1.3.4                  Q.E.D.
+--     Step: 1.3.5                  Q.E.D.
 --     Step: 1.Completeness         Q.E.D.
 --   Result:                        Q.E.D.
 -- Functions proven terminating: sbv.delete
@@ -1368,9 +1371,11 @@ deleteDelete = induct "deleteDelete"
                                                      , y ./= a .&& x .== a ==> delete y as
                                                                             =: delete y (delete x (a .: as))
                                                                             =: qed
-                                                     , y ./= a .&& x ./= a ==> a .: delete x (delete y as)
+                                                     , y ./= a .&& x ./= a ==> delete x (a .: delete y as)
+                                                                            =: a .: delete x (delete y as)
                                                                             ?? ih
                                                                             =: a .: delete y (delete x as)
+                                                                            =: delete y (a .: delete x as)
                                                                             =: delete y (delete x (a .: as))
                                                                             =: qed
                                                      ]
@@ -1388,6 +1393,8 @@ deleteDelete = induct "deleteDelete"
 --     Step: 1.3.1                  Q.E.D.
 --     Step: 1.3.2                  Q.E.D.
 --     Step: 1.3.3                  Q.E.D.
+--     Step: 1.3.4                  Q.E.D.
+--     Step: 1.3.5                  Q.E.D.
 --     Step: 1.Completeness         Q.E.D.
 --   Result:                        Q.E.D.
 -- Inductive lemma: deleteDiffH
@@ -1653,6 +1660,8 @@ diffAppend = do
 --     Step: 1.3.1                  Q.E.D.
 --     Step: 1.3.2                  Q.E.D.
 --     Step: 1.3.3                  Q.E.D.
+--     Step: 1.3.4                  Q.E.D.
+--     Step: 1.3.5                  Q.E.D.
 --     Step: 1.Completeness         Q.E.D.
 --   Result:                        Q.E.D.
 -- Inductive lemma: deleteDiffH
@@ -1755,6 +1764,7 @@ disjointDiff = do
                (\(Forall @"bs" (bs :: SList a)) (Forall @"as" as) -> disjoint as bs .=> as \\ bs .== as) $
                \ih (b, bs) as -> [disjoint as (b .: bs)]
                               |- as \\ (b .: bs)
+                              ?? dc `at` (Inst @"as" as, Inst @"cs" bs, Inst @"c" b)
                               =: delete b as \\ bs
                               ?? dc  `at` (Inst @"as" as, Inst @"cs" bs, Inst @"c" b)
                               ?? dne `at` (Inst @"xs" as, Inst @"x" b)
@@ -1984,12 +1994,19 @@ take_take = lemma "take_take"
 -- | @n >= 0 && m >= 0 ==> drop n (drop m xs) == drop (n + m) xs@
 --
 -- >>> runTP $ drop_drop @Integer
--- Lemma: drop_drop    Q.E.D.
+-- Lemma: take_drop    Q.E.D.
+-- Lemma: drop_drop
+--   Step: 1           Q.E.D.
+--   Result:           Q.E.D.
 -- [Proven] drop_drop :: Ɐm ∷ Integer → Ɐn ∷ Integer → Ɐxs ∷ [Integer] → Bool
 drop_drop :: forall a. SymVal a => TP (Proof (Forall "m" Integer -> Forall "n" Integer -> Forall "xs" [a] -> SBool))
-drop_drop = lemma "drop_drop"
-                  (\(Forall m) (Forall n) (Forall xs) -> n .>= 0 .&& m .>= 0 .=> drop n (drop m xs) .== drop (n + m) xs)
-                  []
+drop_drop = do
+   td <- recall (take_drop @a)
+   calc "drop_drop" (\(Forall m) (Forall n) (Forall xs) -> n .>= 0 .&& m .>= 0 .=> drop n (drop m xs) .== drop (n + m) xs) $
+      \m n xs -> [n .>= 0, m .>= 0] |- drop n (drop m xs)
+                                      ?? td `at` (Inst @"n" n, Inst @"xs" (drop m xs))
+                                      =: drop (n + m) xs
+                                      =: qed
 
 -- | @take n xs ++ drop n xs == xs@
 --
@@ -2070,17 +2087,28 @@ take_map f = do
 -- name for each instance.
 --
 -- >>> runTP $ drop_cons @Integer
--- Lemma: drop_cons @Integer    Q.E.D.
+-- Lemma: take_drop             Q.E.D.
+-- Lemma: drop_cons @Integer
+--   Step: 1                    Q.E.D.
+--   Result:                    Q.E.D.
 -- [Proven] drop_cons @Integer :: Ɐn ∷ Integer → Ɐx ∷ Integer → Ɐxs ∷ [Integer] → Bool
 drop_cons :: forall a. SymVal a => TP (Proof (Forall "n" Integer -> Forall "x" a -> Forall "xs" [a] -> SBool))
-drop_cons = lemma (atProxy (Proxy @a) "drop_cons")
-                  (\(Forall n) (Forall x) (Forall xs) -> n .> 0 .=> drop n (x .: xs) .== drop (n - 1) xs)
-                  []
+drop_cons = do
+   td <- recall (take_drop @a)
+   calc (atProxy (Proxy @a) "drop_cons")
+        (\(Forall n) (Forall x) (Forall xs) -> n .> 0 .=> drop n (x .: xs) .== drop (n - 1) xs) $
+        \n x xs -> [n .> 0] |- drop n (x .: xs)
+                            ?? td `at` (Inst @"n" n, Inst @"xs" (x .: xs))
+                            =: drop (n - 1) xs
+                            =: qed
 
 -- | @drop n (map f xs) == map f (drop n xs)@
 --
 -- >>> runTP $ drop_map @Integer @String (uninterpret "f")
--- Lemma: drop_cons @Integer          Q.E.D.
+-- Lemma: take_drop                   Q.E.D.
+-- Lemma: drop_cons @Integer
+--   Step: 1                          Q.E.D.
+--   Result:                          Q.E.D.
 -- Lemma: drop_cons @[Char]           Q.E.D.
 -- Lemma: drop_map.n <= 0             Q.E.D.
 -- Inductive lemma: drop_map.n > 0

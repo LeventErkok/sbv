@@ -21,5 +21,6 @@ import Utils.SBVTestFramework
 tests :: TestTree
 tests =
   testGroup "Basics.timeout"
-    [ goldenVsStringShow "timeout1" $ sat $ setTimeOut 1000 >> euler185
+    -- Z3 5.5.0 can solve the puzzle within the old one-second budget.
+    [ goldenVsStringShow "timeout1" $ sat $ setTimeOut 10 >> euler185
     ]

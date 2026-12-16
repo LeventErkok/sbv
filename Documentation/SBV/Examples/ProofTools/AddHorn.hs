@@ -72,7 +72,7 @@ vc3 inv = quantify $ \(x, y, z, i) -> inv (x, y, z, i) .&& i .>= y .=> z .== x +
 -- >>> synthesize
 -- Satisfiable. Model:
 --   invariant :: (Integer, Integer, Integer, Integer) -> Bool
---   invariant (x, y, z, i) = x + (-z) + i > (-1) && x + (-z) + i < 1 && x + y + (-z) > (-1)
+--   invariant (x, y, z, i) = x + (-z) + i > (-1) && x + y + (-z) > (-1) && x + (-z) + i < 1
 --
 -- This is a bit hard to read, but you can convince yourself it is equivalent to @x + i .== z .&& x + y .>= z@:
 --

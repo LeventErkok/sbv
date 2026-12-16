@@ -1,6 +1,6 @@
 
 RESULT:
 Satisfiable. Model:
-  a = 29403 :: Integer
-  b = 29404 :: Integer
-  c = 29405 :: Integer
+  a = -1 :: Integer
+  b =  0 :: Integer
+  c =  1 :: Integer

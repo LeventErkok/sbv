@@ -61,7 +61,7 @@ allSame = smtFunction "allSame"
 -- Lemma: allHorsesAreTheSameColor
 -- *** Failed to prove allHorsesAreTheSameColor.
 -- Falsifiable. Counterexample:
---   xs = [6,5] :: [Integer]
+--   xs = [6,5,17] :: [Integer]
 allHorsesAreTheSameColor :: IO ()
 allHorsesAreTheSameColor = runTP $
    void $ lemma "allHorsesAreTheSameColor"
@@ -86,7 +86,7 @@ allHorsesAreTheSameColor = runTP $
 --     Step: 1.2.2
 -- *** Failed to prove allHorsesAreTheSameColor.1.2.2.
 -- Falsifiable. Counterexample:
---   xs = [9,8] :: [Integer]
+--   xs = [10,9] :: [Integer]
 classicArgument :: IO ()
 classicArgument = runTP $
    void $ sInduct "allHorsesAreTheSameColor"

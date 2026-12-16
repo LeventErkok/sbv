@@ -37,7 +37,7 @@ module Data.SBV.Control.Utils (
      , registerObjectives, getObjectiveValues, getObjectiveInfo, getModel, getModelAtIndex
      ) where
 
-import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub)
+import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate)
 
 import Data.Char      (isPunctuation, isSpace, isDigit)
 import Data.Function  (on)
@@ -1037,8 +1037,7 @@ recoverKindedValue si k e =
       KChar       | ECon s      <- e      -> Just $ CV KChar $ CChar $ interpretChar s
                   | True                  -> Nothing
 
-      KString     | ECon s      <- e      -> Just $ CV KString $ CString $ interpretString s
-                  | True                  -> Nothing
+      KString                             -> CV KString . CString <$> stringValue e
 
       KRational   | ENum (i, _, _) <- e   -> Just $ mkConstCV k i
                   | EReal i        <- e
@@ -1058,6 +1057,14 @@ recoverKindedValue si k e =
           | True
           = qfsToString $ drop 1 (init xs)
 
+        -- Z3 5.5.0 can compress repeated substrings and subsequences in models.
+        -- Decode each quoted fragment separately, before concatenating it.
+        stringValue (ECon s)                                       = Just $ interpretString s
+        stringValue (EApp (ECon "str.++" : xs))                    = concat <$> mapM stringValue xs
+        stringValue (EApp [ECon "str.power", s, ENum (n, _, _)])
+          | n >= 0                                                 = concat . genericReplicate n <$> stringValue s
+        stringValue _                                              = Nothing
+
         interpretChar xs = case interpretString xs of
                              [c] -> c
                              _   -> error $ "Expected a singleton char constant, received: <" ++ xs ++ ">"
@@ -1070,6 +1077,8 @@ recoverKindedValue si k e =
                                                        Just w -> [cvVal w]
                                                        Nothing -> error $ "Cannot parse a sequence item of kind " ++ show ek ++ " from: " ++ show v ++ extra v
                 walk (EApp (ECon "seq.++" : rest)) = concatMap walk rest
+                walk (EApp [ECon "seq.power", xs, ENum (n, _, _)])
+                  | n >= 0                         = concat $ genericReplicate n (walk xs)
                 walk cur                           = error $ "Expected a sequence constant, but received: " ++ show cur ++ extra cur
 
                 extra cur | show cur == t = ""

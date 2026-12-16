@@ -110,7 +110,11 @@ countdownLen =
 -- Inductive lemma: countdownElem
 --   Step: Base                      Q.E.D.
 --   Step: 1                         Q.E.D.
---   Step: 2                         Q.E.D.
+--   Step: 2 (2 way case split)
+--     Step: 2.1                     Q.E.D.
+--     Step: 2.2.1                   Q.E.D.
+--     Step: 2.2.2                   Q.E.D.
+--     Step: 2.Completeness          Q.E.D.
 --   Result:                         Q.E.D.
 -- Functions proven terminating: countdown
 -- [Proven] countdownElem :: Ɐn ∷ Integer → Ɐk ∷ Integer → Bool
@@ -128,8 +132,12 @@ countdownElem = do
           \ih n k -> [n .>= 0, 0 .<= k, k .<= n + 1]
                   |- countdown (n + 1) !! k
                   =: ((n + 1) .: countdown n) !! k
-                  ?? elemOne
-                  ?? cLen
-                  ?? ih `at` Inst @"k" (k - 1)
-                  =: n + 1 - k
-                  =: qed
+                  ?? elemOne `at` (Inst @"x" (n+1), Inst @"y" (countdown n), Inst @"k" k)
+                  ?? cLen `at` Inst @"n" n
+                  =: cases [ k .== 0 ==> n + 1 - k
+                                      =: qed
+                           , k .> 0  ==> countdown n !! (k - 1)
+                                      ?? ih `at` Inst @"k" (k - 1)
+                                      =: n + 1 - k
+                                      =: qed
+                           ]

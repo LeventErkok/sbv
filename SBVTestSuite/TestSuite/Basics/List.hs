@@ -53,6 +53,12 @@ tests =
     , goldenCapturedIO "listFloat2"    $ run listFloat2
     , goldenCapturedIO "listFloat3"    $ run listFloat3
     , testCase         "seqExamples9"  $ assert seqExamples9
+    , testCase "seq.power in a model" $ do
+        r <- sat $ do xs <- sList "xs" :: Symbolic (SList Integer)
+                      pure $ L.length xs .== 43
+        assert $ case getModelValue "xs" r :: Maybe [Integer] of
+                   Just xs -> length xs == 43
+                   Nothing -> False
     , testCase         "listMinOne"    $ assertIsThm $ \(x :: SInteger)   -> L.minimum (L.singleton x) .== x
     , testCase         "listMaxOne"    $ assertIsThm $ \(x :: SInteger)   -> L.maximum (L.singleton x) .== x
     , testCase         "listMinTwo"    $ assertIsThm $ \(x :: SInteger) y -> L.minimum (L.singleton x ++ L.singleton y) .== x `smin` y
@@ -178,6 +184,8 @@ seqExamples7 = do
   constrain $ c `L.isInfixOf` a
   constrain $ sNot $ c `L.isInfixOf` b
   constrain $ sNot $ b `L.isInfixOf` c
+  -- Already implied by non-containment. Z3 5.5.0 needs this to find a model.
+  constrain $ b ./= c
 
 -- Any string is equal to the prefix and suffix that add up to its length.
 seqExamples8 :: Symbolic ()
@@ -191,6 +199,9 @@ seqExamples8 = do
 -- Generate all length one sequences, to enumerate all and making sure we can parse correctly
 seqExamples9 :: IO Bool
 seqExamples9 = do m <- allSat $ do (s :: SList Word8) <- sList "s"
+                                   -- Each singleton is uniquely determined by its head.
+                                   -- Blocking entire sequences stalls on Z3 5.5.0.
+                                   allSatPartition "element" (L.head s)
                                    return $ L.length s .== 1
 
                   let vals :: [Word8]

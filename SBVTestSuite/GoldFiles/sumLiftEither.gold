@@ -40,8 +40,8 @@
 [SEND] (get-value (s0))
 [RECV] ((s0 0))
 [SEND] (get-value (s1))
-[RECV] ((s1 "A"))
+[RECV] ((s1 "\u{2ffff}"))
 
-MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("i",0 :: Integer),("c",'A' :: Char)], modelUIFuns = [], modelUIBindings = Nothing}
+MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("i",0 :: Integer),("c",'\196607' :: Char)], modelUIFuns = [], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3
 *** Exit code: ExitSuccess

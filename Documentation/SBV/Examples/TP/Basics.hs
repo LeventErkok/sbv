@@ -368,7 +368,7 @@ axiomsAreDangerous = runTP $ do
 -- Lemma: badRevLen
 -- *** Failed to prove badRevLen.
 -- Falsifiable. Counterexample:
---   xs = [4,11,14] :: [Integer]
+--   xs = [6,12,19] :: [Integer]
 badRevLen :: IO ()
 badRevLen = runTP $
    void $ lemma "badRevLen"
@@ -384,9 +384,9 @@ badRevLen = runTP $
 -- Lemma: badLengthProof
 -- *** Failed to prove badLengthProof.
 -- Falsifiable. Counterexample:
---   xs   = [11,13,16,18,21,42] :: [Integer]
---   imp  =                  42 :: Integer
---   spec =                   6 :: Integer
+--   xs   = [2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,42] :: [Integer]
+--   imp  =                                                                                       42 :: Integer
+--   spec =                                                                                       43 :: Integer
 badLengthProof :: IO ()
 badLengthProof = runTP $ do
    let badLength :: SList Integer -> SInteger

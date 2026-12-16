@@ -438,6 +438,9 @@ replaceCount = do
 --   Step: 1                             Q.E.D.
 --   Step: 2                             Q.E.D.
 --   Step: 3                             Q.E.D.
+--   Step: 4                             Q.E.D.
+--   Step: 5                             Q.E.D.
+--   Step: 6                             Q.E.D.
 --   Result:                             Q.E.D.
 -- Functions proven terminating: cost, count, depth, leafDepth, locate, outsideCost, outsideWeight, plug, replace, weight
 -- [Proven] replaceCost :: Ɐt ∷ Tree → Ɐold ∷ Integer → Ɐnew ∷ Integer → Bool
@@ -455,7 +458,11 @@ replaceCost = do
          =: cost (plug c (sLeaf new))
          ?? cp `at` (Inst @"c" c, Inst @"t" (sLeaf new))
          =: outsideCost c + depth c * new
+         =: outsideCost c + depth c * old + (new-old) * depth c
          ?? cp `at` (Inst @"c" c, Inst @"t" (sLeaf old))
+         =: cost (plug c (sLeaf old)) + (new-old) * depth c
+         ?? lc `at` (Inst @"t" t, Inst @"w" old, Inst @"new" new)
+         =: cost t + (new-old) * depth c
          ?? lc `at` (Inst @"t" t, Inst @"w" old, Inst @"new" new)
          =: cost t + (new-old) * leafDepth old t
          =: qed
@@ -761,6 +768,8 @@ siblingCost = do
 --   Step: 1                             Q.E.D.
 --   Step: 2                             Q.E.D.
 --   Step: 3                             Q.E.D.
+--   Step: 4                             Q.E.D.
+--   Step: 5                             Q.E.D.
 --   Result:                             Q.E.D.
 -- Functions proven terminating:
 --   cost, count, depth, height, leafDepth, locate, outsideCost, outsideCount, outsideWeight,
@@ -781,7 +790,9 @@ sinkCost = do
       let changed = replaceOutside a x c
       in [a .> 0, a .<= x, outsideCount a c .> 0, deepest c] |- cost (plug changed (sFork (sLeaf a) (sLeaf y))) .<= cost (plug c (sFork (sLeaf x) (sLeaf y)))
                                                              ?? sc `at` (Inst @"c" changed, Inst @"x" a, Inst @"y" y)
+                                                             =: outsideCost changed + (depth changed + 1) * (a+y) .<= cost (plug c (sFork (sLeaf x) (sLeaf y)))
                                                              ?? sc `at` (Inst @"c" c, Inst @"x" x, Inst @"y" y)
+                                                             =: outsideCost changed + (depth changed + 1) * (a+y) .<= outsideCost c + (depth c + 1) * (x+y)
                                                              ?? rd `at` (Inst @"c" c, Inst @"old" a, Inst @"new" x)
                                                              =: outsideCost changed + (depth c + 1) * (a+y) .<= outsideCost c + (depth c + 1) * (x+y)
                                                              ?? rc `at` (Inst @"c" c, Inst @"old" a, Inst @"new" x)
@@ -1198,11 +1209,35 @@ frequencyCountNonNegative = inductiveLemma "frequencyCountNonNegative" (\(Forall
 -- | Insertion changes exactly the multiplicity of the inserted frequency.
 --
 -- >>> runTP insertCount
--- Lemma: insertCount    Q.E.D.
+-- Inductive lemma: insertCount
+--   Step: Base                    Q.E.D.
+--   Step: 1 (2 way case split)
+--     Step: 1.1.1                 Q.E.D.
+--     Step: 1.1.2                 Q.E.D.
+--     Step: 1.2.1                 Q.E.D.
+--     Step: 1.2.2                 Q.E.D.
+--     Step: 1.2.3                 Q.E.D.
+--     Step: 1.Completeness        Q.E.D.
+--   Result:                       Q.E.D.
 -- Functions proven terminating: frequencyCount, insert
 -- [Proven] insertCount :: Ɐxs ∷ [Integer] → Ɐe ∷ Integer → Ɐw ∷ Integer → Bool
 insertCount :: TP (Proof (Forall "xs" [Integer] -> Forall "e" Integer -> Forall "w" Integer -> SBool))
-insertCount = inductiveLemma "insertCount" (\(Forall xs) (Forall e) (Forall w) -> frequencyCount w (insert e xs) .== frequencyCount w xs + ite (w .== e) 1 0) []
+insertCount = induct "insertCount"
+  (\(Forall xs) (Forall e) (Forall w) -> frequencyCount w (insert e xs) .== frequencyCount w xs + ite (w .== e) 1 0) $ \ih (x, xs) e w ->
+    let hit y = ite (w .== y) 1 0
+        lhs = frequencyCount w (insert e (x .: xs))
+        rhs = frequencyCount w (x .: xs) + hit e
+    in [] |- cases [ e .<= x ==> lhs
+                              =: frequencyCount w (e .: x .: xs)
+                              =: rhs
+                              =: qed
+                   , e .> x  ==> lhs
+                              =: frequencyCount w (x .: insert e xs)
+                              =: hit x + frequencyCount w (insert e xs)
+                              ?? ih `at` (Inst @"e" e, Inst @"w" w)
+                              =: rhs
+                              =: qed
+                   ]
 
 -- | Insertion preserves a lower bound precisely when the new entry meets it.
 -- CVC5 handles the recursive sequence reasoning more readily than Z3.
@@ -1227,11 +1262,21 @@ insertAbove = inductWith cvc5 "insertAbove"
 -- | Lowering a queue's lower bound preserves the bound.
 --
 -- >>> runTP aboveWeaken
--- Lemma: aboveWeaken    Q.E.D.
+-- Inductive lemma: aboveWeaken
+--   Step: Base                    Q.E.D.
+--   Step: 1                       Q.E.D.
+--   Step: 2                       Q.E.D.
+--   Result:                       Q.E.D.
 -- Functions proven terminating: above
 -- [Proven] aboveWeaken :: Ɐxs ∷ [Integer] → Ɐlo ∷ Integer → Ɐhi ∷ Integer → Bool
 aboveWeaken :: TP (Proof (Forall "xs" [Integer] -> Forall "lo" Integer -> Forall "hi" Integer -> SBool))
-aboveWeaken = inductiveLemma "aboveWeaken" (\(Forall xs) (Forall lo) (Forall hi) -> lo .<= hi .&& above hi xs .=> above lo xs) []
+aboveWeaken = induct "aboveWeaken"
+  (\(Forall xs) (Forall lo) (Forall hi) -> lo .<= hi .&& above hi xs .=> above lo xs) $ \ih (x, xs) lo hi ->
+    [lo .<= hi, above hi (x .: xs)] |- above lo (x .: xs)
+                                    =: lo .<= x .&& above lo xs
+                                    ?? ih `at` (Inst @"lo" lo, Inst @"hi" hi)
+                                    =: sTrue
+                                    =: qed
 
 -- | Inserting a positive frequency preserves a sorted positive queue.
 --

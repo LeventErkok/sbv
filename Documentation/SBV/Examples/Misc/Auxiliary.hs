@@ -34,17 +34,17 @@ problem = do x <- free "x"
 --
 -- >>> allModels
 -- Solution #1:
---   x =  1 :: Integer
---   y = -1 :: Integer
--- Solution #2:
 --   x = 1 :: Integer
 --   y = 1 :: Integer
+-- Solution #2:
+--   x =  1 :: Integer
+--   y = -1 :: Integer
 -- Solution #3:
 --   x = 0 :: Integer
 --   y = 0 :: Integer
 -- Found 3 different solutions.
 --
--- Note that solutions @2@ and @3@ share the value @x = 1@, since there are
+-- Note that solutions @1@ and @2@ share the value @x = 1@, since there are
 -- multiple values of @y@ that make this particular choice of @x@ satisfy our constraint.
 allModels :: IO AllSatResult
 allModels = allSat problem

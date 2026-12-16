@@ -1399,16 +1399,16 @@ Q.E.D.
 Q.E.D.
 >>> prove $ roundTrip @Int32
 Falsifiable. Counterexample:
-  s0 = RoundNearestTiesToEven :: RoundingMode
-  s1 =             -892327435 :: Int32
+  s0 = RoundTowardNegative :: RoundingMode
+  s1 =           206091279 :: Int32
 
 Note how we get a failure on `Int32`. The counterexample value is not representable exactly as a single precision float:
 
->>> toRational (-892327435 :: Float)
-(-892327424) % 1
+>>> toRational (206091279 :: Float)
+206091280 % 1
 
-Note how the numerator is different, it is off by 11. This is hardly surprising, since floats become sparser as
-the magnitude increases to be able to cover all the integer values representable.
+Haskell rounds to the nearest representable float, one above the input. The counterexample uses
+'RoundTowardNegative', which instead gives the next lower float, 206091264.
 
 >>> :{
 roundTrip :: forall a. (Eq a, IEEEFloatConvertible a) => SRoundingMode -> SBV a -> SBool
@@ -1429,16 +1429,16 @@ Q.E.D.
 Q.E.D.
 >>> prove $ roundTrip @Int64
 Falsifiable. Counterexample:
-  s0 =  RoundTowardPositive :: RoundingMode
-  s1 = -2370765003978487132 :: Int64
+  s0 = RoundNearestTiesToEven :: RoundingMode
+  s1 =   -3794366248405951487 :: Int64
 
 Just like in the `SFloat` case, once we reach 64-bits, we no longer can exactly represent the
 integer value for all possible values:
 
->>> toRational (fromIntegral (-2370765003978487132 :: Int64) :: Double)
-(-2370765003978487296) % 1
+>>> toRational (fromIntegral (-3794366248405951487 :: Int64) :: Double)
+(-3794366248405951488) % 1
 
-In this case the numerator is off by 164.
+In this case the numerator is off by one.
 -}
 
 -- | An implementation of rotate-left, using a barrel shifter like design. Only works when both

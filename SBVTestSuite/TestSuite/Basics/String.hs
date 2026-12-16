@@ -57,6 +57,10 @@ tests =
     , goldenCapturedIO "strExamples12" $ \rf -> checkWith z3{redirectVerbose=Just rf} strExamples12   Unsat
     , goldenCapturedIO "strExamples13" $ \rf -> checkWith z3{redirectVerbose=Just rf} strExamples13   Unsat
     , testCase         "strExamples14" $ assert strExamples14
+    , testCase "str.power in a model" $ do
+        r <- sat $ do xs <- sString "xs"
+                      pure $ S.length xs .== 43
+        assertEqual "decoded string length" (Just 43) (length <$> (getModelValue "xs" r :: Maybe String))
     , testGroup "literal regex semantics"
         [testCase (show sample P.++ " against " P.++ show regex)
            (assertEqual "Literal regex membership" (Just expected) (unliteral (literal sample `R.match` regex)))
@@ -238,6 +242,8 @@ strExamples7 = do
   constrain $ c `S.isInfixOf` a
   constrain $ sNot $ c `S.isInfixOf` b
   constrain $ sNot $ b `S.isInfixOf` c
+  -- Already implied by non-containment. Z3 5.5.0 needs this to find a model.
+  constrain $ b ./= c
 
 -- Any string is equal to the prefix and suffix that add up to its length.
 strExamples8 :: Symbolic ()

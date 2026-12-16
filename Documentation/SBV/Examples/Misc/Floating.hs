@@ -68,19 +68,19 @@ assocPlus x y z = x + (y + z) .== (x + y) + z
 --
 -- >>> assocPlusRegular
 -- Falsifiable. Counterexample:
---   x = -0.3383789 :: Float
---   y = -27907.219 :: Float
---   z = -515389.94 :: Float
+--   x = -3.6912017e19 :: Float
+--   y = -1.2438351e23 :: Float
+--   z =  1.6005708e25 :: Float
 --
 -- Indeed, we have:
 --
--- >>> let x = -0.3383789 :: Float
--- >>> let y = -27907.219 :: Float
--- >>> let z = -515389.94 :: Float
+-- >>> let x = -3.6912017e19 :: Float
+-- >>> let y = -1.2438351e23 :: Float
+-- >>> let z =  1.6005708e25 :: Float
 -- >>> x + (y + z)
--- -543297.44
+-- 1.5881289e25
 -- >>> (x + y) + z
--- -543297.5
+-- 1.5881287e25
 --
 -- Note the precision difference in the results!
 assocPlusRegular :: IO ThmResult
@@ -102,13 +102,13 @@ assocPlusRegular = prove $ do [x, y, z] <- sFloats ["x", "y", "z"]
 --
 -- >>> nonZeroAddition
 -- Falsifiable. Counterexample:
---   a = -3.6509563e26 :: Float
---   b =   1.6777216e7 :: Float
+--   a = 1.92593e-34 :: Float
+--   b =   -5.45e-42 :: Float
 --
 -- Indeed, we have:
 --
--- >>> let a = -3.6509563e26 :: Float
--- >>> let b =   1.6777216e7 :: Float
+-- >>> let a = 1.92593e-34 :: Float
+-- >>> let b =   -5.45e-42 :: Float
 -- >>> a + b == a
 -- True
 -- >>> b == 0
@@ -131,11 +131,11 @@ nonZeroAddition = prove $ do [a, b] <- sFloats ["a", "b"]
 --
 -- >>> multInverse
 -- Falsifiable. Counterexample:
---   a = 5.2268255e-34 :: Float
+--   a = 1.022115e-38 :: Float
 --
 -- Indeed, we have:
 --
--- >>> let a = 5.2268255e-34 :: Float
+-- >>> let a = 1.022115e-38 :: Float
 -- >>> a * (1/a)
 -- 0.99999994
 multInverse :: IO ThmResult
@@ -158,25 +158,25 @@ multInverse = prove $ do a <- sFloat "a"
 -- >>> roundingAdd
 -- Satisfiable. Model:
 --   rm = RoundTowardZero :: RoundingMode
---   x  =    1.5312457e17 :: Float
---   y  =    -9.009385e15 :: Float
+--   x  =     4.2949673e9 :: Float
+--   y  =      -16.003904 :: Float
 --
 -- (Note that depending on your version of Z3, you might get a different result.)
 -- Unfortunately Haskell floats do not allow computation with arbitrary rounding modes, but SBV's
 -- 'SFloatingPoint' type does. We have:
 --
--- >>> sat $ \x -> x .== (fpAdd sRoundTowardZero 1.5312457e17 (-9.009385e15) :: SFloat)
+-- >>> sat $ \x -> x .== (fpAdd sRoundTowardZero 4.2949673e9 (-16.003904) :: SFloat)
 -- Satisfiable. Model:
---   s0 = 1.4411518e17 :: Float
--- >>> 1.5312457e17 + (-9.009385e15 :: Float)
--- 1.4411519e17
+--   s0 = 4.294967e9 :: Float
+-- >>> 4.2949673e9 + (-16.003904 :: Float)
+-- 4.2949673e9
 --
 -- We can see why these two results are indeed different: The 'RoundTowardZero'
 -- (which rounds towards zero) produces a smaller result. If we do the computation
 -- using double precision, we get:
 --
--- >>> 1.5312457e17 + (-9.009385e15 :: Double)
--- 1.44115185e17
+-- >>> realToFrac (4.2949673e9 :: Float) + (realToFrac (-16.003904 :: Float) :: Double)
+-- 4.2949672799960957e9
 --
 -- we see that the "more precise" result is smaller than what the 'Float' value is, justifying the
 -- smaller value with 'RoundTowardZero'. A more detailed study is beyond our current scope, so we'll

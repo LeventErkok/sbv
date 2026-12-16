@@ -1,3 +1,4 @@
+Lemma: property
 [MEASURE] checkNewMeasures: 3 to verify
 [MEASURE] checkNewMeasures: verifying spf26 @(SBV Integer -> SBV [Integer])
 [MEASURE] Checking mutual productive group: {spf26 :: SBV Integer -> SBV [Integer], spg26 :: SBV Integer -> SBV [Integer]}
@@ -26,6 +27,7 @@
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "sbv.internal.s0"
+[GOOD] (declare-fun s7 () Int) ; tracks user variable "n"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -68,23 +70,37 @@
 [GOOD] (define-fun s4 () Int (seq.nth s3 s1))
 [GOOD] (define-fun s5 () Bool (= s0 s4))
 [GOOD] (define-fun s6 () Bool (=> s2 s5))
+[GOOD] (define-fun s8 () Bool (> s7 s1))
+[GOOD] (define-fun s9 () (Seq Int) (|spf26 @(SBV Integer -> SBV [Integer])| s7))
+[GOOD] (define-fun s10 () Int (seq.nth s9 s1))
+[GOOD] (define-fun s11 () Bool (= s7 s10))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-; smtProofStep: No context value to push.
-Lemma: property
-[GOOD] (define-fun s7 () Bool (forall ((l1_s0 Int))
-                                 (let ((l1_s1 0))
-                                 (let ((l1_s2 (> l1_s0 l1_s1)))
-                                 (let ((l1_s3 (|spf26 @(SBV Integer -> SBV [Integer])| l1_s0)))
-                                 (let ((l1_s4 (seq.nth l1_s3 l1_s1)))
-                                 (let ((l1_s5 (= l1_s0 l1_s4)))
-                                 (let ((l1_s6 (=> l1_s2 l1_s5)))
-                                 l1_s6))))))))
-[GOOD] (define-fun s8 () Bool (not s7))
+; smtProofStep: Pushing in the context: <symbolic> :: SBool
+[GOOD] (push 1)
 [GOOD] (assert s8)
+  Step: 1
+[GOOD] (define-fun s12 () Bool (not s11))
+[GOOD] (assert s12)
 [SEND] (check-sat)
 [RECV] unsat
-     Q.E.D. [Modulo: spf26 termination, spg26 termination]
+           Q.E.D.
+[GOOD] (pop 1)
+property: Proof end: proving the result:
+; smtProofStep: Pushing in the context: <symbolic> :: SBool
+[GOOD] (push 1)
+[GOOD] (define-fun s13 () Bool (=> s8 s11))
+[GOOD] (define-fun s14 () Bool (=> s8 s13))
+[GOOD] (assert s14)
+  Result: 
+[GOOD] (define-fun s15 () Bool (= s7 s10))
+[GOOD] (define-fun s16 () Bool (=> s8 s15))
+[GOOD] (define-fun s17 () Bool (not s16))
+[GOOD] (assert s17)
+[SEND] (check-sat)
+[RECV] unsat
+          Q.E.D. [Modulo: spf26 termination, spg26 termination]
+[GOOD] (pop 1)
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

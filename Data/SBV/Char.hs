@@ -188,7 +188,9 @@ digitToInt c = ite (uc `elem` "0123456789") (sFromIntegral (o - ord (literal '0'
 -- bounds, we return the arbitrarily chosen space character. Note that for hexadecimal
 -- letters, we return the corresponding lowercase letter.
 --
--- >>> prove $ \i -> i .>= 0 .&& i .<= 15 .=> digitToInt (intToDigit i) .== i
+-- Split the goal into one case for each hexadecimal digit.
+--
+-- >>> proveWith z3{satCmd = "(check-sat-using (then simplify split-clause smt))"} $ \i -> sOr [i .== literal n | n <- [0..15]] .=> digitToInt (intToDigit i) .== i
 -- Q.E.D.
 -- >>> prove $ \i -> i .<  0 .|| i .>  15 .=> digitToInt (intToDigit i) .== -1
 -- Q.E.D.

@@ -87,9 +87,9 @@
 [SEND] (get-value (s0))
 [RECV] ((s0 (AMaybe (Just (mkSBVTuple3 2.0
                                   (_ +zero 8 24)
-                                  (mkSBVTuple2 (Left 2) (seq.unit true)))))))
+                                  (mkSBVTuple2 (Left 2) (seq.unit false)))))))
 
-getValue: AMaybe (Just (2.0,0.0,(Left 2,[True])))
+getValue: AMaybe (Just (2.0,0.0,(Left 2,[False])))
 DONE
 *** Solver   : Z3
 *** Exit code: ExitSuccess

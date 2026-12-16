@@ -183,15 +183,25 @@ fifo = do
 -- and the remaining queue represents the tail.
 --
 -- >>> runTP $ dequeueCorrect @Integer
--- Lemma: dequeueCorrect    Q.E.D.
+-- Inductive lemma: dequeueCorrect
+--   Step: Base                       Q.E.D.
+--   Step: 1                          Q.E.D.
+--   Step: 2                          Q.E.D.
+--   Result:                          Q.E.D.
 -- Functions proven terminating: sbv.reverse
 -- [Proven] dequeueCorrect :: Ɐf ∷ [Integer] → Ɐb ∷ [Integer] → Bool
 dequeueCorrect :: forall a. SymVal a => TP (Proof (Forall "f" [a] -> Forall "b" [a] -> SBool))
 dequeueCorrect =
-   lemma "dequeueCorrect"
+   induct "dequeueCorrect"
          (\(Forall @"f" f) (Forall @"b" b) ->
               sNot (null (toList (tuple (f, b))))
               .=> let (v, q) = untuple (dequeue (tuple (f, b)))
                       l      = toList (tuple (f, b))
                   in v .== head l .&& toList q .== tail l)
-         []
+         $ \_ (x, xs) b ->
+            let (v, q) = untuple (dequeue (tuple (x .: xs, b)))
+                l = toList (tuple (x .: xs, b))
+            in [] |- tuple (v, toList q)
+                  =: tuple (x, xs ++ reverse b)
+                  =: tuple (head l, tail l)
+                  =: qed

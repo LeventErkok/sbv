@@ -39,17 +39,17 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 3))
+[RECV] ((s0 5))
 [SEND] (get-value (s1))
-[RECV] ((s1 "A"))
+[RECV] ((s1 "\u{0}"))
 [GOOD] (set-option :pp.max_depth      4294967295)
 [GOOD] (set-option :pp.min_alias_size 4294967295)
 [GOOD] (set-option :model.inline_def  true      )
 [SEND] (get-value (cf4))
 [RECV] ((cf4 ((as const
             (Array Int String (Seq (SBVTuple2 (SBVTuple2 String String) (Seq Int)))))
-         (seq.unit (mkSBVTuple2 (mkSBVTuple2 "A" "A") (seq.unit 2))))))
+         (seq.unit (mkSBVTuple2 (mkSBVTuple2 "\u{0}" "\u{0}") (seq.unit 4))))))
 
-MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",3 :: Integer),("c",'A' :: Char)], modelUIFuns = [("cf4",(True,SInteger -> SChar -> [((SChar, SChar), [SInteger])],Right ([],[(('A','A'),[2])] :: [((Char, Char), [Integer])])))], modelUIBindings = Nothing}
+MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",5 :: Integer),("c",'\NUL' :: Char)], modelUIFuns = [("cf4",(True,SInteger -> SChar -> [((SChar, SChar), [SInteger])],Right ([],[(('\NUL','\NUL'),[4])] :: [((Char, Char), [Integer])])))], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3
 *** Exit code: ExitSuccess

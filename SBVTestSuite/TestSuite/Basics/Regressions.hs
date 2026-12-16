@@ -205,8 +205,10 @@ tests = testGroup "Basics.Regressions"
    , run "regress_setFullChar"    $ show <$> satWith   z3 (\(s :: SSet Char) -> S.isFull s)
    , run "regress_setComplRat"    $ show <$> proveWith z3 (\(s :: SSet Rational) t -> t ./= S.complement s)
 
-     -- A set whose elements contain a character
-   , run "regress_setTupleChar"   $ show <$> satWith   z3 (\(s :: SSet (Char, Bool)) x -> x `S.member` s)
+     -- A set whose elements contain a character. The implied nonemptiness
+     -- helps Z3 5.5.0 find a model without fixing the character.
+   , run "regress_setTupleChar"   $ show <$> satWith z3 (\(s :: SSet (Char, Bool)) x ->
+                                        x `S.member` s .&& L.singleton (x^._1) ./= literal "")
 
    , testGroup "regress_stored"
        [ testCase (show k) $ needsValidity k == expected @? show k

@@ -44,8 +44,8 @@
 [GOOD] (set-option :model.inline_def  true      )
 [SEND] (get-value (cf3))
 [RECV] ((cf3 ((as const (Array Int (SBVTuple3 String String String)))
-         (mkSBVTuple3 "A" "A" "A"))))
+         (mkSBVTuple3 "D" "D" "A"))))
 
-MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [], modelUIFuns = [("cf3",(True,SInteger -> (SChar, SChar, SChar),Right ([],('A','A','A') :: (Char, Char, Char))))], modelUIBindings = Nothing}
+MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [], modelUIFuns = [("cf3",(True,SInteger -> (SChar, SChar, SChar),Right ([],('D','D','A') :: (Char, Char, Char))))], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3
 *** Exit code: ExitSuccess

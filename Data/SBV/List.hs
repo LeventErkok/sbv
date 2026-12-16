@@ -139,7 +139,7 @@ import Data.Proxy
 -- Q.E.D.
 -- >>> sat $ \(s :: SString) -> length s .== 2
 -- Satisfiable. Model:
---   s0 = "BA" :: String
+--   s0 = "\196607a" :: String
 -- >>> sat $ \(s :: SString) -> length s .< 0
 -- Unsatisfiable
 -- >>> prove $ \(s1 :: SString) s2 -> length s1 + length s2 .== length (s1 ++ s2)
@@ -256,7 +256,7 @@ singleton = lift1 False (SeqUnit (kindOf (Proxy @a))) (Just (: []))
 -- Q.E.D.
 -- >>> sat $ \(l :: SList Word16) -> length l .>= 2 .&& listToListAt l 0 ./= listToListAt l (length l - 1)
 -- Satisfiable. Model:
---   s0 = [0,64] :: [Word16]
+--   s0 = [0,8192] :: [Word16]
 listToListAt :: SymVal a => SList a -> SInteger -> SList a
 listToListAt s offset = subList s offset 1
 

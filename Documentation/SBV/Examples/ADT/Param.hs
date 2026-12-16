@@ -119,9 +119,9 @@ isId s = s `match` (asciiLower * KStar (asciiLetter + digit))
 --
 -- >>> evalSat
 -- Satisfiable. Model:
---   e = Let "a" (Val 5) (Mul (Val (-1)) (Add (Val 0) (Let "a" (Val 6) (Val (-1))))) :: Expr String Integer
---   a =                                                                           9 :: Integer
---   b =                                                                          10 :: Integer
+--   e = Let "a" (Val 1) (Var "a") :: Expr String Integer
+--   a =                        16 :: Integer
+--   b =                        17 :: Integer
 evalSat :: IO SatResult
 evalSat = sat $ do e :: SExpr String Integer  <- free "e"
                    constrain $ isValid isId e
@@ -138,7 +138,7 @@ evalSat = sat $ do e :: SExpr String Integer  <- free "e"
 --
 -- >>> genE
 -- Satisfiable. Model:
---   e1 = Let "k" (Val 5) (Val 3) :: Expr String Integer
+--   e1 = Let "a" (Val 5) (Val 3) :: Expr String Integer
 --   e2 =                Val (-2) :: Expr String Integer
 genE :: IO SatResult
 genE = sat $ do e1 :: SExpr String Integer <- free "e1"
@@ -158,9 +158,9 @@ genE = sat $ do e1 :: SExpr String Integer <- free "e1"
 -- recursive expression types at once.
 --
 -- >>> queryE
--- e1: (let a = (-1 * 1) in (-3 * (a + (0 + 0))))
+-- e1: (let a = (0 * 0) in (-1 * -3))
 -- e2: -2
--- e3: (let d = 2 % 1 in d)
+-- e3: (let a = 1 % 1 in a)
 queryE :: IO ()
 queryE = runSMT $ do
            e1 :: SExpr String Integer <- free "e1"

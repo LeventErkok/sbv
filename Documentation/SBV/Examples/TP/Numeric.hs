@@ -75,6 +75,7 @@ sumConstProof c = induct "sumConst_correct"
 --   Step: 1                       Q.E.D.
 --   Step: 2                       Q.E.D.
 --   Step: 3                       Q.E.D.
+--   Step: 4                       Q.E.D.
 --   Result:                       Q.E.D.
 -- Functions proven terminating: sbv.enum.Integer.enumFromThenTo.down, sbv.foldr
 -- [Proven] sum_correct :: Ɐn ∷ Integer → Bool
@@ -82,6 +83,7 @@ sumProof :: TP (Proof (Forall "n" Integer -> SBool))
 sumProof = induct "sum_correct"
                   (\(Forall n) -> n .>= 0 .=> sum [sEnum|n, n-1 .. 0|] .== (n * (n+1)) `sEDiv` 2) $
                   \ih n -> [n .>= 0] |- sum [sEnum|n+1, n .. 0|]
+                                     =: sum ((n+1) .: [sEnum|n, n-1 .. 0|])
                                      =: n+1 + sum [sEnum|n, n-1 .. 0|]
                                      ?? ih
                                      =: n+1 + (n * (n+1)) `sEDiv` 2
@@ -135,6 +137,7 @@ sumSquareProof = do
 --   Step: 1                       Q.E.D.
 --   Step: 2                       Q.E.D.
 --   Step: 3                       Q.E.D.
+--   Step: 4                       Q.E.D.
 --   Result:                       Q.E.D.
 -- Lemma: evenHalfSquared          Q.E.D.
 -- Inductive lemma: nn1IsEven

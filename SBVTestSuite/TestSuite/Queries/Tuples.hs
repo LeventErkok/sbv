@@ -18,6 +18,7 @@ module TestSuite.Queries.Tuples (tests)  where
 
 import Data.SBV
 import Data.SBV.Control
+import qualified Data.SBV.List as L
 import Data.SBV.Tuple hiding(fst)
 
 import Utils.SBVTestFramework
@@ -39,6 +40,9 @@ queryTuples1 = do
   a <- sTuple @(Integer, Char) "a"
 
   constrain $ a^._1 .== 1
+  -- Z3 5.5.0 can return "!0!" despite the length-one constraint.
+  -- State the implied nonemptiness and still let Z3 choose the character.
+  constrain $ L.singleton (a^._2) ./= literal ""
 
   query $ do
     _ <- checkSat

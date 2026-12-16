@@ -32,22 +32,23 @@
 [SEND] (get-value (s0))
 [RECV] ((s0 #x00))
 [SEND] (get-value (s1))
-[RECV] ((s1 #x0000))
+[RECV] ((s1 #xffff))
 [SEND] (get-value (s2))
 [RECV] ((s2 #x0000))
 [GOOD] (set-option :pp.max_depth      4294967295)
 [GOOD] (set-option :pp.min_alias_size 4294967295)
 [GOOD] (set-option :model.inline_def  true      )
 [SEND] (get-value (g))
-[RECV] ((g ((as const (Array (_ BitVec 8) (_ BitVec 16) (_ BitVec 32))) #x00000000)))
+[RECV] ((g (lambda ((x!1 (_ BitVec 8)) (x!2 (_ BitVec 16)))
+         (ite (= x!2 #xffff) #xffffffff #x00000000))))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 
  FINAL:Satisfiable. Model:
-  s0 = 0 :: Int8
-  s1 = 0 :: Word16
-  s2 = 0 :: Word16
+  s0 =     0 :: Int8
+  s1 = 65535 :: Word16
+  s2 =     0 :: Word16
 
   g :: (Int8, Word16) -> Word32
-  g (_, _) = 0
+  g (x, y) = ite (y == 65535) 4294967295 0
 DONE!

@@ -45,12 +45,12 @@ memsetExample = prove $ do
 --
 -- >>> outOfInit
 -- Satisfiable. Model:
---   mem  = ([], 1) :: Array Integer Integer
+--   mem  = ([], 0) :: Array Integer Integer
 --   lo   =       0 :: Integer
 --   hi   =       0 :: Integer
---   zero =       0 :: Integer
---   idx  =       1 :: Integer
---   Read =       1 :: Integer
+--   zero =       1 :: Integer
+--   idx  =      -1 :: Integer
+--   Read =       0 :: Integer
 outOfInit :: IO SatResult
 outOfInit = sat $ do
    mem   <- sArray "mem"
@@ -64,7 +64,7 @@ outOfInit = sat $ do
    -- Get an index
    idx  <- sInteger "idx"
 
-   -- Let read produce non-zero
+   -- Require a value different from the initialization value
    constrain $ observe "Read" (readArray (memset mem lo hi zeroV) idx) ./= zeroV
 
 {- HLint ignore module "Reduce duplication" -}

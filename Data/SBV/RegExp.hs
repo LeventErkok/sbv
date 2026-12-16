@@ -337,8 +337,16 @@ floating = withFraction + withoutFraction
 -- followed by zero or more letters, digits, underscores, and single quotes. The first
 -- letter must be lowercase.
 --
--- >>> prove $ \(s :: SString) -> s `match` identifier .=> isAsciiLower (head s)
--- Q.E.D.
+-- Prove that identifiers start with a lowercase ASCII character in two steps.
+-- First isolate the initial range, then relate that range to 'isAsciiLower'.
+--
+-- >>> :{
+-- sequence [ prove $ \(s :: SString) -> s `match` identifier .=> head s `match` asciiLower
+--          , prove $ \(c :: SChar)   -> c `match` asciiLower .=> isAsciiLower c
+--          ]
+-- :}
+-- [Q.E.D.,Q.E.D.]
+--
 -- >>> prove $ \(s :: SString) -> s `match` identifier .=> length s .>= 1
 -- Q.E.D.
 identifier :: RegExp

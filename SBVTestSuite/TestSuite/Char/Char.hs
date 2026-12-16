@@ -94,6 +94,9 @@ t08 = do x :: SSet Char <- free "x"
 t09 :: Symbolic ()
 t09 = do x :: SList ((Char, Char), [Integer]) <- free "x"
          constrain $ L.length x .== 1
+         -- Ask for two different characters, leaving both for Z3 to choose.
+         let pair = (x L.!! 0)^._1
+         constrain $ pair^._1 ./= pair^._2
 
 t10 :: Symbolic ()
 t10 = do x :: SList ((Char, Char), [Integer]) <- free "x"

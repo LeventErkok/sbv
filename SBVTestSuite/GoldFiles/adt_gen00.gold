@@ -267,11 +267,9 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (Let "a"
-            (Add (Val 0) (Let "a" (Val 5) (Val 1142)))
-            (Let "a" (Val 4) (Add (Val 281) (Val (- 269)))))))
+[RECV] ((s0 (Let "a" (Val 5) (Let "a0" (Val 12) (Add (Val 0) (Var "a0"))))))
 
-Got: (let a = (0 + (let a = 5 in 1142)) in (let a = 4 in (281 + -269)))
+Got: (let a = 5 in (let a0 = 12 in (0 + a0)))
 DONE
 *** Solver   : Z3
 *** Exit code: ExitSuccess

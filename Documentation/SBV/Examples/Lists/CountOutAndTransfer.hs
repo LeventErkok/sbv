@@ -21,6 +21,7 @@
 module Documentation.SBV.Examples.Lists.CountOutAndTransfer where
 
 import Prelude hiding (length, take, drop, reverse, (++))
+import qualified Prelude as P
 
 import Data.SBV
 import Data.SBV.List
@@ -42,7 +43,7 @@ type Deck = SList Integer
 
 -- | Key property of COATing. If you take a deck of size @n@, and
 -- COAT it 4 times, then the deck remains in the same order. The COAT
--- factor, @k@, must be greater than half the size of the deck size.
+-- factor, @k@, must be at least half the size of the deck.
 --
 -- Note that the proof time increases significantly with @n@.
 -- Here's a proof for deck size of 6, for all @k@ >= @3@.
@@ -55,11 +56,24 @@ type Deck = SList Integer
 -- an inductive proof, and the SMT-solver doesn't handle this case
 -- out-of-the-box, running forever.
 coatCheck :: Integer -> IO ThmResult
-coatCheck n = prove $ do
-     deck :: Deck <- free "deck"
-     k            <- free "k"
+coatCheck n = proveWith z3{satCmd = cmd} $ do
+     -- The size is known. Expose the spine so Z3 can unfold reverse,
+     -- leaving every card and the transfer count symbolic.
+     cards <- sIntegers ["card" P.++ show i | i <- [1..n]]
+     let deck :: Deck
+         deck = P.foldr (.:) nil cards
+     k <- free "k"
 
      constrain $ length deck .== literal n
      constrain $ 2*k .>= literal n
 
-     pure $ deck .== fourCoat k deck
+     -- Split at the end of the deck. Every count at least n reverses
+     -- the whole deck, so two transfers already restore it in that case.
+     let backwards = P.foldr (.:) nil (P.reverse cards)
+         partial = [deck ./= fourCoat (literal i) deck | i <- [(n+1) `div` 2 .. n-1]]
+         whole = k .>= literal n .&& (coat k deck ./= backwards .|| coat k backwards ./= deck)
+     pure $ sNot (sOr (whole : partial))
+  where
+    -- Check each transfer count separately. For decks with fewer
+    -- than two cards there might be no disjunction to split.
+    cmd = "(check-sat-using (then simplify (or-else split-clause skip) smt))"
