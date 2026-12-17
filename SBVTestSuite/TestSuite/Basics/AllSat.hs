@@ -19,7 +19,7 @@ module TestSuite.Basics.AllSat(tests) where
 import Utils.SBVTestFramework
 
 import Control.Monad(void)
-import Data.List (sortOn)
+import Data.List (isSuffixOf, sortOn)
 
 import qualified Control.Exception as C
 
@@ -29,7 +29,25 @@ mkSymbolic [''Q]
 tests :: TestTree
 tests =
   testGroup "Basics.AllSat"
-    [ goldenVsStringShow "allSat1" t1
+    [ testCase "unknown before the first solution" $ do
+        -- Exercise both enumeration algorithms without relying on a timeout.
+        let cfg = z3{solverSetOptions = [], satCmd = "(echo \"unknown\")"}
+            check r = do allSatSolverReturnedUnknown r @? show r
+                         null (allSatResults r) @? show r
+                         showsAs r "Search stopped because the solver returned unknown."
+        check =<< allSatWith cfg (\(x :: SBool) -> x)
+        check =<< allSatWith cfg t3
+    , testCase "other searches with no models" $ do
+        let empty = AllSatResult False False False []
+        showsAs empty "No solutions found."
+        showsAs (empty {allSatSolverReturnedDSat = True}) "Search stopped since the result was delta-satisfiable."
+        showsAs (empty {allSatMaxModelCountReached = True}) "Search stopped since model count request was reached."
+    , testCase "unknown after one solution does not imply uniqueness" $ do
+        one <- allSat $ \(x :: SBool) -> x
+        let partial = one {allSatSolverReturnedUnknown = True}
+        "This is the only solution." `isSuffixOf` show one @? show one
+        "Found one solution. Search stopped because the solver returned unknown." `isSuffixOf` show partial @? show partial
+    , goldenVsStringShow "allSat1" t1
     , goldenVsStringShow "allSat2" t2
     , goldenVsStringShow "allSat3" $            allSat $ \x -> x .== (0::SFloat)
     , goldenVsStringShow "allSat4" $            allSat $ \x -> x .<  (0::SWord8)

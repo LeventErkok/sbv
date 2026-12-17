@@ -88,6 +88,10 @@
   * `getFunction` and model extraction now decode large function tables
     that Z3 splits across nested `let` bindings.
 
+  * `allSat` now reports when the solver returns `unknown` before finding
+    any solutions. If it found one solution first, it no longer claims
+    that the solution is unique.
+
   * Z3 and cvc5 solve more linear `SRational` problems in `sat` and `prove`.
     Z3 also handles rounding better. SBV uses the rational root theorem for
     equalities such as `x*x .== 2`. Nonlinear inequalities can still time out.

@@ -1615,14 +1615,12 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                         else    loop       topState (allUiFuns, uiFuns) allUiRegs allModelInputs                                        vars  cfg start
 
    where finalize cnt cfg sofar extra
-                = when (allSatPrintAlong cfg && not (null (allSatResults sofar))) $ do
-                           let msg 0 = "No solutions found."
-                               msg 1 = "This is the only solution."
-                               msg n = "Found " ++ show n ++ " different solutions."
-                           io . putStrLn $ msg (cnt - 1)
-                           case extra of
-                             Nothing -> pure ()
-                             Just m  -> io $ putStrLn m
+                = when (allSatPrintAlong cfg) $ do
+                    unless (null (allSatResults sofar)) $ io $ putStrLn $ case cnt - 1 of
+                      1 | isNothing extra && not (allSatMaxModelCountReached sofar) -> "This is the only solution."
+                        | True -> "Found one solution."
+                      n -> "Found " ++ show n ++ " different solutions."
+                    mapM_ (io . putStrLn) extra
 
          -- Both enumeration algorithms must block a model by object equality,
          -- even when the floats distinguishing two models are inside another ADT.

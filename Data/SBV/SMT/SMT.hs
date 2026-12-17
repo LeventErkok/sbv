@@ -176,18 +176,20 @@ instance Show AllSatResult where
                     , allSatSolverReturnedDSat    = d
                     , allSatResults               = xs
                     } = go (0::Int) xs
-    where warnings | u    = " (Search stopped since solver has returned unknown.)"
-                   | True = ""
-
+    where
           go c (s:ss) = let c'      = c+1
                             (ok, o) = sh c' s
                         in c' `seq` if ok then o ++ "\n" ++ go c' ss else o
-          go c []     = case (l, d, c) of
-                          (True,  _   , _) -> "Search stopped since model count request was reached."  ++ warnings
-                          (_   ,  True, _) -> "Search stopped since the result was delta-satisfiable." ++ warnings
-                          (False, _   , 0) -> "No solutions found."
-                          (False, _   , 1) -> "This is the only solution." ++ warnings
-                          (False, _   , _) -> "Found " ++ show c ++ " different solutions." ++ warnings
+          go c [] | l         = "Search stopped since model count request was reached."
+                  | d         = "Search stopped since the result was delta-satisfiable."
+                  | u         = found ++ "Search stopped because the solver returned unknown."
+                  | c == 0    = "No solutions found."
+                  | c == 1    = "This is the only solution."
+                  | otherwise = many
+            where found | c == 0    = ""
+                        | c == 1    = "Found one solution. "
+                        | otherwise = many ++ " "
+                  many = "Found " ++ show c ++ " different solutions."
 
           sh i c = (ok, showSMTResult "Unsatisfiable"
                                       "Unknown"
