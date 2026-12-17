@@ -58,6 +58,9 @@
   * cvc5 now uses `--arrays-exp` for constant arrays. Include this flag if you
     override `SBV_CVC5_OPTIONS`.
 
+  * SBV now uses the standard SMT-LIB 2 names `str.to_int` (instead of
+    `str.to.int`) and `str.from_int` (instead of `int.to.str`).
+
   * Z3 and cvc5 solve more linear `SRational` problems in `sat` and `prove`.
     Z3 also handles rounding better. SBV uses the rational root theorem for
     equalities such as `x*x .== 2`. Nonlinear inequalities can still time out.
