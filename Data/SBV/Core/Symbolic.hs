@@ -844,7 +844,7 @@ data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> 
                              , queryObjectives          :: [Objective (SV, SV)] -- ^ Goals registered with this solver. Some queries, such as safe, ignore declared goals.
                              , queryDeclAssertions      :: [(Int, [Text])]   -- ^ Assertions that came with declarations and definitions made in an assertion frame, with the
                                                                              -- depth of that frame. These need to be put back when the frame is popped, since what they are about survives.
-                             , queryDefinitionsSent     :: !Int              -- ^ How many of the constraints in 'progDefinitions' we have accounted for.
+                             , queryDefinitionsSent     :: !Int              -- ^ How many of the constraints in @progDefinitions@ we have accounted for.
                              }
 
 -- | Computations which support query operations.
@@ -1460,8 +1460,8 @@ data UICodeKind = UINone Bool     -- no code. If bool is true, then curried.
                 | UICgC  [String] -- Code-gen, currently only C
 
 -- | A newtype wrapper for uninterpreted function names. We distinguish between user names and those of constructors
-data UIName = UIGiven    String -- ^ Full name, given by the user. Cannot start with 'sbvPrefix'.
-            | UIInternal String -- ^ Full name, of something SBV itself defines. Must start with 'sbvPrefix'.
+data UIName = UIGiven    String -- ^ Full name, given by the user. Cannot start with @sbvPrefix@.
+            | UIInternal String -- ^ Full name, of something SBV itself defines. Must start with @sbvPrefix@.
             | UIADT      ADTOp  -- ^ The name of an ADT operation based on the constructor
 
 -- | Uninterpreted constants and functions. An uninterpreted constant is

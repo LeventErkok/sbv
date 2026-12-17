@@ -60,7 +60,7 @@ import Data.SBV.Control
 import System.FilePath      ((</>), (<.>), takeDirectory, takeBaseName)
 import System.FilePath.Glob (glob)
 
-import Data.List       (isInfixOf, isSuffixOf)
+import Data.List       (isInfixOf, isSuffixOf, stripPrefix)
 
 import System.Exit
 import System.Process
@@ -307,7 +307,8 @@ mkCompileTest file = goldenVsStringDiff nm diffCmd (testDir </> nm <.> "stderr")
 
         diffCmd ref new = ["diff", "-u", ref, new]
 
-        packages = [ "QuickCheck"
+        packages = [ "base"
+                   , "QuickCheck"
                    , "array"
                    , "containers"
                    , "deepseq"
@@ -322,21 +323,22 @@ mkCompileTest file = goldenVsStringDiff nm diffCmd (testDir </> nm <.> "stderr")
                    , "uniplate"
                    ]
 
-        args td  =  "-XHaskell2010 -fforce-recomp -tmpdir " ++ td ++ " -outputdir " ++ td
-                 ++ concat [" -package " ++ pkg | pkg <- packages]
-
         compile path = withSystemTempDirectory "SBVTempDir" $ \tmpDir -> do
-           -- Use the inplace package DB from dist-newstyle so we pick up
-           -- the locally-built sbv (built by cabal test) without needing
-           -- a separate 'cabal install --lib' step.
+           -- The default GHC environment can select an older installed SBV.
+           -- Use Cabal's store for dependencies and its project DB for SBV.
            projRoot <- getCurrentDirectory
-           let cabalFile = projRoot </> "sbv.cabal"
-           ver <- extractVersion <$> readFile cabalFile
-           sbvDBs <- glob (projRoot </> "dist-newstyle/build/*/ghc-*/sbv-" ++ ver ++ "/package.conf.inplace")
-           let pkgDbArgs = case sbvDBs of
-                             (db:_) -> ["-package-db", db]
-                             []     -> []
-           (exitCode, sOut, sErr) <- readProcessInDir testDir "ghc" (pkgDbArgs ++ words (args tmpDir) ++ [path]) ""
+           ver <- extractVersion <$> readFile (projRoot </> "sbv.cabal")
+           info <- lines <$> readProcess "cabal" ["path", "--compiler-info"] ""
+           let field key = case [v | l <- info, Just v <- [stripPrefix (key ++ ": ") l]] of
+                             [v] -> v
+                             _   -> error $ "mkCompileTest: Missing " ++ key ++ " in cabal path"
+               args = [ "-package-env", "-", "-hide-all-packages"
+                      , "-package-db", field "compiler-store-path" </> "package.db"
+                      , "-package-db", projRoot </> "dist-newstyle" </> "packagedb" </> field "compiler-id"
+                      , "-package-id", "sbv-" ++ ver ++ "-inplace"
+                      , "-XHaskell2010", "-fforce-recomp", "-tmpdir", tmpDir, "-outputdir", tmpDir
+                      ] ++ concatMap (\pkg -> ["-package", pkg]) packages ++ [path]
+           (exitCode, sOut, sErr) <- readProcessInDir testDir (field "compiler-path") args ""
            -- If the source uses -ddump-splices, include stdout (where GHC dumps splices)
            -- Filter to only keep "Splicing expression" blocks, stripping temp paths and preamble
            src <- readFile (testDir </> path)

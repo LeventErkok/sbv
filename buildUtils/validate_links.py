@@ -25,7 +25,7 @@ def extract_links_from_file(filepath):
         # Pattern to match HTTP/HTTPS URLs
         url_patterns = [
             r'\[([^\]]*)\]\((https?://[^\)]+)\)',  # Markdown links
-            r'<(https?://[^>]+)>',  # URLs in angle brackets
+            r'<(https?://[^\s>]+)(?:\s+[^>]*)?>',  # Angle brackets with an optional Haddock label
             r'https?://[^\s\)\]\>\'"`]+',  # Plain URLs
         ]
 
@@ -51,9 +51,8 @@ def extract_links_from_file(filepath):
                         # For plain URLs
                         url = match.group(0)
                         text = url
-
-                    # Clean up the URL (remove trailing punctuation and quotes)
-                    url = url.rstrip('.,;:!?)\'"`')
+                        # Only bare URLs can include trailing sentence punctuation.
+                        url = url.rstrip('.,;:!?)\'"`')
                     links.append((url, text, line_num, match.start()))
 
         return links
