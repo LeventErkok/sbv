@@ -2034,7 +2034,7 @@ isGuardedRecursive barFuncNms LambdaInfo{liAssignments, liOutput, liConsts} = al
     isGuarded sv = maybe True (all (== Guarded) . Set.toList) (Map.lookup sv uses)
 
 -- | Generate candidate measures based on parameter kinds.
--- For list args, we use @length@. For integer args, we use @abs@. For recursive ADTs, we use @sbv.dt.size@.
+-- For lists and strings, including tuple fields, we use @length@. For integer args, we use @abs@. For recursive ADTs, we use @sbv.dt.size@.
 -- ADT size measures are tried first (most likely to succeed for structural recursion).
 -- If there are multiple scalar candidates, we also try their sum.
 -- For two or more scalar candidates, we also try lexicographic (tuple) measures
@@ -2049,20 +2049,16 @@ guessMeasures params = map (\(d, f, mi) -> (d, MeasureEval f, mi)) (adtSingles +
     -- ADT size measures are most likely to succeed for ADT-recursive functions, so try them first
     (adtSingles, otherSingles) = partition (\(_, _, mi) -> isJust mi) singles
 
+    lengthCandidate :: String -> Kind -> ([SVal] -> SVal) -> (String, [SVal] -> SInteger, Maybe Int)
+    lengthCandidate arg elemK getSeq = ("length " ++ arg, measure, Nothing)
+      where measure svs = SBV $ SVal KUnbounded $ Right $ cache $ \st -> do
+                            s <- sbvToSV st (SBV (getSeq svs))
+                            newExpr st KUnbounded (SBVApp (SeqOp (SeqLen elemK)) [s])
+
     mkCandidates :: (Int, (Quantifier, SV)) -> [(String, [SVal] -> SInteger, Maybe Int)]
     mkCandidates (i, (_, sv)) = case kindOf sv of
-      KList elemK -> [("length arg" ++ show (i+1), \svs ->
-                       let listSVal = svs !! i
-                       in SBV $ SVal KUnbounded $ Right $ cache $ \st -> do
-                            s <- sbvToSV st (SBV listSVal)
-                            newExpr st KUnbounded (SBVApp (SeqOp (SeqLen elemK)) [s]), Nothing)]
-
-      -- Strings are sequences of characters in SMTLib
-      KString      -> [("length arg" ++ show (i+1), \svs ->
-                       let strSVal = svs !! i
-                       in SBV $ SVal KUnbounded $ Right $ cache $ \st -> do
-                            s <- sbvToSV st (SBV strSVal)
-                            newExpr st KUnbounded (SBVApp (SeqOp (SeqLen KChar)) [s]), Nothing)]
+      KList elemK -> [lengthCandidate ("arg" ++ show (i+1)) elemK (!! i)]
+      KString     -> [lengthCandidate ("arg" ++ show (i+1)) KChar (!! i)]
 
       -- Unbounded integers: try abs and smax 0 as measures
       KUnbounded       -> [ ("abs arg"     ++ show (i+1), \svs ->      abs (SBV (svs !! i)), Nothing)
@@ -2088,18 +2084,14 @@ guessMeasures params = map (\(d, f, mi) -> (d, MeasureEval f, mi)) (adtSingles +
 
     mkTupleComponent :: Int -> Int -> (Int, Kind) -> [(String, [SVal] -> SInteger, Maybe Int)]
     mkTupleComponent argIdx nFields (compIdx, compKind) = case compKind of
-      KList elemK -> [("length arg" ++ show (argIdx+1) ++ "._" ++ show compIdx, \svs ->
-                       let comp = SBV $ SVal compKind $ Right $ cache $ \st -> do
-                                    tupSV <- sbvToSV st (SBV (svs !! argIdx))
-                                    newExpr st compKind (SBVApp (TupleAccess compIdx nFields) [tupSV])
-                       in SBV $ SVal KUnbounded $ Right $ cache $ \st -> do
-                            s <- sbvToSV st comp
-                            newExpr st KUnbounded (SBVApp (SeqOp (SeqLen elemK)) [s]), Nothing)]
-      KUnbounded  -> [("abs arg" ++ show (argIdx+1) ++ "._" ++ show compIdx, \svs ->
-                       abs $ SBV $ SVal KUnbounded $ Right $ cache $ \st -> do
-                         tupSV <- sbvToSV st (SBV (svs !! argIdx))
-                         newExpr st KUnbounded (SBVApp (TupleAccess compIdx nFields) [tupSV]), Nothing)]
+      KList elemK -> [lengthCandidate field elemK project]
+      KString     -> [lengthCandidate field KChar project]
+      KUnbounded  -> [("abs " ++ field, abs . SBV . project, Nothing)]
       _           -> []
+      where field = "arg" ++ show (argIdx+1) ++ "._" ++ show compIdx
+            project svs = SVal compKind $ Right $ cache $ \st -> do
+                            tupSV <- sbvToSV st (SBV (svs !! argIdx))
+                            newExpr st compKind (SBVApp (TupleAccess compIdx nFields) [tupSV])
 
     summed | length singles > 1 = [( intercalate " + " [d | (d, _, _) <- singles]
                                    , \svs -> sum [f svs | (_, f, _) <- singles]

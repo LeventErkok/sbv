@@ -759,7 +759,7 @@ instance (SymVal env, SymVal a, SymVal b) => SFoldL (Closure (SBV env) (SBV b ->
     where sbvFoldl = sbvHOFunction "closureFoldl" closureFun
                    $ \envxs -> [sCase| envxs of
                                   (_,    e, [])    -> e
-                                  (cEnv, e, h : t) -> sbvFoldl (tuple (cEnv, closureFun closureEnv e h, t))
+                                  (cEnv, e, h : t) -> sbvFoldl (tuple (cEnv, closureFun cEnv e h, t))
                                |]
 
 -- | A class of right foldable functions. In SBV, we make a distinction between closures and regular functions, and
@@ -811,7 +811,7 @@ instance (SymVal env, SymVal a, SymVal b) => SFoldR (Closure (SBV env) (SBV a ->
     where sbvFoldr = sbvHOFunction "closureFoldr" closureFun
                    $ \envxs -> [sCase| envxs of
                                   (_,    e, [])    -> e
-                                  (cEnv, e, h : t) -> closureFun closureEnv h (sbvFoldr (tuple (cEnv, e, t)))
+                                  (cEnv, e, h : t) -> closureFun cEnv h (sbvFoldr (tuple (cEnv, e, t)))
                                |]
 
 -- | @`zip` xs ys@ zips the lists to give a list of pairs. The length of the final list is

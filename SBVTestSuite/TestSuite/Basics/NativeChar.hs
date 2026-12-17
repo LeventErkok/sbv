@@ -137,9 +137,44 @@ tests = testGroup "Basics.NativeChar"
       setLogic Logic_ALL
       c <- sChar_
       pure $ c .== literal 'a'
+  , testGroup "string measures" stringMeasures
   , testGroup "cvc5" cvc5Tests
   , testGroup "keys" keyTests
   ]
+
+-- Keep the input symbolic so the folds generate recursive SMT definitions.
+stringMeasures :: [TestTree]
+stringMeasures =
+  [ testCase "foldr" $ onString "12" $ \s -> L.foldr digit 0 s .== (21 :: SInteger)
+  , testCase "foldl" $ onString "12" $ \s -> L.foldl (flip digit) 0 s .== (12 :: SInteger)
+  , testCase "foldr with two environments" $ twoEnvs $ \target -> L.foldr (Closure target found) sFalse
+  , testCase "foldl with two environments" $ twoEnvs $ \target -> L.foldl (Closure target (flip . found)) sFalse
+  , testCase "all" $ onString "1a" $ sNot . L.all C.isDigit
+  , testCase "any" $ onString "a1" $ L.any C.isDigit
+  , testCase "empty string" $ onString "" $ \s -> L.all C.isDigit s .&& sNot (L.any C.isDigit s)
+  , testCase "whole strings on cvc5" $ check cvc5 Unsat $ do
+      s <- sString_
+      constrain $ s .== "ab"
+      pure $ count (T.tuple (sTrue, s)) ./= 2
+  , testCase "unchanged string" $
+      expectSBVError ["Cannot determine a termination measure", "length arg1._2"] $
+        status z3 $ stuck <$> free_
+  ]
+ where
+  onString input f = check z3 Unsat $ do
+    s <- sString_
+    constrain $ s .== input
+    pure $ sNot (f s)
+  digit :: SChar -> SInteger -> SInteger
+  digit c n = 10 * n + C.ord c - C.ord (literal '0')
+  twoEnvs member = onString "a2" $ \s -> member (literal '2') s .&& sNot (member (literal 'z') s)
+  found :: SChar -> SChar -> SBool -> SBool
+  found target c acc = c .== target .|| acc
+  count :: STuple Bool String -> SInteger
+  count = smtFunction "count" $ \p ->
+    let s = T.snd p in ite (L.null s) 0 (1 + count (T.tuple (T.fst p, L.tail s)))
+  stuck :: STuple Bool String -> SBool
+  stuck = smtFunction "stuck" $ \p -> ite (L.null (T.snd p)) (T.fst p) (stuck p)
 
 nativeSMT :: Assertion
 nativeSMT = do
@@ -224,6 +259,7 @@ cvc5Tests =
                      , ("reverse", \s -> L.reverse s .== "A")
                      , ("map", \s -> L.map C.toUpperL1 s .== "A")
                      , ("filter", \s -> L.filter C.isDigit s .== "1")
+                     , ("foldl", \s -> L.foldl (\(n :: SInteger) (c :: SChar) -> n + C.ord c) 0 s .== (1 :: SInteger))
                      , ("foldr", \s -> L.foldr (\(c :: SChar) (n :: SInteger) -> C.ord c + n) 0 s .== (1 :: SInteger))
                      , ("all", L.all C.isDigit)
                      , ("any", L.any C.isDigit)
