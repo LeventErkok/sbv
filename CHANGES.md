@@ -85,6 +85,9 @@
   * Fix conflicting definitions when `foldl` or `foldr` uses the same
     function with different closure environments.
 
+  * `getFunction` and model extraction now decode large function tables
+    that Z3 splits across nested `let` bindings.
+
   * Z3 and cvc5 solve more linear `SRational` problems in `sat` and `prove`.
     Z3 also handles rounding better. SBV uses the rational root theorem for
     equalities such as `x*x .== 2`. Nonlinear inequalities can still time out.

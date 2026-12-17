@@ -26,6 +26,8 @@ import Data.List   (isPrefixOf, nubBy, intercalate)
 import Data.Maybe  (fromMaybe, listToMaybe)
 import Data.Word   (Word32, Word64)
 
+import qualified Data.Map.Strict as Map
+
 import Control.Monad (foldM)
 
 import Numeric    (readInt, readSigned, readDec, readHex, fromRat)
@@ -514,7 +516,32 @@ parseStoreAssociations e                                           = Right <$> (
           vals (EApp [EApp [ECon "as", ECon "const", EApp (ECon "Array" : _)], defVal]) = pure [Right defVal]
           vals (EApp (ECon "store" : prev : argsVal)) | length argsVal >= 2             = do rest <- vals prev
                                                                                              pure $ Left (init argsVal, last argsVal) : rest
+          vals term@(EApp (ECon "let" : _))                                             = resolveTableLets term >>= vals
           vals _                                                                        = Nothing
+
+-- Z3 splits large store chains across nested lets. SMT-LIB bindings in
+-- one group are simultaneous, so every right-hand side sees the outer
+-- environment. Return the shared value directly at each use.
+resolveTableLets :: SExpr -> Maybe SExpr
+resolveTableLets = go Map.empty
+  where go env (EApp [ECon "let", EApp bindings, body]) = do
+          pairs <- mapM (binding env) bindings
+          let locals = Map.fromList pairs
+          if null pairs || Map.size locals /= length pairs
+             then Nothing
+             else go (Map.union locals env) body
+        -- A quoted symbol such as |"x"| must not replace the string "x".
+        go _   e@(ECon ('"':_)) = Just e
+        go env e@(ECon name)    = Just $ Map.findWithDefault e (unBar name) env
+        -- Only substitute in term arguments. Leave sorts and indexed
+        -- identifiers alone and decline terms with other binders.
+        go _ (EApp (ECon op : _)) | op `elem` ["let", "lambda", "forall", "exists", "match"] = Nothing
+        go _ e@(EApp (ECon op : _)) | op `elem` ["as", "_"] = Just e
+        go env (EApp (op : args)) = EApp . (op :) <$> mapM (go env) args
+        go _ e = Just e
+
+        binding env (EApp [ECon name, rhs]) = (,) (unBar name) <$> go env rhs
+        binding _ _ = Nothing
 
 -- | Turn a sequence of left-right chain assignments (condition + free) into a single chain
 -- NB. We make sure the results here are unique, i.e., there's only one assignment to each unique entry

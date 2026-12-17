@@ -64,7 +64,7 @@ module Data.SBV.Internals (
   , sendStringToSolver, sendRequestToSolver, retrieveResponseFromSolver
 
   -- * Parsing and formatting solver responses
-  , SExpr(..), parseSExpr, formatFunctionResponse
+  , SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
 
   -- * Defining new metrics
   , addSValOptGoal
@@ -105,7 +105,7 @@ import Data.SBV.Utils.Numeric
 
 import Data.SBV.Utils.TDiff
 import Data.SBV.Utils.PrettyNum
-import Data.SBV.Utils.SExpr (SExpr(..), parseSExpr, formatFunctionResponse)
+import Data.SBV.Utils.SExpr (SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse)
 
 import GHC.TypeLits
 

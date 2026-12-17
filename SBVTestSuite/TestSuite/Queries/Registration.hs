@@ -19,7 +19,7 @@
 
 module TestSuite.Queries.Registration (tests) where
 
-import Control.Monad (when)
+import Control.Monad (forM_, when)
 import Control.Monad.Reader (ReaderT(..), runReaderT)
 import qualified Control.Exception as C
 import Data.List (isInfixOf, isPrefixOf)
@@ -29,7 +29,7 @@ import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
 import Data.SBV.Control
-import Data.SBV.Internals (QueryT(..), SMTModel(..), SExpr(..), parseSExpr, formatFunctionResponse)
+import Data.SBV.Internals (QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse)
 import Utils.SBVTestFramework
 
 -- | A rational field must be declared before the containing datatype.
@@ -89,7 +89,58 @@ tests = testGroup "Queries.Registration"
         checkSat
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
+  , tableTests
   , fallbackTests
+  ]
+
+-- Z3 can share parts of a large table with nested let bindings. Check
+-- the actual interpretation, including any key covered by the default.
+tableTests :: TestTree
+tableTests = testGroup "function tables"
+  [ testCase "character keys and results" $ do
+      let f = uninterpret "charFun" :: SChar -> SChar
+          keys = ['\0', '"', '\\', '\xff', '\x100', '\xd800', '\xffff', '\x10000', '\x2ffff']
+          points = zip keys (reverse keys)
+      (result, model) <- runSMT $ do
+        forM_ points $ \(x, y) -> constrain $ f (literal x) .== literal y
+        query $ ensureSat >> ((,) <$> getFunction f <*> getModel)
+      case result of
+        Right (rows, def) -> forM_ points $ \(x, y) -> fromMaybe def (lookup x rows) == y @? show result
+        Left{}            -> assertFailure $ show result
+      case modelUIFuns model of
+        [("charFun", (_, _, Right (rows, def)))] -> do
+          let table = [(map (fromCV @Char) xs, fromCV @Char v) | (xs, v) <- rows]
+          forM_ points $ \(x, y) -> fromMaybe (fromCV @Char def) (lookup [x] table) == y @? show table
+        other -> assertFailure $ show other
+  , testCase "two arguments" $ do
+      let f = uninterpret "binaryTable" :: SInteger -> SInteger -> SInteger
+          points = [((i, -i), i * i) | i <- [1..32]]
+      result <- runSMT $ do
+        forM_ points $ \((x, y), z) -> constrain $ f (literal x) (literal y) .== literal z
+        query $ ensureSat >> getFunction f
+      case result of
+        Right (rows, def) -> forM_ points $ \(k, v) -> fromMaybe def (lookup k rows) == v @? show result
+        Left{}            -> assertFailure $ show result
+  , testCase "parallel bindings, shadowing and repeated keys" $ do
+      let expr = "(let ((x 1) (a ((as const (Array Int Int)) 0)))\
+                 \  (let ((x 2) (|saved| x) (a (store a x 3)))\
+                 \    (store (store a x 4) saved 5)))"
+      case parseSExpr expr of
+        Left err -> assertFailure err
+        Right e -> case parseSExprFunction e of
+          Just (Right ([([ENum (1, _, _)], ENum (5, _, _)), ([ENum (2, _, _)], ENum (4, _, _))], ENum (0, _, _))) -> pure ()
+          other -> assertFailure $ show other
+  , testCase "quoted symbol and string literal" $ do
+      let expr = "(let ((|\"x\"| \"y\")) (store ((as const (Array String String)) |\"x\"|) \"x\" \"z\"))"
+      case parseSExpr expr of
+        Left err -> assertFailure err
+        Right e -> case parseSExprFunction e of
+          Just (Right ([([ECon "\"x\""], ECon "\"z\"")], ECon "\"y\"")) -> pure ()
+          other -> assertFailure $ show other
+  , testCase "unsupported let-wrapped lambda stays raw" $
+      case parseSExpr "(let ((x 1)) (lambda ((x Int)) (+ x 1)))" of
+        Right e | Nothing <- parseSExprFunction e -> pure ()
+        other -> assertFailure $ show other
   ]
 
 -- | Discovery must support sorts without concrete defaults and preserve the
