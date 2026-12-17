@@ -911,13 +911,14 @@ instance NFData ResultInp where
 data ProgInfo = ProgInfo { hasQuants         :: !Bool
                          , progSpecialRels   :: ![SpecialRelOp]
                          , progTransClosures :: ![(String, String)]
+                         , progArrayChecks   :: !(Either Kind KindSet) -- ^ First unsupported type, or concrete types already checked.
                          , progValidity      :: !(Map.Map Kind ([Kind], [Kind])) -- ^ Recursive ADT predicates, see 'validityInstances'.
                          , progDefinitions   :: ![SV]     -- ^ Constraints that define values, see 'definingConstraint'. In the order they were made.
                          }
                          deriving G.Data
 
 instance NFData ProgInfo where
-   rnf (ProgInfo a b c d e) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e
+   rnf (ProgInfo a b c d e f) = rnf a `seq` rnf b `seq` rnf c `seq` rnf d `seq` rnf e `seq` rnf f
 
 deriving instance G.Data CallStack
 deriving instance G.Data SrcLoc
@@ -1641,12 +1642,24 @@ registerKind st k = do
    -- instance, including those first used in a lambda or a later query.
    unless (null env || Map.null preds) $
       R.modifyIORef' (rProgInfo (getRootState st)) $ \p -> p {progValidity = Map.union (progValidity p) preds}
-   registerKindIn env st k
+   registerKindIn env st k k
+
+-- Check each concrete root once, only if registration encounters an array.
+-- rUsedKinds also includes phantom arguments and only keeps one instance
+-- per ADT name, so it cannot tell us which roots have already been checked.
+-- Defer any error to SMT emission to preserve concrete evaluation and C generation.
+checkArrayIndices :: Kind -> ProgInfo -> ProgInfo
+checkArrayIndices root p
+  | Right checked <- progArrayChecks p, root `Set.notMember` checked
+  = p {progArrayChecks = if containsRestrictedIndexArray root
+                         then Left root
+                         else Right $! Set.insert root checked}
+  | True = p
 
 -- | Retain the enclosing declarations while registering fields containing ADT references.
-registerKindIn :: [Kind] -> State -> Kind -> IO ()
-registerKindIn env st k
-  | KADT sortName _ _ <- k, isReserved sortName
+registerKindIn :: [Kind] -> State -> Kind -> Kind -> IO ()
+registerKindIn env st root k
+  | KADT sortName _ _ <- k, isReserved sortName || sortName == "Unicode"
   = error $ "SBV: " ++ show sortName ++ " is a reserved sort; please use a different name."
   | True
   = do -- Adding a kind to the incState is tricky; we only need to add it
@@ -1712,8 +1725,9 @@ registerKindIn env st k
            | True
            -> register ek
          KTuple    eks   -> mapM_ register eks
-         KArray    k1 k2 -> mapM_ register [k1, k2]
-  where register = registerKindIn env st
+         KArray    k1 k2 -> do R.modifyIORef' (rProgInfo rootState) (checkArrayIndices root)
+                               mapM_ register [k1, k2]
+  where register = registerKindIn env st root
 
 -- | Register a new label with the system, making sure they are unique and have no '|'s in them
 registerLabel :: String -> State -> String -> IO ()
@@ -2020,6 +2034,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      progInfo           <- newIORef ProgInfo { hasQuants         = False
                                              , progSpecialRels   = []
                                              , progTransClosures = []
+                                             , progArrayChecks   = Right Set.empty
                                              , progValidity      = Map.empty
                                              , progDefinitions   = []
                                              }
@@ -2424,6 +2439,7 @@ data SolverCapabilities = SolverCapabilities {
        , supportsApproxReals     :: Bool           -- ^ Supports printing of approximations of reals?
        , supportsDeltaSat        :: Maybe String   -- ^ Supports delta-satisfiability? (With given precision query)
        , supportsIEEE754         :: Bool           -- ^ Supports floating point numbers?
+       , supportsChars           :: Bool           -- ^ Supports the Unicode sort and character literals?
        , supportsSets            :: Bool           -- ^ Supports set operations?
        , supportsOptimization    :: Bool           -- ^ Supports optimization routines?
        , supportsPseudoBooleans  :: Bool           -- ^ Supports pseudo-boolean operations?

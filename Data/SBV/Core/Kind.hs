@@ -36,7 +36,7 @@ module Data.SBV.Core.Kind (
         , showBaseKind, needsFlattening
         , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
         , byName, recursiveADTs, validityInstances, needsValidityIn
-        , needsValidity, containsCharOrRational, containsArrayOrSet
+        , needsValidity, containsCharOrRational, containsArrayOrSet, containsRestrictedIndexArray
         , substituteADTVars
         , kRoundingMode
         ) where
@@ -464,11 +464,13 @@ intOfProxy p
 -- | What can make a field match a query? A match in the definition itself,
 -- a stored parameter, or a parameter used as the element of a set. The last
 -- case matters because sets of floats need restrictions, while floats do not.
-data Match = Found | Stored String | SetOf String deriving (Eq, Ord)
+-- InIndex records that a path to the match crosses an array index.
+-- Mark a path at most once so recursive declarations still converge.
+data Match = Found | Stored String | SetOf String | InIndex Match deriving (Eq, Ord)
 
 -- Value restrictions on an array apply to the result of a read. Comparisons
 -- and the checks for set complements also have to consider the index type.
-data ArrayFields = ValuesOnly | KeysAndValues
+data ArrayFields = ValuesOnly | KeysAndValues | InsideIndex
 
 -- | Search the fields that can actually occur in a value. Compute the least
 -- fixed point on the finite declaration templates, without expanding recursive
@@ -479,8 +481,14 @@ data ArrayFields = ValuesOnly | KeysAndValues
 -- the parameter never gets stored. Adding a field of type @a@ would make it
 -- stored, including in every other type that passes a parameter to Loop.
 anyStored :: ArrayFields -> [Kind] -> (Kind -> Bool) -> Kind -> Bool
-anyStored arrays env matches k = Found `Set.member` fields summaries k
-  where defs = adtDefinitions k ++ env
+anyStored arrays env matches k = target `Set.member` fields summaries k
+  where target = case arrays of
+                   InsideIndex -> InIndex Found
+                   _           -> Found
+        mark m@InIndex{} = m
+        mark m           = InIndex m
+
+        defs = adtDefinitions k ++ env
         schemas = Map.fromList [(n, concatMap snd cs) | KADT n _ cs <- defs]
         summaries = settle (Set.empty <$ schemas)
         settle old | old == new = old
@@ -493,9 +501,10 @@ anyStored arrays env matches k = Found `Set.member` fields summaries k
               KVar v         -> Set.singleton (Stored v)
               KApp n args    -> fields table (resolveADT defs n args)
               KADT n ps _    -> Set.unions [instantiate m | m <- Set.toList (table Map.! n)]
-                where instantiate Found      = Set.singleton Found
-                      instantiate (Stored v) = fields table (arg v)
-                      instantiate (SetOf v)  = fields table (KSet (arg v))
+                where instantiate Found       = Set.singleton Found
+                      instantiate (Stored v)  = fields table (arg v)
+                      instantiate (SetOf v)   = fields table (KSet (arg v))
+                      instantiate (InIndex m) = Set.map mark (instantiate m)
                       arg v = case lookup v ps of
                                 Just a  -> a
                                 Nothing -> error $ "Data.SBV: Unbound type parameter " ++ v ++ " in " ++ n
@@ -506,6 +515,7 @@ anyStored arrays env matches k = Found `Set.member` fields summaries k
               KArray i a     -> case arrays of
                                   ValuesOnly    -> fields table a
                                   KeysAndValues -> fields table i `Set.union` fields table a
+                                  InsideIndex   -> Set.map mark (fields table i) `Set.union` fields table a
               _              -> Set.empty
 
 -- | Does the solver admit values outside the domain of this type?
@@ -514,9 +524,18 @@ needsValidity = needsValidityIn []
 
 -- | A field may only have a reference to its declaration, in the enclosing scope.
 needsValidityIn :: [Kind] -> Kind -> Bool
-needsValidityIn env = anyStored ValuesOnly env restricted
-  where restricted (KSet e) = isSomeKindOfFloat e
-        restricted k        = k == KChar || k == KRational
+needsValidityIn env = anyStored ValuesOnly env (\k -> k == KChar || restricted k)
+
+restricted :: Kind -> Bool
+restricted (KSet e) = isSomeKindOfFloat e
+restricted k        = k == KRational
+
+-- | A restriction matters for array identity only below an index. For
+-- example, @ArrayModel Integer Rational@ alone is fine, but it needs attention
+-- if it is itself used as an index. Track that distinction through stored
+-- parameters, including when a declaration uses a parameter as its key.
+containsRestrictedIndexArray :: Kind -> Bool
+containsRestrictedIndexArray = anyStored InsideIndex [] restricted
 
 -- | A kind where each ADT is given by its name and the types it is applied to, leaving its definition out. This
 -- is how we tell whether two ADT types are the same: A kind can have the definition, or only refer to it.

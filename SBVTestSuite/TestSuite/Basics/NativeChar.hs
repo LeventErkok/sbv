@@ -20,6 +20,7 @@ import qualified Data.Text as Text
 import Test.Tasty.HUnit (assertEqual)
 
 import Data.SBV.Control
+import Data.SBV.Internals (SolverCapabilities(supportsChars))
 import qualified Data.SBV.Char as C
 import qualified Data.SBV.List as L
 import qualified Data.SBV.Maybe as M
@@ -41,8 +42,9 @@ newtype Phantom a = Phantom Integer
 newtype Holder a = Holder a
 newtype ArrayField = ArrayField Restricted
 newtype RationalKey = RationalKey Rational
+data KeyTree a = KeyLeaf (ArrayModel a Bool) | KeyNode (KeyTree a) (KeyTree a)
 
-mkSymbolic [''Phantom, ''Holder, ''ArrayField, ''RationalKey]
+mkSymbolic [''Phantom, ''Holder, ''ArrayField, ''RationalKey, ''KeyTree]
 
 tests :: TestTree
 tests = testGroup "Basics.NativeChar"
@@ -78,6 +80,14 @@ tests = testGroup "Basics.NativeChar"
   , testCase "reserved Unicode" $ expectSBVError ["reserved", "Unicode"] $
       generateSMTBenchmarkSat (\(x :: SUnicode) y -> x ./= y) >>= evaluate . length
   , testCase "nearby sort" $ assertIsSat $ \(x :: SUnicodeText) y -> x ./= y
+  , testCase "character capability disabled on Z3" $ do
+      let backend = solver z3
+          cfg = z3{solver = backend{capabilities = (capabilities backend){supportsChars = False}}}
+      expectSBVError ["Z3", "does not support symbolic characters"] $ status cfg $ sChar_ >> pure sTrue
+  , testCase "explicit logic with character" $ check z3 Sat $ do
+      setLogic Logic_ALL
+      c <- sChar_
+      pure $ c .== literal 'a'
   , testGroup "cvc5" cvc5Tests
   , testGroup "keys" keyTests
   ]
@@ -113,6 +123,17 @@ cvc5Tests =
   , testCase "character signature" $ reject $ pure $ (uninterpret "f" :: SInteger -> SChar) 0 .== literal 'A'
   , testCase "late string" $ late (freshVar_ :: Query SString)
   , testCase "late character" $ expectCharRejection $ late (freshVar_ :: Query SChar)
+  , testCase "explicit string logic" $ check cvc5 Sat $ do
+      setLogic QF_S
+      s <- sString_
+      pure $ s .== "a"
+  , testCase "explicit logic cannot enable characters" $ reject $ do
+      setLogic Logic_ALL
+      b <- sBool_
+      pure $ L.singleton (ite b (literal 'a') (literal 'b')) .== "a"
+  , testCase "late string definition" $ checkLate $ smtFunction "firstSlice" (`L.listToListAt` 0)
+  , testCase "late character inside definition" $ expectCharRejection $
+      checkLate $ smtFunction "firstChar" (L.singleton . L.head)
   , testCase "construction" $ strings $ \s -> (s L.++ L.nil) .== "123" .&& s .< "124" .&& L.listEq s "123"
   , testCase "slices" $ strings $ \s ->
       let (a, b) = L.splitAt 1 s
@@ -149,6 +170,16 @@ cvc5Tests =
   late var = do
     r <- runSMTWith cvc5 $ query $ ensureSat >> var >> checkSat
     assertEqual "after late declaration" Sat r
+  checkLate :: (SString -> SString) -> Assertion
+  checkLate f = do
+    r <- runSMTWith cvc5 $ do
+      s <- sString_
+      constrain $ s .== "abc"
+      query $ do
+        ensureSat
+        constrain $ f s ./= "a"
+        checkSat
+    assertEqual "first character" Unsat r
 
 check :: SMTConfig -> CheckSatResult -> Symbolic SBool -> Assertion
 check cfg expected p = status cfg p >>= assertEqual "solver status" expected
@@ -182,6 +213,23 @@ keyTests =
   , testCase "phantom array parameter" $ check z3 Sat $ do
       x <- free_ @(Phantom Restricted)
       pure $ getPhantom_1 x .== 7
+  , testCase "registration without SMT emission" $ runSMT $ registerType (Proxy @Restricted)
+  , testCase "benchmark emission" $ expectIndexRejection "Rational" $
+      generateSMTBenchmarkSat (\(a :: SBV Restricted) -> readArray a 1) >>= evaluate . length
+  , testCase "recursive ADT with ordinary keys" $ check z3 Sat $ do
+      registerType (Proxy @(KeyTree Integer))
+      pure sTrue
+  , testCase "recursive ADT with restricted keys" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerType (Proxy @(KeyTree Rational))
+      query checkSat
+  , testCase "phantom then actual array" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerType (Proxy @(Phantom Restricted))
+      registerType (Proxy @Restricted)
+      query checkSat
+  , testCase "restricted key inside definition" $ expectIndexRejection "Rational" $ runSMT $ do
+      let table = listArray [(1, True)] False :: SBV Restricted
+      registerFunction $ smtFunction "lookupKey" (readArray table)
+      query checkSat
   , testCase "ordinary stored array" $ check z3 Sat $ do
       x <- free_ @(Holder Ordinary)
       pure $ readArray (getHolder_1 x) 1
@@ -211,7 +259,7 @@ keyTests =
   , testCase "quantifier binder" $ expectIndexRejection "Rational" $ runSMT $ do
       constrain $ \(Exists (a :: SBV Restricted)) -> readArray a 1
       query checkSat
-  , testCase "fixed array field" $ expectIndexRejection "Rational" $ runSMT $ do
+  , testCase "fixed array field" $ expectIndexRejection "ArrayField" $ runSMT $ do
       _ <- free_ @ArrayField
       query checkSat
   , testCase "ADT key with Rational field" $ expectIndexRejection "Rational" $ runSMT $ do

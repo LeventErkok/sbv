@@ -47,7 +47,7 @@ import Data.Proxy
 
 import qualified Data.Foldable      as F (toList, for_)
 import qualified Data.Map.Strict    as Map
-import qualified Data.Set           as Set  (empty, fromList, toAscList)
+import qualified Data.Set           as Set  (Set, empty, fromList, member, toAscList)
 import qualified Data.Sequence      as S
 import qualified Data.Text          as T
 
@@ -162,11 +162,29 @@ getSBVAssertions = do State{rAsserts} <- queryState
 io :: MonadIO m => IO a -> m a
 io = liftIO
 
+-- Check the sorts before sending the batch or starting any termination
+-- proofs. Sequence operations on whole strings can carry a KChar tag
+-- without registering a character sort.
+checkSMTKinds :: SMTConfig -> ProgInfo -> Set.Set Kind -> ()
+checkSMTKinds cfg info kinds
+  | Left k <- progArrayChecks info
+  = error $ unlines [ "*** Data.SBV: Unsupported array index in " ++ show k
+                    , "*** Array indices cannot contain Rational values or sets of floating-point values."
+                    ]
+  | not (supportsChars (capabilities backend)), KChar `Set.member` kinds
+  = error $ "*** Data.SBV: " ++ show (name backend) ++ " does not support symbolic characters in this configuration."
+  | True = ()
+  where backend = solver cfg
+
 -- | Sync-up the external solver with new context we have generated
 syncUpSolver :: (MonadIO m, MonadQuery m) => State -> ProgInfo -> IORef CnstMap -> IncState -> m ()
 syncUpSolver st progInfo rGlobalConsts is = do
         cfg <- getConfig
 
+        -- rNewKinds only lists sorts needing declarations. A built-in
+        -- character sort first seen in this query is only in rUsedKinds.
+        kinds <- io $ readIORef (rUsedKinds st)
+        let !_ = checkSMTKinds cfg progInfo kinds
         checks <- io $ readIORef (rNewMeasureChecks is)
         io $ verifyMeasureChecks cfg st checks
 
@@ -2056,7 +2074,8 @@ runProofOn rm context comments res@(Result progInfo ki _qcInfo _observables _cod
                                                , "*** Check calls to \"output\", they are typically not needed!"
                                                ]
 
-     in SMTProblem { smtLibPgm = toSMTLib config context progInfo ki isSat comments is consts tbls uis defns pgm cstrs o }
+     in checkSMTKinds config progInfo ki `seq`
+        SMTProblem { smtLibPgm = toSMTLib config context progInfo ki isSat comments is consts tbls uis defns pgm cstrs o }
 
 -- | Generalization of 'Data.SBV.Control.executeQuery'
 executeQuery :: forall m a. ExtractIO m => QueryContext -> QueryT m a -> SymbolicT m a
@@ -2092,10 +2111,6 @@ executeQuery queryContext originalQuery = do
                   res     <- liftIO $ extractSymbolicSimulationState st
                   setOpts <- liftIO $ reverse <$> readIORef (rSMTOptions st)
 
-                  -- Run any registered measure checks (termination/productivity verification)
-                  checks <- liftIO $ readIORef (rMeasureChecks st)
-                  liftIO $ verifyMeasureChecks cfg st checks
-
                   -- If there are values that might be infinite, we must make sure the constraints rule those cases out,
                   -- regardless of the goal: If we were to take the goal into account, the claim that a possibly infinite
                   -- list has non-negative length would go thru, even though it diverges in Haskell. So, in this case, we hold
@@ -2115,9 +2130,13 @@ executeQuery queryContext originalQuery = do
                                                         in (res{resOutputs = [neutral]}, goal)
                                    _                 -> (res, Nothing)
 
-                  let SMTProblem{smtLibPgm} = runProofOn rm queryContext [] res'
+                  -- Force the kind checks before checking termination of the definitions.
+                  let !(SMTProblem{smtLibPgm}) = runProofOn rm queryContext [] res'
                       cfg' = cfg { solverSetOptions = solverSetOptions cfg ++ setOpts }
                       pgm  = smtLibPgm cfg'
+
+                  checks <- liftIO $ readIORef (rMeasureChecks st)
+                  liftIO $ verifyMeasureChecks cfg st checks
 
                   liftIO $ writeIORef (runMode st) $ SMTMode qc IRun isSAT cfg
 

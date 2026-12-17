@@ -72,17 +72,23 @@ import Data.SBV.Internals (runSymbolic, Result, SBVRunMode(..), IStage(..), SBV(
 
 -- | A solver error, a timeout, and an unrelated SBV error all fail the test.
 expectSBVError :: [String] -> IO a -> Assertion
-expectSBVError fragments action = do
+expectSBVError = expectSBVErrorIn id
+
+expectSBVErrorIn :: (String -> String) -> [String] -> IO a -> Assertion
+expectSBVErrorIn messagePart fragments action = do
   result <- try (action >>= evaluate)
   case result of
-    Left (e :: C.ErrorCall) -> let msg = C.displayException e in all (`isInfixOf` msg) fragments @? msg
+    Left (e :: C.ErrorCall) -> let msg = C.displayException e
+                                   part = messagePart msg
+                               in all (`isInfixOf` part) fragments @? msg
     Right _                 -> assertFailure $ "Expected SBV diagnostic containing " ++ show fragments
 
 expectCharRejection :: IO a -> Assertion
 expectCharRejection = expectSBVError ["CVC5", "does not support symbolic characters"]
 
+-- Only the first line names the offending type. The explanation lists all restrictions.
 expectIndexRejection :: String -> IO a -> Assertion
-expectIndexRejection kind = expectSBVError ["Unsupported array index", kind]
+expectIndexRejection kind = expectSBVErrorIn (takeWhile (/= '\n')) ["Unsupported array index in ", kind]
 
 -- | Generic assertion. This is less safe than usual, but will do.
 assert :: AssertionPredicable t => t -> Assertion
