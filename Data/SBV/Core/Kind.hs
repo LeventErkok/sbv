@@ -36,7 +36,7 @@ module Data.SBV.Core.Kind (
         , showBaseKind, needsFlattening
         , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
         , byName, recursiveADTs, validityInstances, needsValidityIn
-        , needsValidity, containsCharOrRational, containsArrayOrSet, containsRestrictedIndexArray
+        , needsValidity, containsRational, containsArrayOrSet, containsRestrictedIndexArray
         , substituteADTVars
         , kRoundingMode
         ) where
@@ -277,7 +277,7 @@ smtType KFloat          = "(_ FloatingPoint  8 24)"
 smtType KDouble         = "(_ FloatingPoint 11 53)"
 smtType (KFP eb sb)     = "(_ FloatingPoint " <> showText eb <> " " <> showText sb <> ")"
 smtType KString         = "String"
-smtType KChar           = "String"
+smtType KChar           = "Unicode"
 smtType (KList k)       = "(Seq "   <> smtType k <> ")"
 smtType (KSet  k)       = "(Array " <> smtType k <> " Bool)"
 smtType (KApp s ks)     = kindParen $ T.unwords (T.pack s : map smtType          ks)
@@ -524,7 +524,7 @@ needsValidity = needsValidityIn []
 
 -- | A field may only have a reference to its declaration, in the enclosing scope.
 needsValidityIn :: [Kind] -> Kind -> Bool
-needsValidityIn env = anyStored ValuesOnly env (\k -> k == KChar || restricted k)
+needsValidityIn env = anyStored ValuesOnly env restricted
 
 restricted :: Kind -> Bool
 restricted (KSet e) = isSomeKindOfFloat e
@@ -637,9 +637,9 @@ validityInstances env k
         refs (KArray _ a) = refs a
         refs _            = []
 
--- | Set complements cannot include strings or reals outside these domains.
-containsCharOrRational :: Kind -> Bool
-containsCharOrRational = anyStored KeysAndValues [] (\k -> k == KChar || k == KRational)
+-- | Set complements cannot include irrational reals in a Rational field.
+containsRational :: Kind -> Bool
+containsRational = anyStored KeysAndValues [] (== KRational)
 
 -- | Arrays and sets can have different concrete representations of the same value.
 containsArrayOrSet :: Kind -> Bool

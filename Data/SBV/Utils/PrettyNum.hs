@@ -37,7 +37,7 @@ import Numeric (showIntAtBase, showHex, readInt, floatToDigits)
 import qualified Numeric as N (showHFloat)
 
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (smtType, showBaseKind, containsCharOrRational)
+import Data.SBV.Core.Kind (smtType, showBaseKind, containsRational)
 import Data.SBV.Core.Concrete (canonicalSetElements, setNonElements)
 
 import Data.SBV.Core.AlgReals    (algRealToSMTLib2)
@@ -403,7 +403,7 @@ cvToSMTLib x
   | hasSign x        , CInteger  w      <- cvVal x = if w == negate (2 ^ intSizeOf x)
                                                      then mkMinBound (intSizeOf x)
                                                      else negIf (w < 0) $ smtLibHex (intSizeOf x) (abs w)
-  | isChar x         , CChar c          <- cvVal x = "(_ char " <> smtLibHex 8 (fromIntegral (ord c)) <> ")"
+  | isChar x         , CChar c          <- cvVal x = "(_ Char " <> showText (ord c) <> ")"
   | isString x       , CString s        <- cvVal x = "\"" <> T.pack (stringToQFS s) <> "\""
   | isList x         , CList xs         <- cvVal x = smtLibSeq (kindOf x) xs
   | isSet x          , CSet s           <- cvVal x = smtLibSet (kindOf x) s
@@ -445,8 +445,8 @@ cvToSMTLib x
                               | noComplement -> error $ unlines [ ""
                                                                 , "*** Data.SBV: The universal set, or the complement of a set, is not available for the type " ++ show k
                                                                 , "***"
-                                                                , "*** The solver represents characters by strings and rationals by reals, and the complement"
-                                                                , "*** of a set would contain values that are not characters or rationals. See:"
+                                                                , "*** The solver represents rationals by reals, and the complement"
+                                                                , "*** of a set would also contain irrational values. See:"
                                                                 , "***"
                                                                 , "***     https://github.com/LeventErkok/sbv/issues/601"
                                                                 , "***"
@@ -458,7 +458,7 @@ cvToSMTLib x
                        KSet ek -> ek
                        _       -> error $ "SBV.cvToSMTLib: Impossible case (smtLibSet), received kind: " ++ show k
 
-                noComplement = containsCharOrRational ke
+                noComplement = containsRational ke
 
                 start def = "((as const " <> smtType k <> ") " <> def <> ")"
 

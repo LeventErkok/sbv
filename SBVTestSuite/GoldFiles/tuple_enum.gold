@@ -67,9 +67,8 @@
                                            ((mkSBVTuple3 (proj_1_SBVTuple3 T1)
                                                          (proj_2_SBVTuple3 T2)
                                                          (proj_3_SBVTuple3 T3))))))
-[GOOD] (declare-fun s24 () (SBVTuple2 (_ BitVec 8) (SBVTuple3 E String Int)))
-[GOOD] (assert (= 1 (str.len (proj_2_SBVTuple3 (proj_2_SBVTuple2 s24)))))
-[GOOD] (define-fun s25 () (SBVTuple2 (_ BitVec 8) (SBVTuple3 E String Int)) (mkSBVTuple2 #x05 (mkSBVTuple3 (as C E) (_ char #x41) 812)))
+[GOOD] (declare-fun s24 () (SBVTuple2 (_ BitVec 8) (SBVTuple3 E Unicode Int)))
+[GOOD] (define-fun s25 () (SBVTuple2 (_ BitVec 8) (SBVTuple3 E Unicode Int)) (mkSBVTuple2 #x05 (mkSBVTuple3 (as C E) (_ Char 65) 812)))
 [GOOD] (define-fun s26 () Bool (= s24 s25))
 [GOOD] (assert s26)
 [GOOD] (define-fun s27 () (Seq (SBVTuple2 E (Seq Bool))) (seq.++ (seq.unit (mkSBVTuple2 (as B E) (as seq.empty (Seq Bool)))) (seq.unit (mkSBVTuple2 (as A E) (seq.++ (seq.unit true) (seq.unit false)))) (seq.unit (mkSBVTuple2 (as C E) (seq.++ (seq.unit false) (seq.unit false) (seq.unit false) (seq.unit false) (seq.unit true) (seq.unit false))))))
@@ -87,7 +86,7 @@
                                               (seq.unit false)
                                               (seq.++ (seq.unit true) (seq.unit false))))))))
 [SEND] (get-value (s24))
-[RECV] ((s24 (mkSBVTuple2 #x05 (mkSBVTuple3 C "A" 812))))
+[RECV] ((s24 (mkSBVTuple2 #x05 (mkSBVTuple3 C (_ Char 65) 812))))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

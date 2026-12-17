@@ -18,12 +18,9 @@
            (Right (getRight_1 b))
        )))
 [GOOD] ; --- literal constants ---
-[GOOD] (define-fun s1 () (Either String String) ((as Left (Either String String)) (_ char #x41)))
+[GOOD] (define-fun s1 () (Either Unicode Unicode) ((as Left (Either Unicode Unicode)) (_ Char 65)))
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Either String String)) ; tracks user variable "x"
-[GOOD] (assert (and (=> (= s0 ((as Left (Either String String)) (getLeft_1 s0))) (= 1 (str.len (getLeft_1 s0))))
-                    (=> (= s0 ((as Right (Either String String)) (getRight_1 s0))) (= 1 (str.len (getRight_1 s0))))
-               ))
+[GOOD] (declare-fun s0 () (Either Unicode Unicode)) ; tracks user variable "x"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -36,7 +33,7 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (Left "B")))
+[RECV] ((s0 (Left (_ Char 66))))
 
 MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",Left 'B' :: Either Char Char)], modelUIFuns = [], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3

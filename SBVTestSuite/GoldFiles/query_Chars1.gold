@@ -12,14 +12,13 @@
 [GOOD] (define-fun s2 () Int 65)
 [GOOD] (define-fun s4 () Int 66)
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () String) ; tracks user variable "a"
-[GOOD] (assert (= 1 (str.len s0)))
+[GOOD] (declare-fun s0 () Unicode) ; tracks user variable "a"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s1 () Int (str.to_code s0))
+[GOOD] (define-fun s1 () Int (str.to_code (seq.unit s0)))
 [GOOD] (define-fun s3 () Bool (>= s1 s2))
 [GOOD] (define-fun s5 () Bool (< s1 s4))
 [GOOD] ; --- delayedEqualities ---
@@ -29,7 +28,7 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 "A"))
+[RECV] ((s0 (_ Char 65)))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

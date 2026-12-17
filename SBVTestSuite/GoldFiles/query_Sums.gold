@@ -20,8 +20,7 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s3 () Int 1)
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Either Int String)) ; tracks user variable "a"
-[GOOD] (assert (=> (= s0 ((as Right (Either Int String)) (getRight_1 s0))) (= 1 (str.len (getRight_1 s0)))))
+[GOOD] (declare-fun s0 () (Either Int Unicode)) ; tracks user variable "a"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

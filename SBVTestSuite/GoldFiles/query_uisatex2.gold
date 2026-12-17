@@ -27,12 +27,12 @@
 [GOOD] (define-fun s30 () Int 121)
 [GOOD] (define-fun s35 () Int 8)
 [GOOD] (define-fun s37 () (_ FloatingPoint  8 24) (_ +oo 8 24))
-[GOOD] (define-fun s39 () String (_ char #x63))
+[GOOD] (define-fun s39 () Unicode (_ Char 99))
 [GOOD] (define-fun s40 () String "hey")
 [GOOD] (define-fun s42 () (_ FloatingPoint  8 24) (fp #b0 #b10000101 #b00111000000000000000000))
 [GOOD] (define-fun s44 () String "tey")
 [GOOD] (define-fun s46 () (_ FloatingPoint  8 24) (fp #b0 #b10000101 #b01110000000000000000000))
-[GOOD] (define-fun s48 () String (_ char #x72))
+[GOOD] (define-fun s48 () Unicode (_ Char 114))
 [GOOD] (define-fun s49 () String "foo")
 [GOOD] (define-fun s51 () (_ FloatingPoint  8 24) (fp #b0 #b10000000 #b11000000000000000000000))
 [GOOD] (define-fun s53 () (Seq Int) (seq.++ (seq.unit 1) (seq.unit 2) (seq.unit 3)))
@@ -52,7 +52,7 @@
 [GOOD] (declare-fun q1 (Int) Int)
 [GOOD] (declare-fun q2 (Bool Int) Int)
 [GOOD] (declare-fun q3 ((_ FloatingPoint  8 24) Bool Int) (_ FloatingPoint  8 24))
-[GOOD] (declare-fun q4 (String String) (_ FloatingPoint  8 24))
+[GOOD] (declare-fun q4 (Unicode String) (_ FloatingPoint  8 24))
 [GOOD] (declare-fun q5 ((Seq Int) (Seq (_ FloatingPoint  8 24))) Int)
 [GOOD] (declare-fun q6 (Int) Bool)
 [GOOD] ; --- user defined functions ---
@@ -133,12 +133,12 @@
               8
               (_ +oo 8 24))))
 [SEND] (get-value (q4))
-[RECV] ((q4 (store (store ((as const (Array String String (_ FloatingPoint 8 24)))
+[RECV] ((q4 (store (store ((as const (Array Unicode String (_ FloatingPoint 8 24)))
                        (fp #b0 #x85 #b00111000000000000000000))
-                     "c"
+                     (_ Char 99)
                      "tey"
                      (fp #b0 #x85 #b01110000000000000000000))
-              "r"
+              (_ Char 114)
               "foo"
               (fp #b0 #x80 #b11000000000000000000000))))
 [SEND] (get-value (q5))

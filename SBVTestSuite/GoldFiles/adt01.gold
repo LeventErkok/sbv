@@ -61,11 +61,11 @@
            (AMaybe (getAMaybe_1 (Maybe (SBVTuple3 Real (_ FloatingPoint  8 24) (SBVTuple2 (Either Int (_ FloatingPoint  8 24)) (Seq Bool))))))
            (AEither (getAEither_1 (Either (SBVTuple2 (Maybe Int) Bool) (Seq Int))))
            (APair (getAPair_1 ADT) (getAPair_2 ADT))
-           (KChar (getKChar_1 String))
+           (KChar (getKChar_1 Unicode))
            (KRational (getKRational_1 Real))
            (KArray (getKArray_1 (Array Int Bool)))
        ))
-[GOOD] (define-fun-rec |sbv.valid.A3.ADT0.| ((|sbv.value| ADT)) Bool (and (ite (= |sbv.value| ((as APair ADT) (getAPair_1 |sbv.value|) (getAPair_2 |sbv.value|))) (and (|sbv.valid.A3.ADT0.| (getAPair_1 |sbv.value|)) (|sbv.valid.A3.ADT0.| (getAPair_2 |sbv.value|))) true) (ite (= |sbv.value| ((as KChar ADT) (getKChar_1 |sbv.value|))) (= 1 (str.len (getKChar_1 |sbv.value|))) true) (ite (= |sbv.value| ((as KRational ADT) (getKRational_1 |sbv.value|))) (or (is_int (getKRational_1 |sbv.value|)) (sbv.rat.isRational (getKRational_1 |sbv.value|))) true)))
+[GOOD] (define-fun-rec |sbv.valid.A3.ADT0.| ((|sbv.value| ADT)) Bool (and (ite (= |sbv.value| ((as APair ADT) (getAPair_1 |sbv.value|) (getAPair_2 |sbv.value|))) (and (|sbv.valid.A3.ADT0.| (getAPair_1 |sbv.value|)) (|sbv.valid.A3.ADT0.| (getAPair_2 |sbv.value|))) true) (ite (= |sbv.value| ((as KRational ADT) (getKRational_1 |sbv.value|))) (or (is_int (getKRational_1 |sbv.value|)) (sbv.rat.isRational (getKRational_1 |sbv.value|))) true)))
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () ADT ((as APair ADT) ((as AInt64 ADT) #x0000000000000004) ((as AMaybe ADT) ((as Just (Maybe (SBVTuple3 Real (_ FloatingPoint  8 24) (SBVTuple2 (Either Int (_ FloatingPoint  8 24)) (Seq Bool))))) (mkSBVTuple3 0.0 (fp #b0 #b10000010 #b10000000000000000000000) (mkSBVTuple2 ((as Left (Either Int (_ FloatingPoint  8 24))) 3) (seq.++ (seq.unit false) (seq.unit true))))))))
 [GOOD] ; --- top level inputs ---

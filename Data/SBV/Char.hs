@@ -105,10 +105,9 @@ ord c
 -- | Conversion from an integer to a character. Unspecified if the integer is not the code of a character: It
 -- is some character, which only depends on the integer.
 --
--- SBV declares a function to the solver for that case. So, @chr@ of a symbolic integer needs a logic that allows
--- uninterpreted functions, even if the integer is in range. This only matters if you pick the logic yourself
--- (@setLogic@) and the solver is strict about it: CVC5 rejects such a query under @QF_SLIA@. The logic SBV picks
--- by default is fine.
+-- SBV declares a function for out-of-range codes. If you select a logic
+-- explicitly, it must allow uninterpreted functions even when your
+-- constraints guarantee that the input is in range.
 --
 -- >>> prove $ \x -> 0 .<= x .&& x .< 256 .=> ord (chr x) .== x
 -- Q.E.D.
@@ -129,13 +128,10 @@ chr w
        fromCode = SBV $ SVal KChar $ Right $ cache $ \st -> do wsv <- sbvToSV st w
                                                                newExpr st KChar (SBVApp (StrOp StrFromCode) [wsv])
 
-       -- There is no character for an integer that is not a code. The solver produces the empty string for these, which
-       -- is not a character for us. We want some character instead, unspecified, but depending only on the integer.
-       -- We let the solver pick a string, and take its first character; making sure there is one.
+       -- Keep the original integer as the argument, since str.from_code
+       -- maps every invalid code to the same empty string.
        outOfRange :: SChar
-       outOfRange = (pick w SL.++ SL.singleton (literal '\NUL')) `SL.elemAt` 0
-         where pick :: SInteger -> SString
-               pick = sbvUninterpret (sbvHiddenName "chrOutOfRange")
+       outOfRange = sbvUninterpret (sbvHiddenName "chrOutOfRange") w
 
 -- | Lift a char function to a symbolic version. If the given char is
 -- not in the class recognized by predicate, the output is the same as the input.

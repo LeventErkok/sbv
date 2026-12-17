@@ -881,14 +881,12 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
         lift2Cmp o fo | fpOp = lift2 fo
                       | True = lift2 o
 
-        stringOrChar KString = True
-        stringOrChar KChar   = True
-        stringOrChar _       = False
-        stringCmp swap o [a, b]
-          | stringOrChar (kindOf (hd "stringCmp" arguments))
-          = let (a1, a2) | swap = (b, a)
-                         | True = (a, b)
-            in "(" <> o <> " " <> a1 <> " " <> a2 <> ")"
+        -- Compare characters as singleton strings. Z3 can leave native
+        -- character comparisons unevaluated in a model.
+        stringCmp swap o [a, b] = "(" <> o <> " " <> asString x <> " " <> asString y <> ")"
+          where (x, y) = if swap then (b, a) else (a, b)
+                asString v | charOp = "(seq.unit " <> v <> ")"
+                           | True   = v
         stringCmp _ o sbvs = error $ "SBV.SMT.SMTLib2.sh.stringCmp: Unexpected arguments: " ++ show (o, sbvs)
 
         -- NB. Likewise for sequences
@@ -1050,6 +1048,9 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
 
         sh (SBVApp (OverflowOp op) args) = "(" <> showText op <> " " <> T.unwords (map cvtSV args) <> ")"
 
+        sh (SBVApp (StrOp StrToCode)   [c])  = "(str.to_code (seq.unit " <> cvtSV c <> "))"
+        sh (SBVApp (StrOp StrFromCode) [i])  = "(seq.nth (str.from_code " <> cvtSV i <> ") 0)"
+
         -- Note the unfortunate reversal in StrInRe..
         sh (SBVApp (StrOp (StrInRe r)) args) = "(str.in_re " <> T.unwords (map cvtSV args) <> " " <> regExpToSMTString r <> ")"
         sh (SBVApp (StrOp op)          args) = "(" <> showText op <> " " <> T.unwords (map cvtSV args) <> ")"
@@ -1057,13 +1058,10 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
         sh (SBVApp (RegExOp o@RegExEq{})  []) = showText o
         sh (SBVApp (RegExOp o@RegExNEq{}) []) = showText o
 
-        -- Sequences. The only interesting thing here is that unit over KChar is a no-op since SMTLib doesn't distinguish
-        -- Strings and Characters, but SBV does.
-        sh (SBVApp (SeqOp (SeqUnit KChar)) [a]) = cvtSV a
-        sh (SBVApp (SeqOp op)             args) = let res = "(" <> showText op <> " " <> T.unwords (map cvtSV args) <> ")"
-                                                  in case op of
-                                                       SeqNth ek | ek /= KChar -> validResult ek res   -- strings are handled in the library
-                                                       _                       -> res
+        sh (SBVApp (SeqOp op) args) = case op of
+                                          SeqNth ek -> validResult ek res
+                                          _         -> res
+          where res = "(" <> showText op <> " " <> T.unwords (map cvtSV args) <> ")"
 
         sh (SBVApp (SetOp SetEqual)      args)   = "(= "      <> T.unwords (map cvtSV args) <> ")"
         sh (SBVApp (SetOp SetMember)     [e, s]) = "(select " <> cvtSV s <> " " <> cvtSV e <> ")"
@@ -1195,9 +1193,7 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
 declareFun :: SV -> SBVType -> Maybe Text -> [Text]
 declareFun sv = declareName (showText sv)
 
--- If we have a char, we have to make sure it's and SMTLib string of length exactly one
--- If we have a rational, we have to make sure the underlying real is the ratio of two integers
--- Otherwise, we just declare the name
+-- Restrict declared values to their SBV domains when necessary.
 declareName :: Text -> SBVType -> Maybe Text -> [Text]
 declareName s t mbCmnt = decl : nameRestrictions s t
   where decl = "(declare-fun " <> s <> " " <> cvtType t <> ")" <> maybe "" (" ; " <>) mbCmnt
@@ -1334,9 +1330,8 @@ validResult k term = case kindRestrictions v k of
                 instantiate = substituteADTVars "closed" [(param, a) | (param, (a, _)) <- bindings]
                 val c = Just (instantiate kd, c)
 
--- | The restrictions a value of the given kind has to satisfy, as SMTLib booleans, given the name of the value. The
--- representation we use for characters (strings) and rationals (reals) admit values that are not valid,
--- and these have to be ruled out wherever such a value is introduced: declarations and quantifiers.
+-- | Rule out invalid values at declarations and quantifiers, for example
+-- irrational reals in a Rational field.
 kindRestrictions :: Text -> Kind -> [Text]
 kindRestrictions nm k
   | needsValidity k = restrictionsIn (adtDefinitions k) Nothing nm k
@@ -1355,7 +1350,6 @@ restrictionsIn env definition = walk 0
         recursive = recursiveADTs env
 
         walk :: Int -> Text -> Kind -> [Text]
-        walk _ nm KChar     = ["(= 1 (str.len " <> nm <> "))"]
         -- An integer has denominator one. Giving Z3 this alternative inside
         -- initial recursive definitions helps it find models (combined queryE).
         -- Outside them the extra branch can make even simple intervals slow.

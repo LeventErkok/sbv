@@ -18,19 +18,14 @@
 [GOOD] (define-fun s4 () Int 1)
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () Int) ; tracks user variable "x"
-[GOOD] (declare-fun s1 () String) ; tracks user variable "c"
-[GOOD] (assert (= 1 (str.len s1)))
+[GOOD] (declare-fun s1 () Unicode) ; tracks user variable "c"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
-[GOOD] (declare-fun cf4 (Int String) (Seq (SBVTuple2 (SBVTuple2 String String) (Seq Int))))
-[GOOD] (assert (forall ((|sbv.a1| Int) (|sbv.a2| String))
-                       (let ((|sbv.result| (cf4 |sbv.a1| |sbv.a2|)))
-                            (forall ((|sbv.seq0| Int)) (=> (and (>= |sbv.seq0| 0) (< |sbv.seq0| (seq.len |sbv.result|))) (and (= 1 (str.len (proj_1_SBVTuple2 (proj_1_SBVTuple2 (seq.nth |sbv.result| |sbv.seq0|))))) (= 1 (str.len (proj_2_SBVTuple2 (proj_1_SBVTuple2 (seq.nth |sbv.result| |sbv.seq0|))))))))
-                       )))
+[GOOD] (declare-fun cf4 (Int Unicode) (Seq (SBVTuple2 (SBVTuple2 Unicode Unicode) (Seq Int))))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s2 () (Seq (SBVTuple2 (SBVTuple2 String String) (Seq Int))) (cf4 s0 s1))
+[GOOD] (define-fun s2 () (Seq (SBVTuple2 (SBVTuple2 Unicode Unicode) (Seq Int))) (cf4 s0 s1))
 [GOOD] (define-fun s3 () Int (seq.len s2))
 [GOOD] (define-fun s5 () Bool (= s3 s4))
 [GOOD] ; --- delayedEqualities ---
@@ -39,17 +34,18 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 5))
+[RECV] ((s0 2))
 [SEND] (get-value (s1))
-[RECV] ((s1 "\u{0}"))
+[RECV] ((s1 (_ Char 66)))
 [GOOD] (set-option :pp.max_depth      4294967295)
 [GOOD] (set-option :pp.min_alias_size 4294967295)
 [GOOD] (set-option :model.inline_def  true      )
 [SEND] (get-value (cf4))
 [RECV] ((cf4 ((as const
-            (Array Int String (Seq (SBVTuple2 (SBVTuple2 String String) (Seq Int)))))
-         (seq.unit (mkSBVTuple2 (mkSBVTuple2 "\u{0}" "\u{0}") (seq.unit 4))))))
+            (Array Int Unicode (Seq (SBVTuple2 (SBVTuple2 Unicode Unicode) (Seq Int)))))
+         (seq.unit (mkSBVTuple2 (mkSBVTuple2 (_ Char 65) (_ Char 97))
+                                (as seq.empty (Seq Int)))))))
 
-MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",5 :: Integer),("c",'\NUL' :: Char)], modelUIFuns = [("cf4",(True,SInteger -> SChar -> [((SChar, SChar), [SInteger])],Right ([],[(('\NUL','\NUL'),[4])] :: [((Char, Char), [Integer])])))], modelUIBindings = Nothing}
+MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",2 :: Integer),("c",'B' :: Char)], modelUIFuns = [("cf4",(True,SInteger -> SChar -> [((SChar, SChar), [SInteger])],Right ([],[(('A','a'),[])] :: [((Char, Char), [Integer])])))], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3
 *** Exit code: ExitSuccess

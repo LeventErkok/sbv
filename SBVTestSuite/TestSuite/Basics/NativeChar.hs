@@ -60,7 +60,7 @@ tests = testGroup "Basics.NativeChar"
         constrain $ M.isJust t .&& C.ord (M.fromJust t) .== 97
         query $ ensureSat >> getValue t
       assertEqual "Just field" (Just 'a') result
-    -- Without an ord constraint Z3 5.5.0 can supply the string "!0!".
+    -- With the old encoding Z3 5.5.0 could supply the string "!0!".
   , testCase "tuple model with free character" $ do
       (i, c) <- runSMT $ do
         t :: STuple Integer Char <- free_
@@ -74,7 +74,56 @@ tests = testGroup "Basics.NativeChar"
         constrain $ M.isJust t
         query $ ensureSat >> getValue t
       assert $ maybe False (<= '\x2ffff') value
-  , testCase "seq.map model" mappedModel
+  , testCase "mapped string model" $ do
+      result <- runSMT $ do
+        s <- sString_
+        constrain $ s .== "ABC"
+        query $ ensureSat >> getValue (L.map (C.chr . (+ 1) . C.ord) s)
+      assertEqual "mapped characters" "BCD" result
+  , testCase "unevaluated seq.map model" mappedModel
+  , testCase "native SMT" nativeSMT
+  , testCase "boundary characters" $ do
+      let chars = ['\NUL', '\xff', '\x100', '\x10000', '\x2ffff']
+      values <- runSMT $ do
+        cs <- mapM (\c -> do x <- sChar_
+                             constrain $ x .== literal c
+                             pure x) chars
+        query $ do
+          ensureSat
+          mapM (\c -> (,,) <$> getValue c <*> getValue (C.ord c) <*> getValue (L.singleton c)) cs
+      assertEqual "character, code, singleton" [(c, toInteger (Prelude.fromEnum c), [c]) | c <- chars] values
+  , testCase "character ordering" $ check z3 Unsat $ do
+      a <- sChar_
+      b <- sChar_
+      constrain $ a .== literal '\xff' .&& b .== literal '\x10000'
+      pure $ sNot (a .< b .&& b .> a .&& a .<= b .&& b .>= a)
+  , testCase "round trip through chr" $ check z3 Unsat $ do
+      i <- sInteger_
+      constrain $ i .>= 0 .&& i .<= 196607
+      pure $ C.ord (C.chr i) ./= i
+  , testCase "round trip through ord" $ check z3 Unsat $ do
+      c <- sChar_
+      pure $ C.chr (C.ord c) ./= c
+  , testCase "out of bounds depends on string and index" $ check z3 Sat $
+      pure $ distinct [L.elemAt ("a" :: SString) 2, L.elemAt "a" 3, L.elemAt "b" 2]
+  , testCase "out of bounds congruence" $ check z3 Unsat $ do
+      s <- sString_
+      t <- sString_
+      i <- sInteger_
+      j <- sInteger_
+      constrain $ s .== t .&& i .== j .&& i .< 0
+      pure $ L.elemAt s i ./= L.elemAt t j
+  , testCase "invalid chr depends on the original code" $ do
+      result <- sat $ \(i :: SInteger) j -> i .== (-1) .&& j .== 196608 .&& C.chr i ./= C.chr j
+      modelExists result @? show result
+      null (getModelUIFuns result) @? show result
+  , testCase "invalid chr congruence" $ check z3 Unsat $ do
+      i <- sInteger_
+      j <- sInteger_
+      constrain $ i .== j .&& i .> 196607
+      pure $ C.chr i ./= C.chr j
+  , testCase "character set model" $ setModel S.full "U" sTrue
+  , testCase "complement model" $ setModel (S.complement (S.singleton (literal 'a'))) "U - {'a'}" sFalse
   , testCase "literal above maximum" $ expectSBVError ["Character constant is out of range", "196608"] $
       evaluate $ length $ show (literal '\x30000')
   , testCase "reserved Unicode" $ expectSBVError ["reserved", "Unicode"] $
@@ -92,6 +141,25 @@ tests = testGroup "Basics.NativeChar"
   , testGroup "keys" keyTests
   ]
 
+nativeSMT :: Assertion
+nativeSMT = do
+  smt <- generateSMTBenchmarkSat $ \(a :: SArray Char Bool) (s :: SString) i c ->
+           readArray a c .&& c .< literal 'A' .&& C.ord c .== i .&& L.elemAt s i .== C.chr i
+  let required = ["(Array Unicode Bool)", "(_ Char 65)", "(str.< (seq.unit ", "(str.to_code (seq.unit "
+                 ,"(seq.nth (str.from_code ", "(declare-fun |sbv.internal.chrOutOfRange| (Int) Unicode)"]
+      forbidden = ["char.", "strAtOutOfBounds", "str.len", "forall", "lambda"]
+  mapM_ (\term -> term `isInfixOf` smt @? ("Missing " ++ term ++ "\n" ++ smt)) required
+  mapM_ (\term -> not (term `isInfixOf` smt) @? ("Unexpected " ++ term ++ "\n" ++ smt)) forbidden
+
+setModel :: SSet Char -> String -> SBool -> Assertion
+setModel input expected includesA = do
+  value <- runSMT $ do
+    s <- free_
+    constrain $ s .== input
+    query $ ensureSat >> getValue s
+  assertEqual "decoded set" expected (show value)
+  assertIsThm $ \(c :: SChar) -> S.member c (literal value) .== (includesA .|| c ./= literal 'a')
+
 -- Z3 5.5.0 can leave seq.map in the reply. Supply a definition for the
 -- string variable so that getValue sees the actual solver response.
 mappedModel :: Assertion
@@ -105,7 +173,7 @@ mappedModel = do
     s <- sString "mapped"
     query $ ensureSat >> getValue s
   case result of
-    Right s -> assertEqual "mapped string" "AAA" s
+    Right s -> assertFailure $ "Expected an unevaluated seq.map diagnostic, got " ++ show s
     Left e  -> do
       maybe False (isInfixOf "seq.map") (sbvExceptionReceived e) @? show e
       maybe False (isInfixOf "SString") (sbvExceptionExpected e) @? show e

@@ -18,10 +18,9 @@
            (Right (getRight_1 b))
        )))
 [GOOD] ; --- literal constants ---
-[GOOD] (define-fun s1 () (Either Int String) ((as Right (Either Int String)) (_ char #x41)))
+[GOOD] (define-fun s1 () (Either Int Unicode) ((as Right (Either Int Unicode)) (_ Char 65)))
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Either Int String)) ; tracks user variable "x"
-[GOOD] (assert (=> (= s0 ((as Right (Either Int String)) (getRight_1 s0))) (= 1 (str.len (getRight_1 s0)))))
+[GOOD] (declare-fun s0 () (Either Int Unicode)) ; tracks user variable "x"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---

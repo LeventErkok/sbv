@@ -16,8 +16,8 @@
        )
 [GOOD] ; --- literal constants ---
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Array String Real)) ; tracks user variable "x"
-[GOOD] (assert (forall ((|sbv.array0| String)) (sbv.rat.isRational (select s0 |sbv.array0|))))
+[GOOD] (declare-fun s0 () (Array Unicode Real)) ; tracks user variable "x"
+[GOOD] (assert (forall ((|sbv.array0| Unicode)) (sbv.rat.isRational (select s0 |sbv.array0|))))
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -25,7 +25,7 @@
 [GOOD] ; --- assignments ---
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (define-fun s1 () String (_ char #x7a))
+[GOOD] (define-fun s1 () Unicode (_ Char 122))
 [GOOD] (define-fun s3 () Real (/ 5.0 3.0))
 [GOOD] (define-fun s2 () Real (select s0 s1))
 [GOOD] (define-fun s4 () Bool (= s2 s3))

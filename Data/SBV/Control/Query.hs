@@ -400,7 +400,7 @@ restoreTablesAndArrays = do st <- queryState
                               xs  -> send True $ "(assert (and " <> T.pack (unwords xs) <> "))"
 
 -- | Upon a pop, we need to put back the assertions that came with the declarations made in the popped frames: The
--- restrictions on the values of the declared names (a character is a string of length one for the solver, for instance),
+-- restrictions on the values of the declared names (for instance, a Rational must be a ratio of integers),
 -- and the definitions of transitive closures. The declarations themselves are global, so they survive the pop, and without
 -- these assertions the names would be free to take values that do not belong to their types. The argument is the depth after the pop.
 restoreDeclAssertions :: (MonadIO m, MonadQuery m) => Int -> m ()

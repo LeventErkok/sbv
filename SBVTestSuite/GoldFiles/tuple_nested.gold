@@ -17,23 +17,22 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s3 () Int 1)
 [GOOD] (define-fun s7 () String "foo")
-[GOOD] (define-fun s10 () String (_ char #x63))
+[GOOD] (define-fun s10 () Unicode (_ Char 99))
 [GOOD] (define-fun s13 () (_ BitVec 8) #x00)
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (SBVTuple2 (SBVTuple2 Int (SBVTuple2 String String)) (_ BitVec 8))) ; tracks user variable "abcd"
-[GOOD] (assert (= 1 (str.len (proj_2_SBVTuple2 (proj_2_SBVTuple2 (proj_1_SBVTuple2 s0))))))
+[GOOD] (declare-fun s0 () (SBVTuple2 (SBVTuple2 Int (SBVTuple2 String Unicode)) (_ BitVec 8))) ; tracks user variable "abcd"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s1 () (SBVTuple2 Int (SBVTuple2 String String)) (proj_1_SBVTuple2 s0))
+[GOOD] (define-fun s1 () (SBVTuple2 Int (SBVTuple2 String Unicode)) (proj_1_SBVTuple2 s0))
 [GOOD] (define-fun s2 () Int (proj_1_SBVTuple2 s1))
 [GOOD] (define-fun s4 () Bool (= s2 s3))
-[GOOD] (define-fun s5 () (SBVTuple2 String String) (proj_2_SBVTuple2 s1))
+[GOOD] (define-fun s5 () (SBVTuple2 String Unicode) (proj_2_SBVTuple2 s1))
 [GOOD] (define-fun s6 () String (proj_1_SBVTuple2 s5))
 [GOOD] (define-fun s8 () Bool (= s6 s7))
-[GOOD] (define-fun s9 () String (proj_2_SBVTuple2 s5))
+[GOOD] (define-fun s9 () Unicode (proj_2_SBVTuple2 s5))
 [GOOD] (define-fun s11 () Bool (= s9 s10))
 [GOOD] (define-fun s12 () (_ BitVec 8) (proj_2_SBVTuple2 s0))
 [GOOD] (define-fun s14 () Bool (= s12 s13))
@@ -46,7 +45,7 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (mkSBVTuple2 (mkSBVTuple2 1 (mkSBVTuple2 "foo" "c")) #x00)))
+[RECV] ((s0 (mkSBVTuple2 (mkSBVTuple2 1 (mkSBVTuple2 "foo" (_ Char 99))) #x00)))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

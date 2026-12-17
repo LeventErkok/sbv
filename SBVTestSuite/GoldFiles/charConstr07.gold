@@ -18,10 +18,9 @@
            (Just (getJust_1 a))
        )))
 [GOOD] ; --- literal constants ---
-[GOOD] (define-fun s2 () (Maybe String) ((as Just (Maybe String)) (_ char #x41)))
+[GOOD] (define-fun s2 () (Maybe Unicode) ((as Just (Maybe Unicode)) (_ Char 65)))
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Maybe String)) ; tracks user variable "x"
-[GOOD] (assert (=> (= s0 ((as Just (Maybe String)) (getJust_1 s0))) (= 1 (str.len (getJust_1 s0)))))
+[GOOD] (declare-fun s0 () (Maybe Unicode)) ; tracks user variable "x"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -36,7 +35,7 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (Just "B")))
+[RECV] ((s0 (Just (_ Char 66))))
 
 MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",Just 'B' :: Maybe Char)], modelUIFuns = [], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3

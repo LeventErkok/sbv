@@ -10,19 +10,15 @@
 [GOOD] ; --- sums ---
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s0 () Int 4)
-[GOOD] (define-fun s2 () String (_ char #x41))
+[GOOD] (define-fun s2 () Unicode (_ Char 65))
 [GOOD] ; --- top level inputs ---
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
-[GOOD] (declare-fun cf (Int) String)
-[GOOD] (assert (forall ((|sbv.a1| Int))
-                       (let ((|sbv.result| (cf |sbv.a1|)))
-                            (= 1 (str.len |sbv.result|))
-                       )))
+[GOOD] (declare-fun cf (Int) Unicode)
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s1 () String (cf s0))
+[GOOD] (define-fun s1 () Unicode (cf s0))
 [GOOD] (define-fun s3 () Bool (distinct s1 s2))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
@@ -33,7 +29,7 @@
 [GOOD] (set-option :pp.min_alias_size 4294967295)
 [GOOD] (set-option :model.inline_def  true      )
 [SEND] (get-value (cf))
-[RECV] ((cf ((as const (Array Int String)) "B")))
+[RECV] ((cf ((as const (Array Int Unicode)) (_ Char 66))))
 
 MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [], modelUIFuns = [("cf",(True,SInteger -> SChar,Right ([],'B' :: Char)))], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3

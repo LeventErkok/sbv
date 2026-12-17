@@ -39,7 +39,7 @@ module Data.SBV.Control.Utils (
 
 import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate)
 
-import Data.Char      (isPunctuation, isSpace, isDigit)
+import Data.Char      (chr, ord, isPunctuation, isSpace, isDigit)
 import Data.Function  (on)
 import Data.Bifunctor (first)
 
@@ -88,7 +88,7 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
 import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, substituteADTVars)
-import Data.SBV.Core.Concrete    (setNonElements)
+import Data.SBV.Core.Concrete    (maxSMTChar, setNonElements)
 import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqual)
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
@@ -1052,7 +1052,9 @@ recoverKindedValue si k e =
                   | EFloatingPoint c <- e -> Just $ CV k $ CFP c
                   | True                  -> Nothing
 
-      KChar       | ECon s      <- e      -> Just $ CV KChar $ CChar $ interpretChar s
+      KChar       | EApp [ECon "_", ECon "Char", ENum (n, _, _)] <- e
+                  , 0 <= n, n <= toInteger (ord maxSMTChar)
+                                          -> Just $ CV KChar $ CChar $ chr (fromInteger n)
                   | True                  -> Nothing
 
       KString                             -> CV KString . CString <$> stringValue e
@@ -1082,11 +1084,6 @@ recoverKindedValue si k e =
         stringValue (EApp [ECon "str.power", s, ENum (n, _, _)])
           | n >= 0                                                 = concat . genericReplicate n <$> stringValue s
         stringValue _                                              = Nothing
-
-        interpretChar xs = case interpretString xs of
-                             [c] -> c
-                             _   -> error $ "Expected a singleton char constant, received: <" ++ xs ++ ">"
-
 
         interpretList ek topExpr = walk topExpr
           where walk (EApp [ECon "as", v, _])      = walk v
@@ -1141,9 +1138,7 @@ recoverKindedValue si k e =
                  contents ([v], r) = let t = isTrue r in map (, t) (element v)
                  contents bad      = tbd $ "Multi-valued set member seen: " ++ show bad
 
-                 -- The solver also tells us about keys that are not values of the element kind: A string that is not a
-                 -- character where a character is expected (see 'notAValue'), and for floats the values that are never
-                 -- in a set. None of these is an element of a set, so we skip them.
+                 -- Skip irrational keys for Rational fields and float values that cannot be set members.
                  element x
                    | notAValue si ke x = []
                    | True              = case recoverKindedValue si ke x of
@@ -1256,17 +1251,13 @@ recoverKindedValue si k e =
                                                   , "   Kind: " ++ show someK
                                                   ]
 
--- | Is this value of the solver not a value of the given kind for us? The solver represents characters by strings and
--- rationals by reals, and it has strings that are not characters and reals that are not rationals. A set over a kind
--- that has these in it can have such keys in the model the solver gives, and we skip them when we read the set. We
--- only say so if we positively see such a value where a character or a rational is expected: If we cannot make sense
--- of the expression, we leave it to 'recoverKindedValue' to complain. In particular, a real that the solver printed as
--- a decimal which is cut off is not known to be irrational, and we do not skip it.
+-- | Skip a set key only when the solver gives a provably irrational value
+-- for a Rational field. A truncated decimal is inconclusive. Leave it to
+-- 'recoverKindedValue' to report any decoding failure.
 notAValue :: SInfo -> Kind -> SExpr -> Bool
 notAValue si = go
   where go k e = case k of
-          KChar     | ECon s <- e, Just str <- quoted s -> length (qfsToString str) /= 1
-          KRational | EReal AlgPolyRoot{} <- e          -> True   -- A root of a polynomial that the solver did not reduce to a rational
+          KRational | EReal AlgPolyRoot{} <- e -> True
 
           KApp n ks        -> case [(nm, ps, cstrs) | KADT nm ps cstrs <- sInfoKinds si, nm == n] of
                                 [(nm, ps, cstrs)] | length ks == length ps -> go (KADT nm (zip (map fst ps) ks) cstrs) e
@@ -1284,10 +1275,6 @@ notAValue si = go
           KList ek         -> any (go ek) (items e)
 
           _                -> False
-
-        -- The contents of a string constant
-        quoted s | length s >= 2 && "\"" `isPrefixOf` s && "\"" `isSuffixOf` s = Just $ drop 1 (init s)
-                 | True                                                        = Nothing
 
         -- Drop the type ascription off of a constructor, if there is one
         dropAs (EApp [ECon "as", i, _]) = dropAs i

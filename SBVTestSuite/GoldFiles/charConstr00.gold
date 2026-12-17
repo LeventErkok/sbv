@@ -9,10 +9,9 @@
 [GOOD] ; --- tuples ---
 [GOOD] ; --- sums ---
 [GOOD] ; --- literal constants ---
-[GOOD] (define-fun s1 () String (_ char #x41))
+[GOOD] (define-fun s1 () Unicode (_ Char 65))
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () String) ; tracks user variable "x"
-[GOOD] (assert (= 1 (str.len s0)))
+[GOOD] (declare-fun s0 () Unicode) ; tracks user variable "x"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -25,7 +24,7 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 "B"))
+[RECV] ((s0 (_ Char 66)))
 
 MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",'B' :: Char)], modelUIFuns = [], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3

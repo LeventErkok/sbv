@@ -597,8 +597,8 @@ pickSeqOp _     _  sq = sq
 instance Show SeqOp where
   show (SeqLen      k) = pickSeqOp k "str.len"      "seq.len"
   show (SeqConcat   k) = pickSeqOp k "str.++"       "seq.++"
-  show (SeqNth      k) = pickSeqOp k "str.at"       "seq.nth"
-  show (SeqUnit     k) = pickSeqOp k "str.unit"     "seq.unit"
+  show (SeqNth      _) = "seq.nth"
+  show (SeqUnit     _) = "seq.unit"
   show (SeqSubseq   k) = pickSeqOp k "str.substr"   "seq.extract"
   show (SeqIndexOf  k) = pickSeqOp k "str.indexof"  "seq.indexof"
   show (SeqContains k) = pickSeqOp k "str.contains" "seq.contains"

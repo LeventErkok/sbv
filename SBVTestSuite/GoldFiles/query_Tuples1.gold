@@ -18,8 +18,7 @@
 [GOOD] (define-fun s2 () Int 1)
 [GOOD] (define-fun s6 () String "")
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (SBVTuple2 Int String)) ; tracks user variable "a"
-[GOOD] (assert (= 1 (str.len (proj_2_SBVTuple2 s0))))
+[GOOD] (declare-fun s0 () (SBVTuple2 Int Unicode)) ; tracks user variable "a"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -27,8 +26,8 @@
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s1 () Int (proj_1_SBVTuple2 s0))
 [GOOD] (define-fun s3 () Bool (= s1 s2))
-[GOOD] (define-fun s4 () String (proj_2_SBVTuple2 s0))
-[GOOD] (define-fun s5 () String s4)
+[GOOD] (define-fun s4 () Unicode (proj_2_SBVTuple2 s0))
+[GOOD] (define-fun s5 () String (seq.unit s4))
 [GOOD] (define-fun s7 () Bool (distinct s5 s6))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
@@ -37,9 +36,9 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (mkSBVTuple2 1 "\u{0}")))
+[RECV] ((s0 (mkSBVTuple2 1 (_ Char 65))))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 
 FINAL OUTPUT:
-(1,'\NUL')
+(1,'A')

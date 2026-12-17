@@ -91,10 +91,9 @@ empty = SBV $ SVal k $ Left $ CV k $ CSet $ RegularSet Set.empty
 --
 -- Note that the universal set over a type is represented by the letter @U@.
 --
--- The universal set, and more generally the complement of a set, cannot be sent to the solver if the
--- elements contain characters or rationals: The solver represents these with types that have more
--- values (strings and reals respectively), and the complement would contain those as well. Such sets
--- can still be used in concrete computations: Membership in @full@ is true, for instance. See 'complement'.
+-- A set whose elements contain rationals cannot be sent to the solver in
+-- complement form. The solver represents rationals as reals, so the complement
+-- would include irrational values. Concrete membership still works. See 'complement'.
 full :: forall a. HasKind a => SSet a
 full = SBV $ SVal k $ Left $ CV k $ CSet $ ComplementSet Set.empty
   where k = KSet $ kindOf (Proxy @a)
@@ -198,7 +197,7 @@ knownFull s
 -- Q.E.D.
 --
 -- The complement of a constant set is computed directly. For a symbolic set whose elements contain
--- characters or rationals the complement is not supported, see 'full'.
+-- rationals the complement is not supported, see 'full'.
 --
 -- For floats, the complement has no @NaN@ in it, as no set does:
 --
@@ -210,15 +209,11 @@ complement ss
   -- a type that it has more values of, it is rejected then.)
   | Just (RegularSet rs)    <- unliteral ss, ok rs = literal $ ComplementSet rs
   | Just (ComplementSet cs) <- unliteral ss, ok cs = literal $ RegularSet cs
-  | containsCharOrRational ek
+  | containsRational ek
   = error $ unlines [ "*** Data.SBV: Set.complement is not available for the type " ++ show k
                     , "***"
-                    , "*** See: https://github.com/LeventErkok/sbv/issues/601 for a discussion"
-                    , "*** on why SBV does not support this operation at this type."
-                    , "***"
-                    , "*** Alternative: For characters, use sets of strings instead, though the"
-                    , "*** match isn't perfect. If you run into this issue, please comment on the"
-                    , "*** above ticket for possible improvements."
+                    , "*** The solver represents rationals as reals, so the complement would include irrational values."
+                    , "*** See https://github.com/LeventErkok/sbv/issues/601 for a discussion."
                     ]
   | True
   = SBV $ SVal k $ Right $ cache r

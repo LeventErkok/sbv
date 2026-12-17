@@ -12,11 +12,10 @@
 [GOOD] ; --- tuples ---
 [GOOD] ; --- sums ---
 [GOOD] ; --- literal constants ---
-[GOOD] (define-fun s1 () String (_ char #x41))
-[GOOD] (define-fun s3 () String (_ char #x42))
+[GOOD] (define-fun s1 () Unicode (_ Char 65))
+[GOOD] (define-fun s3 () Unicode (_ Char 66))
 [GOOD] ; --- top level inputs ---
-[GOOD] (declare-fun s0 () (Array String Bool)) ; tracks user variable "x"
-[GOOD] (assert (forall ((|sbv.set0| String)) (=> (select s0 |sbv.set0|) (= 1 (str.len |sbv.set0|)))))
+[GOOD] (declare-fun s0 () (Array Unicode Bool)) ; tracks user variable "x"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
@@ -32,7 +31,7 @@
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (s0))
-[RECV] ((s0 (lambda ((x!1 String)) (= x!1 "A"))))
+[RECV] ((s0 (store ((as const (Array Unicode Bool)) false) (_ Char 65) true)))
 
 MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [("x",{'A'} :: {Char})], modelUIFuns = [], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3

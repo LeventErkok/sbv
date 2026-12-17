@@ -543,9 +543,10 @@ tests = testGroup "Basics.Regressions"
           ls <- lines <$> readFile f
           pure $ unlines [drop 2 (dropWhile (/= ']') h) | (h, l) <- zip ls (drop 1 ls), l == "(check-sat)"]
 
-     -- Complement of a concrete set of characters can be used concretely, but not sent to the solver, nor applied to a symbolic set
+     -- Character set complements work both concretely and symbolically.
    , run "regress_complConcrete"  $ pure $ show (literal 'a' `S.member` S.complement (S.empty :: SSet Char))
-   , run "regress_complLiteral"   $ show <$> satWith z3 (\(s :: SSet Char) -> s .== S.complement (S.empty :: SSet Char))
+   , testCase "regress_complLiteral" $ assertIsSat $ \(s :: SSet Char) -> s .== S.complement S.empty
+   , testCase "regress_complSymbolic" $ assertIsntSat $ \(s :: SSet Char) -> s .== S.complement s
    , run "regress_complTuple"     $ pure $ show ( S.complement (S.empty :: SSet (Char, AlgReal))
                                                 , S.complement (S.full  :: SSet (Rational, Float))
                                                 )
@@ -623,7 +624,6 @@ tests = testGroup "Basics.Regressions"
    , run "regress_setFloatNested" $ show <$> proveWith z3 (\(s :: SSet (Integer, Float)) -> S.member (literal (1, 1)) (S.insert (literal (1, 1)) s))
    , run "regress_setFloatADT"    $ show <$> satWith z3 (\(s :: SSet NumF) -> S.member (sNumF 0) s .&& S.notMember (sNumF (-0)) s)
    , run "regress_setFloatADTADT" $ show <$> satWith z3 (\(s :: SSet BoxF) -> S.member (sBoxF (sNumF 0)) s .&& S.notMember (sBoxF (sNumF (-0))) s)
-   , run "regress_complSymbolic"  $ show <$> satWith z3 (\(s :: SSet Char) -> s .== S.complement s)
    ]
 
 -- | Check a condition in a query, remove it by a pop or by a reset, and check it again. The condition is built

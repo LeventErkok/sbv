@@ -17,22 +17,15 @@
 [GOOD] ; --- sums ---
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s0 () Int 4)
-[GOOD] (define-fun s2 () (SBVTuple3 String String String) (mkSBVTuple3 (_ char #x41) (_ char #x42) (_ char #x43)))
+[GOOD] (define-fun s2 () (SBVTuple3 Unicode Unicode Unicode) (mkSBVTuple3 (_ Char 65) (_ Char 66) (_ Char 67)))
 [GOOD] ; --- top level inputs ---
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
-[GOOD] (declare-fun cf3 (Int) (SBVTuple3 String String String))
-[GOOD] (assert (forall ((|sbv.a1| Int))
-                       (let ((|sbv.result| (cf3 |sbv.a1|)))
-                            (and (= 1 (str.len (proj_1_SBVTuple3 |sbv.result|)))
-                                 (= 1 (str.len (proj_2_SBVTuple3 |sbv.result|)))
-                                 (= 1 (str.len (proj_3_SBVTuple3 |sbv.result|)))
-                            )
-                       )))
+[GOOD] (declare-fun cf3 (Int) (SBVTuple3 Unicode Unicode Unicode))
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s1 () (SBVTuple3 String String String) (cf3 s0))
+[GOOD] (define-fun s1 () (SBVTuple3 Unicode Unicode Unicode) (cf3 s0))
 [GOOD] (define-fun s3 () Bool (distinct s1 s2))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
@@ -43,9 +36,9 @@
 [GOOD] (set-option :pp.min_alias_size 4294967295)
 [GOOD] (set-option :model.inline_def  true      )
 [SEND] (get-value (cf3))
-[RECV] ((cf3 ((as const (Array Int (SBVTuple3 String String String)))
-         (mkSBVTuple3 "D" "D" "A"))))
+[RECV] ((cf3 ((as const (Array Int (SBVTuple3 Unicode Unicode Unicode)))
+         (mkSBVTuple3 (_ Char 68) (_ Char 97) (_ Char 97)))))
 
-MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [], modelUIFuns = [("cf3",(True,SInteger -> (SChar, SChar, SChar),Right ([],('D','D','A') :: (Char, Char, Char))))], modelUIBindings = Nothing}
+MODEL: SMTModel {modelObjectives = [], modelBindings = Nothing, modelAssocs = [], modelUIFuns = [("cf3",(True,SInteger -> (SChar, SChar, SChar),Right ([],('D','a','a') :: (Char, Char, Char))))], modelUIBindings = Nothing}
 DONE.*** Solver   : Z3
 *** Exit code: ExitSuccess
