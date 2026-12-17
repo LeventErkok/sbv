@@ -3,8 +3,8 @@ it works with latest releases of each of these tools, newer versions can exhibit
 report any issues you might see with newer releases.
 
   * ABC:
-      * http://github.com/berkeley-abc/abc
-      * Version as downloaded from the above site on Aug 18, 2026
+      * https://github.com/berkeley-abc/abc
+      * Version 1.01, commit `abf8cc68d` (Dec 16, 2026)
   * Boolector:
       * https://boolector.github.io
       * Version 3.2.4
