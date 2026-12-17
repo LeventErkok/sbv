@@ -517,8 +517,8 @@ regExpToText fs (Union xs)        = "(re.union " <> T.unwords (map (regExpToText
 
 -- | Show instance for @StrOp@. Note that the mapping here is important to match the SMTLib equivalents.
 instance Show StrOp where
-  show StrStrToNat = "str.to.int"    -- NB. SMTLib uses "int" here though only nats are supported
-  show StrNatToStr = "int.to.str"    -- NB. SMTLib uses "int" here though only nats are supported
+  show StrStrToNat = "str.to_int"    -- NB. SMTLib uses "int" here though only nats are supported
+  show StrNatToStr = "str.from_int"  -- NB. SMTLib uses "int" here though only nats are supported
   show StrToCode   = "str.to_code"
   show StrFromCode = "str.from_code"
   -- Note the breakage here with respect to argument order. We fix this explicitly later.

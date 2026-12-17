@@ -19,7 +19,7 @@
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s2 () Bool (= s0 s1))
-[GOOD] (define-fun s3 () String (int.to.str s0))
+[GOOD] (define-fun s3 () String (str.from_int s0))
 [GOOD] (define-fun s5 () Bool (= s3 s4))
 [GOOD] (define-fun s6 () Bool (not s5))
 [GOOD] ; --- delayedEqualities ---

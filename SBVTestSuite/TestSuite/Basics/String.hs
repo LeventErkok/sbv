@@ -56,6 +56,14 @@ tests =
     , goldenCapturedIO "strExamples11" $ \rf -> checkWith z3{redirectVerbose=Just rf} strExamples11   Unsat
     , goldenCapturedIO "strExamples12" $ \rf -> checkWith z3{redirectVerbose=Just rf} strExamples12   Unsat
     , goldenCapturedIO "strExamples13" $ \rf -> checkWith z3{redirectVerbose=Just rf} strExamples13   Unsat
+    , testGroup "cvc5 conversions"
+        [ testCase nm $ do
+            result <- runSMTWith cvc5 $ example >> query checkSat
+            assertEqual nm Unsat result
+        | (nm, example) <- [ ("natToStr", strExamples11)
+                           , ("natToStr negative", strExamples12)
+                           , ("strToNat", strExamples13)
+                           ]]
     , testCase         "strExamples14" $ assert strExamples14
     , testCase "str.power in a model" $ do
         r <- sat $ do xs <- sString "xs"
