@@ -46,9 +46,11 @@ solveCrossword rowRegExps colRegExps = runSMTWith cvc5 $ do
 
         cols <- mapM mkCol colRegExps
 
-        -- constrain each "cell" as they rows/columns intersect:
-        let rowss =           [[r L.!! literal i | i <- [0..numCols-1]] | r <- rows]
-        let colss = transpose [[c L.!! literal i | i <- [0..numRows-1]] | c <- cols]
+        -- The length constraints make every cell a one-character string.
+        -- Comparing substrings keeps the puzzle in cvc5's string theory.
+        let cells n s = [L.listToListAt s (literal i) | i <- [0..n-1]]
+            rowss = map (cells numCols) rows
+            colss = transpose (map (cells numRows) cols)
 
         constrain $ sAnd $ zipWith (.==) (concat rowss) (concat colss)
 
