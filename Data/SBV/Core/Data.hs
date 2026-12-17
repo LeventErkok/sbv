@@ -176,9 +176,10 @@ type SWord (n :: Nat) = SBV (WordN n)
 -- | A symbolic signed bit-vector carrying its size info
 type SInt (n :: Nat) = SBV (IntN n)
 
--- | A symbolic character. Note that this is the full unicode character set.
--- see: <https://smt-lib.org/theories-UnicodeStrings.shtml>
--- for details.
+-- | A symbolic character in the
+-- <https://smt-lib.org/theories-UnicodeStrings.shtml SMT-LIB string alphabet>
+-- (code points 0 through 0x2FFFF). Character terms require Z3's native
+-- @Unicode@ sort. Whole strings can also be used on cvc5.
 type SChar = SBV Char
 
 -- | A symbolic string. Note that a symbolic string is /not/ a list of symbolic characters,
@@ -234,13 +235,18 @@ instance (SymVal a, SymVal [a]) => IsList (SList a) where
                Nothing -> error "IsList.toList used in a symbolic context"
                Just xs -> map literal xs
 
--- | Symbolic arrays. A symbolic array is more akin to a function in SMTLib (and thus in SBV),
--- as opposed to contagious-storage with a finite range as found in many programming languages.
--- Additionally, the domain uses object-equality in the SMTLib semantics. Object equality is
--- the same as regular equality for most types, except for IEEE-Floats, where @NaN@ doesn't compare
--- equal to itself and @+0@ and @-0@ are not distinguished. So, if your index type is a float,
--- then @NaN@ can be stored correctly, and @0@ and @-0@ will be distinguished. If you don't use
--- floats, then you can treat this the same as regular equality in Haskell.
+-- | A symbolic array represents a total function from indices to elements.
+-- Arrays are equal when they agree at every index. On Z3, @SArray Char a@
+-- uses the native @Unicode@ sort, so every index is a valid character.
+--
+-- SBV rejects an array at SMT emission if its index can contain a rational
+-- or a set of floating-point values, including inside a tuple or data type.
+-- The solver could otherwise distinguish arrays at invalid indices.
+-- This applies even to reads. @SArray Integer Rational@ is supported.
+-- Concrete evaluation and C generation are unaffected by this check.
+--
+-- Indices use SMT-LIB object equality. For floating-point indices, this
+-- means that @NaN@ equals itself and @+0@ and @-0@ are distinct indices.
 type SArray a b = SBV (ArrayModel a b)
 
 -- | Symbolic 'Data.Set'. Note that we use 'RCSet', which supports

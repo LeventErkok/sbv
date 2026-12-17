@@ -103,13 +103,12 @@ fromMaybe def = maybe def id
 --   s0 = 'a' :: Char
 -- >>> prove $ \x -> fromJust (sJust x) .== (x :: SChar)
 -- Q.E.D.
--- >>> sat $ \x -> x .== (fromJust sNothing :: SChar)
+-- >>> sat $ \x -> x .== literal 'A' .&& x .== (fromJust sNothing :: SChar)
 -- Satisfiable. Model:
---   s0 = '\NUL' :: Char
+--   s0 = 'A' :: Char
 --
--- Note how we get a satisfying assignment in the last case: The behavior
--- is unspecified, thus the SMT solver picks whatever satisfies the
--- constraints, if there is one.
+-- The result is unspecified, so the solver can choose the character
+-- required by the constraint on @x@.
 fromJust :: forall a. SymVal a => SMaybe a -> SBV a
 fromJust = getJust_1
 

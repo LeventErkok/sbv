@@ -33,20 +33,38 @@
         `sRealToSRational` is unspecified for irrational inputs. To require
         `x` to be rational, use `constrain $ sRationalToSReal (sRealToSRational x) .== x`.
 
-      - In **nested and recursive ADTs**, SBV checks characters, rationals and
-        float sets. Recursive checks can be slow. SBV rejects growing types
+      - In **nested and recursive ADTs**, SBV checks rationals and sets of
+        floats. Recursive checks can be slow. SBV rejects growing types
         that need infinitely many checks when registering the type.
         Equality and list operations now reject unsupported comparisons of
         ADTs containing floats. Use `.===` for object equality.
 
       - **Sets of floats** treat both zeros as one element and exclude `NaN`.
         Proofs reject composite elements containing floats. For elements
-        containing characters or rationals, `full` and `complement` work only
-        when SBV can evaluate them without the solver.
+        containing rationals, `full` and `complement` work only when SBV can
+        evaluate them without the solver. Both now work on `SSet Char` in Z3.
 
-      - SBV rejects **characters** above `'\x2FFFF'` in character and string literals.
-        Symbolic string indexing and `chr` require a logic with uninterpreted functions.
-        On cvc5, replace `QF_S` or `QF_SLIA` with `ALL` or let SBV choose.
+      - **Array equality** could distinguish arrays that agreed at every
+        valid index. SBV now uses Z3's native `Unicode` sort for characters,
+        so every index of an `SArray Char a` is a character. SBV rejects SMT
+        arrays whose indices contain rationals or sets of floats, even for
+        reads. Rational elements and `SSet Rational` remain supported.
+        This restriction applies only to SMT, leaving concrete evaluation
+        and C generation unchanged.
+
+      - Dropping cvc5 support for `SChar` is a **breaking change**.
+        Use Z3 when a query produces character terms. This includes
+        string indexing with `(!!)` or
+        `elemAt`, and can include `reverse`, `map`, `filter`, `foldl`, `foldr`,
+        `elem`, `all` and `any` on strings. On cvc5, use `listToListAt s i`
+        for a one-character substring at a valid index. Whole-string
+        operations still work, including `concat` on `SList String`, which
+        folds over strings. Custom solver records must set `supportsChars`
+        in `SolverCapabilities`. Only Z3 currently enables this extension.
+        The sort name `Unicode` is reserved.
+
+      - SBV rejects **characters** above `'\x2FFFF'` in character and string
+        literals. Symbolic `chr` needs a logic with uninterpreted functions.
 
   * [BACKWARDS COMPATIBILITY] Replace `maxBVWith` and `minBVWith` with `maxBV`
     and `minBV`. Select the solver with `runSMTWith`. Both functions now report
@@ -60,6 +78,12 @@
 
   * SBV now uses the standard SMT-LIB 2 names `str.to_int` (instead of
     `str.to.int`) and `str.from_int` (instead of `int.to.str`).
+
+  * Infer termination measures from string lengths in tuples, including
+    the arguments of `foldl`, `foldr`, `all` and `any` on symbolic strings.
+
+  * Fix conflicting definitions when `foldl` or `foldr` uses the same
+    function with different closure environments.
 
   * Z3 and cvc5 solve more linear `SRational` problems in `sat` and `prove`.
     Z3 also handles rounding better. SBV uses the rational root theorem for

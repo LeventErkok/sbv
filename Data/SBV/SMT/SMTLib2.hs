@@ -409,7 +409,7 @@ declADT = concatMap declGroup . DG.stronglyConnComp . map mkNode
                              <> ["     )" <> parClose]
 
 -- | A prefix encoding of SBV kinds. SMT sorts alone cannot distinguish
--- Char from String, or Rational from Real. Include arities so nested type
+-- Rational from Real. Include arities so nested type
 -- arguments and tuples have unambiguous boundaries.
 validityName :: Kind -> Text
 validityName = binder . ("valid." <>) . encode . byName

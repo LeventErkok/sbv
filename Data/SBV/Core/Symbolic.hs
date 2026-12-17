@@ -2439,7 +2439,7 @@ data SolverCapabilities = SolverCapabilities {
        , supportsApproxReals     :: Bool           -- ^ Supports printing of approximations of reals?
        , supportsDeltaSat        :: Maybe String   -- ^ Supports delta-satisfiability? (With given precision query)
        , supportsIEEE754         :: Bool           -- ^ Supports floating point numbers?
-       , supportsChars           :: Bool           -- ^ Supports the Unicode sort and character literals?
+       , supportsChars           :: Bool           -- ^ Supports Z3's @Unicode@ sort and @(_ Char n)@ literals. Independent of string support.
        , supportsSets            :: Bool           -- ^ Supports set operations?
        , supportsOptimization    :: Bool           -- ^ Supports optimization routines?
        , supportsPseudoBooleans  :: Bool           -- ^ Supports pseudo-boolean operations?

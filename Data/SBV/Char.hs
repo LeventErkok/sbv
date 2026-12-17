@@ -13,12 +13,11 @@
 -- symbolic-strings when working with symbolic characters
 -- and strings.
 --
--- 'SChar' type only covers all unicode characters, following the specification
--- in <https://smt-lib.org/theories-UnicodeStrings.shtml>.
--- However, some of the recognizers only support the Latin1 subset, suffixed
--- by @L1@. The reason for this is that there is no performant way of performing
--- these functions for the entire unicode set. As SMTLib's capabilities increase,
--- we will provide full unicode versions as well.
+-- 'SChar' covers code points 0 through 0x2FFFF, following the specification
+-- in <https://smt-lib.org/theories-UnicodeStrings.shtml>. Symbolic character
+-- operations require Z3's native @Unicode@ sort.
+--
+-- Functions with the suffix @L1@ support only the Latin-1 subset.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE CPP               #-}

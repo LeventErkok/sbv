@@ -13,6 +13,12 @@
 -- you use the @OverloadedLists@ and @OverloadedStrings@ extensions to allow literal
 -- lists and strings to be used as symbolic literals.
 --
+-- When working with strings, use Z3 for operations that produce character
+-- terms. These include 'elemAt' and can include 'reverse', 'map', 'filter',
+-- 'foldl', 'foldr', 'elem', 'all' and 'any'. On cvc5, use 'listToListAt'
+-- to extract a substring. 'concat' on @SList String@ also works on cvc5
+-- because each element of the list is a whole string.
+--
 -- You can find proofs of many list related properties in "Data.SBV.TP.List".
 -----------------------------------------------------------------------------
 

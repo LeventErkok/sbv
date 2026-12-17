@@ -881,8 +881,16 @@ by Rummer and Wahl: <http://www.philipp.ruemmer.org/publications/smt-fpa.pdf>.
 -}
 
 {- $strings
-Support for characters, strings, and regular expressions (initial version contributed by Joel Burget)
-adds support for QF_S logic, described here: <https://smt-lib.org/theories-UnicodeStrings.shtml>
+Strings and regular expressions follow the
+<https://smt-lib.org/theories-UnicodeStrings.shtml SMT-LIB string theory>
+(initial version contributed by Joel Burget). Symbolic characters require
+Z3's @Unicode@ extension. Of the solvers supported by SBV, only Z3 sets
+@supportsChars@ in @SolverCapabilities@. The sort name @Unicode@ is reserved.
+
+Use Z3 when indexing an 'SString' to get an 'SChar'. On cvc5,
+@Data.SBV.List.listToListAt s i@ returns a one-character 'SString' for
+a valid index. Whole-string operations such as concatenation, substring
+search and regular expression matching also work on cvc5.
 
 See "Data.SBV.Char", "Data.SBV.List", "Data.SBV.RegExp" for related functions.
 -}
@@ -1212,11 +1220,10 @@ The argument to @mkSymbolic@ is typically a list of types. The requirement is th
 are mutually recursively defined, you should give them as a list. Otherwise, you can give them all together,
 or one at a time.
 
-For @data Tree a = Leaf a | Fork (Tree a) (Tree a)@, the solver represents the
-leaves of @Tree Char@ by strings. SBV generates a recursive predicate requiring
-each leaf to contain exactly one character. It also checks rational fields
-and sets of floating-point values. @Tree Integer@ and @Tree String@ need no
-predicate. Only fields that can actually store restricted values count.
+For @data Tree a = Leaf a | Fork (Tree a) (Tree a)@, SBV generates a recursive
+predicate to check the rational leaves of @Tree Rational@. It also checks
+sets of floating-point values. @Tree Char@, @Tree Integer@ and @Tree String@
+need no predicate. Only fields that can actually store restricted values count.
 
 These predicates can make queries much slower or cause timeouts, including
 satisfiable queries on cvc5. Lists of children and rational fields introduce
@@ -1225,8 +1232,8 @@ explicit base constructor for recursion through a list.
 
 SBV rejects a growing recursive type at registration if it needs such a
 predicate. For example, @data Keep a = More (Keep (a, a)) a | End@ would
-require infinitely many predicates at @Keep Char@. @Keep Integer@ works,
-as does @Loop Char@ for @data Loop a = Step (Loop (a, a)) Integer | Done@,
+require infinitely many predicates at @Keep Rational@. @Keep Integer@ works,
+as does @Loop Rational@ for @data Loop a = Step (Loop (a, a)) Integer | Done@,
 since the latter never stores its parameter.
 -}
 
