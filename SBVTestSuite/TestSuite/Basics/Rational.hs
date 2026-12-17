@@ -59,7 +59,7 @@ tests = testGroup "Basics.Rational"
    , record "rational_congruenceFun"   $ prove $ \(p :: SRational) q -> let f :: SRational -> SInteger
                                                                             f = uninterpret "f"
                                                                         in p .== q .=> f p .== f q
-   , record "rational_congruenceArray" $ prove $ \(p :: SRational) q (a :: SArray Rational Integer) -> p .== q .=> readArray a p .== readArray a q
+   , testCase "rational_congruenceArray" $ expectIndexRejection "Rational" $ prove $ \(p :: SRational) q (a :: SArray Rational Integer) -> p .== q .=> readArray a p .== readArray a q
 
      -- The value of 1 % (-1) is -1, so the first one is not a theorem, and the second one is.
    , record "rational_negativeDenominator1" $ prove $ \(d :: SInteger) -> d .== -1 .=> (1 .% d) .>= 0

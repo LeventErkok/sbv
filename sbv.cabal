@@ -398,6 +398,7 @@ Test-Suite SBVTest
                   , tasty-hunit
                   , tasty-quickcheck
                   , temporary
+                  , text
   hs-source-dirs  : SBVTestSuite
   main-is         : SBVTest.hs
   other-modules   : Utils.SBVTestFramework
@@ -409,6 +410,7 @@ Test-Suite SBVTest
                   , TestSuite.ADT.Registration
                   , TestSuite.Arrays.InitVals
                   , TestSuite.Arrays.Memory
+                  , TestSuite.Arrays.Extensionality
                   , TestSuite.Arrays.Query
                   , TestSuite.Arrays.Caching
                   , TestSuite.Basics.AllSat
@@ -437,6 +439,7 @@ Test-Suite SBVTest
                   , TestSuite.Basics.QRem
                   , TestSuite.Basics.Quantifiers
                   , TestSuite.Basics.Recursive
+                  , TestSuite.Basics.NativeChar
                   , TestSuite.Basics.Regressions
                   , TestSuite.Basics.TPCaching
                   , TestSuite.Basics.TPSoundness

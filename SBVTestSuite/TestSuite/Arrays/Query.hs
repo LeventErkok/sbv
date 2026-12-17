@@ -36,12 +36,12 @@ tests =
     , goldenCapturedIO "queryArrays9"  $ t q9
     , goldenCapturedIO "queryArrays10" $ t q10
     , goldenCapturedIO "queryArrays11" $ t q11
-    , goldenCapturedIO "queryArrays12" $ t q12
+    , testCase "queryArrays12" $ expectIndexRejection "Rational" $ runSMT q12
     , goldenCapturedIO "queryArrays13" $ t q13
-    , goldenCapturedIO "queryArrays14" $ t q14
-    , goldenCapturedIO "queryArrays15" $ t q15
+    , testCase "queryArrays14" $ expectIndexRejection "Rational" $ runSMT q14
+    , testCase "queryArrays15" $ expectIndexRejection "Rational" $ runSMT q15
     , goldenCapturedIO "queryArrays16" $ t q16
-    , goldenCapturedIO "queryArrays17" $ t q17
+    , testCase "queryArrays17" $ expectIndexRejection "Rational" $ runSMT q17
     ]
     where t tc goldFile = do r <- runSMTWith defaultSMTCfg{verbose=True, redirectVerbose=Just goldFile} tc
                              appendFile goldFile ("\n FINAL:" ++ show r ++ "\nDONE!\n")

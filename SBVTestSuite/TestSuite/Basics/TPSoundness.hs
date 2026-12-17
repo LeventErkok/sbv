@@ -38,7 +38,7 @@ import Data.SBV.Tuple ((^.), _1)
 import Control.Exception (try, throw, throwIO, Exception, ErrorCall(..), SomeException)
 import Control.Monad.Trans (liftIO)
 import Data.IORef        (newIORef, readIORef, writeIORef)
-import Data.List         (isPrefixOf)
+import Data.List         (isInfixOf, isPrefixOf)
 import Data.Typeable     (Typeable)
 
 -- | Run an exploit. The gold file should show SBV rejecting it, or at least not trusting the result. The exploit
@@ -79,6 +79,9 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_hypothesisInMeasure" hypothesisInMeasure
    , exploit "tpSound_appendNotGuarded"    appendNotGuarded
    , exploit "tpSound_quantifiedRational"  quantifiedRational
+   , testCase "tpSound_quantifiedRationalGuard" $ do
+        script <- generateSMTBenchmarkSat $ quantifiedBool rationalGoal
+        any (\l -> "(exists " `isInfixOf` l && "(sbv.rat.isRational " `isInfixOf` l) (lines script) @? script
    , exploit "tpSound_quantifiedChar"      quantifiedChar
    , exploit "tpSound_quantifiedNested"    quantifiedNested
    , exploit "tpSound_rationalAssumed"     rationalAssumed
@@ -483,12 +486,14 @@ appendNotGuarded _ = lemma "negativeLength" (\(Forall n) -> length (grow n) .< 0
   where grow :: SInteger -> SList Integer
         grow = smtProductiveFunction "growTP" $ \n -> grow n L.++ [1]
 
--- | Rationals are pairs of integers for the solver, with a positive denominator. Free variables were restricted
--- accordingly, but quantified ones were not: With a zero denominator we get a value that is equal to everything.
-quantifiedRational :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "q" Rational -> SBool))
-quantifiedRational _ = lemma "oneIsTwo" (\(Exists q) -> q .== 1 .&& q .== 2) []
+-- | Bound variables need the same domain restriction as free variables.
+rationalGoal :: Exists "q" Rational -> SBool
+rationalGoal (Exists q) = q .== 1 .&& q .== 2
 
--- | Same problem with characters, which are strings of length one for the solver.
+quantifiedRational :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "q" Rational -> SBool))
+quantifiedRational _ = lemma "oneIsTwo" rationalGoal []
+
+-- | No character can form a singleton string of length two.
 quantifiedChar :: (SMTConfig -> SMTConfig) -> TP (Proof (Exists "c" Char -> SBool))
 quantifiedChar _ = lemma "twoChars" (\(Exists c) -> length (L.singleton c) .== 2) []
 

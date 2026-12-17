@@ -1,0 +1,244 @@
+-----------------------------------------------------------------------------
+-- | Character sorts, character-free strings and the remaining restricted keys.
+-----------------------------------------------------------------------------
+
+{-# LANGUAGE DataKinds           #-}
+{-# LANGUAGE FlexibleInstances   #-}
+{-# LANGUAGE OverloadedStrings   #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell     #-}
+{-# LANGUAGE TypeApplications    #-}
+
+{-# OPTIONS_GHC -Wall -Werror -Wno-unused-top-binds #-}
+
+module TestSuite.Basics.NativeChar (tests) where
+
+import Control.Exception (evaluate, try)
+import Data.List (isInfixOf)
+import Data.Proxy (Proxy(..))
+import qualified Data.Text as Text
+import Test.Tasty.HUnit (assertEqual)
+
+import Data.SBV.Control
+import qualified Data.SBV.Char as C
+import qualified Data.SBV.List as L
+import qualified Data.SBV.Maybe as M
+import qualified Data.SBV.RegExp as R
+import qualified Data.SBV.Set as S
+import qualified Data.SBV.Tuple as T
+import Utils.SBVTestFramework
+
+data Unicode
+data UnicodeText
+
+mkSymbolic [''Unicode]
+mkSymbolic [''UnicodeText]
+
+type Restricted = ArrayModel Rational Bool
+type Ordinary   = ArrayModel Integer Bool
+
+newtype Phantom a = Phantom Integer
+newtype Holder a = Holder a
+newtype ArrayField = ArrayField Restricted
+newtype RationalKey = RationalKey Rational
+
+mkSymbolic [''Phantom, ''Holder, ''ArrayField, ''RationalKey]
+
+tests :: TestTree
+tests = testGroup "Basics.NativeChar"
+  [ testCase "tuple model" $ do
+      result <- runSMT $ do
+        t :: STuple Integer Char <- free_
+        constrain $ T.fst t .== 1 .&& C.ord (T.snd t) .== 97
+        query $ ensureSat >> getValue t
+      assertEqual "tuple fields" (1, 'a') result
+  , testCase "Just model" $ do
+      result <- runSMT $ do
+        t :: SMaybe Char <- free_
+        constrain $ M.isJust t .&& C.ord (M.fromJust t) .== 97
+        query $ ensureSat >> getValue t
+      assertEqual "Just field" (Just 'a') result
+    -- Without an ord constraint Z3 5.5.0 can supply the string "!0!".
+  , testCase "tuple model with free character" $ do
+      (i, c) <- runSMT $ do
+        t :: STuple Integer Char <- free_
+        constrain $ T.fst t .== 1
+        query $ ensureSat >> getValue t
+      assertEqual "integer field" 1 i
+      assert $ c <= '\x2ffff'
+  , testCase "Just model with free character" $ do
+      value <- runSMT $ do
+        t :: SMaybe Char <- free_
+        constrain $ M.isJust t
+        query $ ensureSat >> getValue t
+      assert $ maybe False (<= '\x2ffff') value
+  , testCase "seq.map model" mappedModel
+  , testCase "literal above maximum" $ expectSBVError ["Character constant is out of range", "196608"] $
+      evaluate $ length $ show (literal '\x30000')
+  , testCase "reserved Unicode" $ expectSBVError ["reserved", "Unicode"] $
+      generateSMTBenchmarkSat (\(x :: SUnicode) y -> x ./= y) >>= evaluate . length
+  , testCase "nearby sort" $ assertIsSat $ \(x :: SUnicodeText) y -> x ./= y
+  , testGroup "cvc5" cvc5Tests
+  , testGroup "keys" keyTests
+  ]
+
+-- Z3 5.5.0 can leave seq.map in the reply. Supply a definition for the
+-- string variable so that getValue sees the actual solver response.
+mappedModel :: Assertion
+mappedModel = do
+  let backend = solver z3
+      define = Text.replace "(declare-fun s0 () String)"
+                            "(define-fun s0 () String (seq.map (lambda ((x Unicode)) (_ Char 65)) \"abc\"))"
+      cfg = z3{solver = backend{preprocess = define . preprocess backend}}
+  result <- try $ runSMTWith cfg $ do
+    setLogic Logic_ALL
+    s <- sString "mapped"
+    query $ ensureSat >> getValue s
+  case result of
+    Right s -> assertEqual "mapped string" "AAA" s
+    Left e  -> do
+      maybe False (isInfixOf "seq.map") (sbvExceptionReceived e) @? show e
+      maybe False (isInfixOf "SString") (sbvExceptionExpected e) @? show e
+
+-- Keep the successful controls independent of the rejection tests.
+cvc5Tests :: [TestTree]
+cvc5Tests =
+  [ testCase "string declaration" $ check cvc5 Sat $ sString_ >> pure sTrue
+  , testCase "character declaration" $ reject $ sChar_ >> pure sTrue
+  , testCase "string field" $ check cvc5 Sat $ M.isJust <$> (free_ :: Symbolic (SMaybe String))
+  , testCase "character field" $ reject $ M.isJust <$> (free_ :: Symbolic (SMaybe Char))
+  , testCase "string binder" $ check cvc5 Sat $ pure $ quantifiedBool $ \(Exists (s :: SString)) -> s .== "A"
+  , testCase "character binder" $ reject $ pure $ quantifiedBool $ \(Exists (c :: SChar)) -> c .== literal 'A'
+  , testCase "string signature" $ check cvc5 Sat $ pure $ (uninterpret "f" :: SInteger -> SString) 0 .== "A"
+  , testCase "character signature" $ reject $ pure $ (uninterpret "f" :: SInteger -> SChar) 0 .== literal 'A'
+  , testCase "late string" $ late (freshVar_ :: Query SString)
+  , testCase "late character" $ expectCharRejection $ late (freshVar_ :: Query SChar)
+  , testCase "construction" $ strings $ \s -> (s L.++ L.nil) .== "123" .&& s .< "124" .&& L.listEq s "123"
+  , testCase "slices" $ strings $ \s ->
+      let (a, b) = L.splitAt 1 s
+      in sAnd [L.length s .== 3, sNot (L.null s), L.tail s .== "23", L.init s .== "12"
+              ,L.take 1 s .== "1", L.drop 1 s .== "23", a .== "1", b .== "23"
+              ,L.subList s 1 2 .== "23", L.listToListAt s 1 .== "2"]
+  , testCase "search" $ strings $ \s ->
+      sAnd [L.isPrefixOf "1" s, L.isSuffixOf "3" s, L.isInfixOf "2" s
+           ,L.indexOf s "2" .== 1, L.offsetIndexOf s "3" 1 .== 2, L.replace s "2" "X" .== "1X3"]
+  , testCase "regex" $ strings $ \s -> R.match s (R.Literal "123")
+  , testCase "literal elem" $ strings $ L.elem (literal '2')
+  , testCase "concat whole strings" $ check cvc5 Unsat $ do
+      xs :: SList String <- free_
+      constrain $ xs .== literal ["1", "23"]
+      pure $ L.concat xs ./= "123"
+  , testCase "symbolic elem" $ reject $ L.elem <$> sChar_ <*> sString_
+  , testGroup "character terms"
+      [ testCase nm $ reject $ f <$> sString_
+      | (nm, f) <- [ ("elemAt", \s -> L.elemAt s 0 .== literal 'A')
+                     , ("reverse", \s -> L.reverse s .== "A")
+                     , ("map", \s -> L.map C.toUpperL1 s .== "A")
+                     , ("filter", \s -> L.filter C.isDigit s .== "1")
+                     , ("foldr", \s -> L.foldr (\(c :: SChar) (n :: SInteger) -> C.ord c + n) 0 s .== (1 :: SInteger))
+                     , ("all", L.all C.isDigit)
+                     , ("any", L.any C.isDigit)
+                     ]]
+  ]
+ where
+  reject = expectCharRejection . status cvc5
+  strings f = check cvc5 Unsat $ do
+    s <- sString_
+    constrain $ s .== "123"
+    pure $ sNot (f s)
+  late var = do
+    r <- runSMTWith cvc5 $ query $ ensureSat >> var >> checkSat
+    assertEqual "after late declaration" Sat r
+
+check :: SMTConfig -> CheckSatResult -> Symbolic SBool -> Assertion
+check cfg expected p = status cfg p >>= assertEqual "solver status" expected
+
+status :: SMTConfig -> Symbolic SBool -> IO CheckSatResult
+status cfg p = runSMTWith cfg $ do
+  setTimeOut 5000
+  p >>= constrain
+  query checkSat
+
+keyTests :: [TestTree]
+keyTests =
+  [ testCase "concrete Rational key" $ do
+      let key = 5 / 3 :: SRational
+      assertEqual "concrete read" (Just True) $ unliteral $ readArray (writeArray (constArray sFalse) key sTrue) key
+  , testCase "ordinary Float" $ check z3 Sat $ do
+      a :: SArray Float Bool <- free_
+      pure $ readArray a 1
+  , testCase "set of floats" $ expectIndexRejection "Float" $ runSMT $ do
+      _ :: SArray (RCSet Float) Bool <- free_
+      query checkSat
+  , testCase "list of rationals" $ expectIndexRejection "Rational" $ runSMT $ do
+      _ :: SArray [Rational] Bool <- free_
+      query checkSat
+  , testCase "set of rationals" $ expectIndexRejection "Rational" $ runSMT $ do
+      _ :: SArray (RCSet Rational) Bool <- free_
+      query checkSat
+  , testCase "nested array" $ expectIndexRejection "Rational" $ runSMT $ do
+      _ :: SArray Integer (ArrayModel Rational Bool) <- free_
+      query checkSat
+  , testCase "phantom array parameter" $ check z3 Sat $ do
+      x <- free_ @(Phantom Restricted)
+      pure $ getPhantom_1 x .== 7
+  , testCase "ordinary stored array" $ check z3 Sat $ do
+      x <- free_ @(Holder Ordinary)
+      pure $ readArray (getHolder_1 x) 1
+  , testCase "ordinary then restricted" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerType (Proxy @(Holder Ordinary))
+      registerType (Proxy @(Holder Restricted))
+      query checkSat
+  , testCase "restricted then ordinary" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerType (Proxy @(Holder Restricted))
+      registerType (Proxy @(Holder Ordinary))
+      query checkSat
+  , testCase "late restricted instance" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerType (Proxy @(Holder Ordinary))
+      query $ do
+        ensureSat
+        registerType (Proxy @(Holder Restricted))
+        checkSat
+  , testCase "function argument" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerFunction (uninterpret "accept" :: SBV Restricted -> SBool)
+      query checkSat
+  , testCase "function result" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerFunction (uninterpret "produce" :: SInteger -> SBV Restricted)
+      query checkSat
+  , testCase "defined function parameter" $ expectIndexRejection "Rational" $ runSMT $ do
+      registerFunction $ smtFunction "readAtOne" $ \(a :: SArray Rational Bool) -> readArray a 1
+      query checkSat
+  , testCase "quantifier binder" $ expectIndexRejection "Rational" $ runSMT $ do
+      constrain $ \(Exists (a :: SBV Restricted)) -> readArray a 1
+      query checkSat
+  , testCase "fixed array field" $ expectIndexRejection "Rational" $ runSMT $ do
+      _ <- free_ @ArrayField
+      query checkSat
+  , testCase "ADT key with Rational field" $ expectIndexRejection "Rational" $ runSMT $ do
+      _ :: SArray RationalKey Bool <- free_
+      query checkSat
+  , testCase "array key with Rational elements" $ expectIndexRejection "Rational" $ runSMT $ do
+      _ :: SArray (ArrayModel Integer Rational) Bool <- free_
+      query checkSat
+  , testCase "late Rational key" $ expectIndexRejection "Rational" $ runSMTWith cvc5 $ query $ do
+      ensureSat
+      _ :: SArray Rational Bool <- freshVar_
+      checkSat
+  , testCase "late Integer key" $ do
+      result <- runSMTWith cvc5 $ query $ do
+        ensureSat
+        a :: SArray Integer Rational <- freshVar_
+        constrain $ readArray (writeArray a 1 2) 1 ./= 2
+        checkSat
+      assertEqual "late read after write" Unsat result
+  , testCase "Rational set" $ check z3 Unsat $ do
+      s :: SSet Rational <- free_
+      pure $ S.notMember 1 (S.insert 1 s)
+  ] ++ [testGroup nm
+         [ testCase "Rational key" $ expectIndexRejection "Rational" $ status cfg $ do
+              a :: SArray Rational Bool <- free_
+              pure $ readArray a 1
+         , testCase "Integer key and Rational value" $ check cfg Unsat $ do
+              a :: SArray Integer Rational <- free_
+              pure $ readArray (writeArray a 1 2) 1 ./= 2
+         ] | (nm, cfg) <- [("Z3", z3), ("cvc5", cvc5)]]

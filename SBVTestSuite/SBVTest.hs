@@ -22,6 +22,7 @@ import qualified TestSuite.ADT.PExpr
 import qualified TestSuite.ADT.Registration
 import qualified TestSuite.Arrays.InitVals
 import qualified TestSuite.Arrays.Memory
+import qualified TestSuite.Arrays.Extensionality
 import qualified TestSuite.Arrays.Query
 import qualified TestSuite.Arrays.Caching
 import qualified TestSuite.Basics.AllSat
@@ -50,6 +51,7 @@ import qualified TestSuite.Basics.PseudoBoolean
 import qualified TestSuite.Basics.QRem
 import qualified TestSuite.Basics.Quantifiers
 import qualified TestSuite.Basics.Recursive
+import qualified TestSuite.Basics.NativeChar
 import qualified TestSuite.Basics.Regressions
 import qualified TestSuite.Basics.TPCaching
 import qualified TestSuite.Basics.TPSoundness
@@ -163,6 +165,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.ADT.Registration.tests
                       , TestSuite.Arrays.InitVals.tests
                       , TestSuite.Arrays.Memory.tests
+                      , TestSuite.Arrays.Extensionality.tests
                       , TestSuite.Arrays.Query.tests
                       , TestSuite.Arrays.Caching.tests
                       , TestSuite.Basics.AllSat.tests
@@ -193,6 +196,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Basics.QRem.tests
                       , TestSuite.Basics.Quantifiers.tests
                       , TestSuite.Basics.Recursive.tests
+                      , TestSuite.Basics.NativeChar.tests
                       , TestSuite.Basics.Regressions.tests
                       , TestSuite.Basics.TPCaching.tests
                       , TestSuite.Basics.TPSoundness.tests

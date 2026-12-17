@@ -21,6 +21,7 @@ module Utils.SBVTestFramework (
           showsAs
         , runSAT, numberOfModels
         , assert, assertIsThm, assertIsntThm, assertIsSat, assertIsntSat
+        , expectSBVError, expectCharRejection, expectIndexRejection
         , goldenString
         , goldenVsStringShow
         , goldenCapturedIO
@@ -68,6 +69,20 @@ import System.IO hiding (stderr)
 import System.IO.Temp (withSystemTempDirectory)
 
 import Data.SBV.Internals (runSymbolic, Result, SBVRunMode(..), IStage(..), SBV(..), SVal(..), showModel, SMTModel(..), QueryContext(..), Outputtable)
+
+-- | A solver error, a timeout, and an unrelated SBV error all fail the test.
+expectSBVError :: [String] -> IO a -> Assertion
+expectSBVError fragments action = do
+  result <- try (action >>= evaluate)
+  case result of
+    Left (e :: C.ErrorCall) -> let msg = C.displayException e in all (`isInfixOf` msg) fragments @? msg
+    Right _                 -> assertFailure $ "Expected SBV diagnostic containing " ++ show fragments
+
+expectCharRejection :: IO a -> Assertion
+expectCharRejection = expectSBVError ["CVC5", "does not support symbolic characters"]
+
+expectIndexRejection :: String -> IO a -> Assertion
+expectIndexRejection kind = expectSBVError ["Unsupported array index", kind]
 
 -- | Generic assertion. This is less safe than usual, but will do.
 assert :: AssertionPredicable t => t -> Assertion
