@@ -2027,6 +2027,13 @@ cReachableValues cfg assignments tables = foldl reach Set.empty
          | True = foldl reach (Set.insert sv visited)
                         (maybe [] (cExpressionDependencies cfg tables) (Map.lookup sv assignments))
 
+-- | Empty lists and strings have no backing storage. Keep their descriptors
+-- inline so comparisons with the empty sequence can recognize the literal.
+emptySequence :: CV -> Bool
+emptySequence (CV KList{} (CList []))   = True
+emptySequence (CV KString (CString "")) = True
+emptySequence _                         = False
+
 -- | Give managed constants function-wide backing storage. Rendering compound
 -- literals inside a conditional would otherwise leave dangling pointers when
 -- a descriptor is used after that branch exits. A lowering may elide a live
@@ -2041,7 +2048,8 @@ stabilizeCConstants cfg adts typeWidth constants
     , filter ((`Set.notMember` stabilizedValues) . fst) constants
     )
  where env = CRenderEnv cfg adts constants
-       stabilized = [(sv, cv) | (sv, cv) <- constants, isArray sv || definedFunctionResultNeedsClone cfg adts (kindOf sv)]
+       stabilized = [(sv, cv) | (sv, cv) <- constants, not (emptySequence cv)
+                              , isArray sv || definedFunctionResultNeedsClone cfg adts (kindOf sv)]
        stabilizedValues = Set.fromList (map fst stabilized)
 
 -- | Recognize total bit-vector operations that may be computed before a
@@ -2576,10 +2584,6 @@ ppExpr :: CRenderEnv
        -> Bool
        -> (Doc, Set.Set CRequirement, [Doc])
 ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (typ, var) declareResult
-  | requiresExtensionalEquality adts op (map kindOf opArgs)
-  , not (op `elem` [Equal False, Equal True, NotEqual] && all isArray opArgs)
-  = error $ "SBV->C: " ++ show op ++ " requires general extensional array equality, including array-valued elements or fields."
-  | True
   = ( vcat $ declarations
           ++ loweringSetup selected
           ++ [assignment]
@@ -2603,13 +2607,36 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
 
         renderedArgs = map (showSV env) opArgs
 
+        -- A binary comparison with nil never inspects an element, even
+        -- when it contains arrays. Test the full size_t length directly.
+        -- An n-ary distinct may still have to compare two nonempty lists.
+        selected
+          | equalityOp
+          , [a, b] <- opArgs
+          , isList a || kindOf a == KString
+          , Just xs <- againstEmpty a b
+          = expressionLowering [if isList xs then CRequiresLists else CRequiresText]
+            $ parens (showSV env xs) P.<> text (if op == NotEqual then ".length != 0" else ".length == 0")
+          | requiresExtensionalEquality adts op (map kindOf opArgs)
+          , not (equalityOp && all isArray opArgs)
+          = error $ "SBV->C: " ++ show op ++ " requires general extensional array equality, including array-valued elements or fields."
+          | True
+          = regular
+
+        equalityOp = op `elem` [Equal False, Equal True, NotEqual]
+
+        againstEmpty a b
+          | Just cv <- lookup a consts, emptySequence cv = Just b
+          | Just cv <- lookup b consts, emptySequence cv = Just a
+          | True                                         = Nothing
+
         -- Precedence is intentional, not a uniqueness invariant: aggregate
         -- storage operations precede scalar operations touching their fields;
         -- exact/mapped casts precede native fallbacks. In particular FP owns
         -- BV/FP reinterpretation, including interchange vectors wider than 64.
         -- Ite and short-circuit booleans are scheduled separately; only total
         -- bit-vector Ite can reach this dispatch through eager speculation.
-        selected = fromMaybe legacy $ chooseLowering
+        regular = fromMaybe legacy $ chooseLowering
           [ arrayExpr cfg (`lookup` functionNames) (`lookup` structuredLambdaNames) op opArgs resultSV renderedArgs
           , tableExpr cfg (showSV env) op resultSV
           , setExpr cfg op opArgs (kindOf resultSV) renderedArgs

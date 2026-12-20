@@ -128,6 +128,7 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "execute IEEE native floating-point remainders" nativeFloatingRemainders
   , testCase "declare rounding modes in nested collections" collectionRoundingModes
   , testCase "relink library drivers after component changes" libraryDriverDependencies
+  , testCase "compare lists and strings with nil by length" emptySequenceComparisons
   , arrayCollectionComparisons
   , testCase "preserve external prototypes in libraries" libraryExternalPrototypes
   , testCase "reject empty or conflicting libraries before rendering" libraryValidation
@@ -628,6 +629,44 @@ libraryDriverDependencies = withSystemTempDirectory "sbv-library-dependencies" $
   (queryExit, _, queryError) <- readProcessWithExitCode "make" ["-q", "-C", dir, "-W", "component.c", "dependencyLibrary_driver"] ""
   assertEqual queryError (ExitFailure 1) queryExit
 
+-- | Comparing with nil must never inspect array elements. Exercise both
+-- operand orders and a local literal in a defined function. A length of
+-- 256 would look empty if converted to the mapped 8-bit SInteger.
+emptySequenceComparisons :: Assertion
+emptySequenceComparisons = withSystemTempDirectory "sbv-empty-sequence" $ \dir -> do
+  compileToC (Just dir) "compareEmpty" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgArrayEqualityLimit 0
+    cgIntegerSize 8
+    emptyList <- cgInput "emptyList" :: SBVCodeGen SBool
+    bytes     <- cgInput "bytes"     :: SBVCodeGen (SList Word8)
+    str       <- cgInput "str"       :: SBVCodeGen SString
+    let arr    = constArray emptyList :: SArray Word8 Bool
+        arrays = ite emptyList SL.nil (SL.singleton arr)
+        pairs  = ite emptyList SL.nil (SL.singleton (tuple (emptyList, arr)))
+    cgOutput "equal"    (arrays .== SL.nil)
+    cgOutput "same"     (SL.nil .=== arrays)
+    cgOutput "nonempty" (arrays ./= SL.nil)
+    cgOutput "nested"   (smtFunction "emptyPairs" (SL.nil .==) pairs)
+    cgOutput "noBytes"  (bytes .=== SL.nil)
+    cgOutput "hasText"  (SL.nil ./= str)
+  appendFile (dir </> "compareEmpty.c") $ unlines
+    [ "int main(void) {"
+    , "  SWord8 data[256] = {0};"
+    , "  for (int i = 0; i < 2; ++i) {"
+    , "    bool empty = i == 0, equal, same, nonempty, nested, noBytes, hasText;"
+    , "    size_t n = empty ? 0 : 256;"
+    , "    compareEmpty(empty, (SBVList_u8) {data, n}, sbv_string_borrow(data, n, n),"
+    , "                 &equal, &same, &nonempty, &nested, &noBytes, &hasText);"
+    , "    if (equal != empty || same != empty || nonempty == empty || nested != empty) return 1;"
+    , "    if (noBytes != empty || hasText == empty) return 2;"
+    , "  }"
+    , "  return 0;"
+    , "}"
+    ]
+  runEmbeddedCaller dir "compareEmpty"
+
 -- | Reject direct and nested array comparisons, including sequence operations
 -- that implicitly compare elements and comparisons inside defined functions.
 -- Every rejection must precede file creation, even after a valid library entry.
@@ -675,7 +714,8 @@ arrayCollectionComparisons = testGroup "reject comparisons of array-valued colle
                ++ named "adt_"       (comparisons (Proxy @CodeGenArrayBox))
                ++ named "envelope_"  (comparisons (Proxy @CodeGenArrayEnvelope))
                ++ named "recursive_" (comparisons (Proxy @(Either CodeGenTree CodeGenArrayBox)))
-               ++ [ ("defined", binary (Proxy @[ArrayModel Word8 Word8]) (smtFunction "compareArrayElements" (.===)))
+               ++ [ ("distinctWithNil", binary (Proxy @[ArrayModel Word8 Word8]) (\xs ys -> distinct [xs, SL.nil, ys]))
+                  , ("defined", binary (Proxy @[ArrayModel Word8 Word8]) (smtFunction "compareArrayElements" (.===)))
                   , ("definedSearch", binary (Proxy @[ArrayModel Word8 Word8])
                       (smtFunction "findArrayElements" (\left right -> sequenceExpr SeqIndexOf left right [unSBV (0 :: SInteger)] :: SInteger)))
                   , ("lambda", cgReturn (lambdaArray (\index -> tuple (constArray index :: SArray Word8 Word8, index)

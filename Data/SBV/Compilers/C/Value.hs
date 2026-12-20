@@ -80,11 +80,14 @@ byValueEqual cfg strong kind left right
   | kind == KString                           = parens $ call textCompareName [left, right] <+> text "== 0"
   | isList kind                               = call (listHelperName kind "equal") [left, right]
   | isSet kind                                = call (setHelperName kind "equal") [left, right]
-  | isArray kind                              = text "(abort(), false)"
+  | isArray kind                              = ignoreOperands (text "abort(), false")
   | KTuple fields <- kind                     = tupleEquality fields
   | isConcreteADTReference kind               = call (adtEqualName strong kind) [left, right]
   | True                                      = left <+> text "==" <+> right
- where tupleEquality []     = parens . fsep . punctuate comma $ [text "(void)" <+> parens left, text "(void)" <+> parens right, text "true"]
+ where -- Generated element helpers still take two parameters in these cases.
+       ignoreOperands result = parens . fsep . punctuate comma $ [text "(void)" <+> parens left, text "(void)" <+> parens right, result]
+
+       tupleEquality []     = ignoreOperands (text "true")
        tupleEquality fields = parens . fsep . punctuate (text " &&") $
          zipWith equalField [1 :: Int ..] fields
 
