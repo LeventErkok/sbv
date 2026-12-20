@@ -649,16 +649,18 @@ emptySequenceComparisons = withSystemTempDirectory "sbv-empty-sequence" $ \dir -
     cgOutput "same"     (SL.nil .=== arrays)
     cgOutput "nonempty" (arrays ./= SL.nil)
     cgOutput "nested"   (smtFunction "emptyPairs" (SL.nil .==) pairs)
-    cgOutput "noBytes"  (bytes .=== SL.nil)
+    cgOutput "noBytes"  (SL.null bytes)
     cgOutput "hasText"  (SL.nil ./= str)
+    cgReturn (SL.null arrays)
   appendFile (dir </> "compareEmpty.c") $ unlines
     [ "int main(void) {"
     , "  SWord8 data[256] = {0};"
     , "  for (int i = 0; i < 2; ++i) {"
     , "    bool empty = i == 0, equal, same, nonempty, nested, noBytes, hasText;"
     , "    size_t n = empty ? 0 : 256;"
-    , "    compareEmpty(empty, (SBVList_u8) {data, n}, sbv_string_borrow(data, n, n),"
-    , "                 &equal, &same, &nonempty, &nested, &noBytes, &hasText);"
+    , "    bool result = compareEmpty(empty, (SBVList_u8) {data, n}, sbv_string_borrow(data, n, n),"
+    , "                               &equal, &same, &nonempty, &nested, &noBytes, &hasText);"
+    , "    if (result != empty) return 3;"
     , "    if (equal != empty || same != empty || nonempty == empty || nested != empty) return 1;"
     , "    if (noBytes != empty || hasText == empty) return 2;"
     , "  }"

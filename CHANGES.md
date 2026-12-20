@@ -89,6 +89,10 @@
   * Fix conflicting definitions when `foldl` or `foldr` uses the same
     function with different closure environments.
 
+  * `Data.SBV.List.null` now compares symbolic lists and strings directly
+    with `nil`. Generated C uses the full list or string length for this
+    check, even with a narrow `cgIntegerSize` or array-valued elements.
+
   * `getFunction` and model extraction now decode large function tables
     that Z3 splits across nested `let` bindings.
 

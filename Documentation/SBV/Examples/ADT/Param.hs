@@ -160,7 +160,7 @@ genE = sat $ do e1 :: SExpr String Integer <- free "e1"
 -- >>> queryE
 -- e1: (let a = (0 * 0) in (-1 * -3))
 -- e2: -2
--- e3: (let a = 1 % 1 in a)
+-- e3: (let a = (-1) % 1 in a)
 queryE :: IO ()
 queryE = runSMT $ do
            e1 :: SExpr String Integer <- free "e1"

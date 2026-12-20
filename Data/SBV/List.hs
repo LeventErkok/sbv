@@ -152,7 +152,7 @@ import Data.Proxy
 length :: forall a. SymVal a => SList a -> SInteger
 length = lift1 False (SeqLen (kindOf (Proxy @a))) (Just (fromIntegral . P.length))
 
--- | @`null` s@ is True iff the list is empty
+-- | @`null` s@ is 'True' iff the list is empty.
 --
 -- >>> prove $ \(l :: SList Word16) -> null l .<=> length l .== 0
 -- Q.E.D.
@@ -166,8 +166,10 @@ null :: SymVal a => SList a -> SBool
 null l
   | Just cs <- unliteral l
   = literal (P.null cs)
+  -- Comparing with nil never compares elements, so object equality
+  -- works even for lists containing floating-point values.
   | True
-  = length l .== 0
+  = l .=== nil
 
 -- | @`head`@ returns the first element of a list. Unspecified if the list is empty.
 --

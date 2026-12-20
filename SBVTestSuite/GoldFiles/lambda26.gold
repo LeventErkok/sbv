@@ -24,29 +24,30 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] (define-fun s2 () Int 1)
+[GOOD] (define-fun s3 () (Seq (Seq Int)) (as seq.empty (Seq (Seq Int))))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (SBVTuple2 (Seq Int) (Seq (Seq Int)))) ; tracks user variable "arg"
-[GOOD] (declare-fun s11 () (Seq Int)) ; tracks user variable "sbv.internal.s11"
+[GOOD] (declare-fun s12 () (Seq Int)) ; tracks user variable "sbv.internal.s12"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s3 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
-[GOOD] (define-fun s4 () Int (seq.len s3))
-[GOOD] (define-fun s5 () Bool (= s1 s4))
+[GOOD] (define-fun s4 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
+[GOOD] (define-fun s5 () Bool (= s3 s4))
 [GOOD] (define-fun s6 () (Seq Int) (proj_1_SBVTuple2 s0))
-[GOOD] (define-fun s7 () (Seq Int) (seq.nth s3 s1))
-[GOOD] (define-fun s8 () Int (- s4 s2))
-[GOOD] (define-fun s9 () (Seq (Seq Int)) (seq.extract s3 s2 s8))
-[GOOD] (define-fun s10 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s9))
-[GOOD] (define-fun s12 () (Seq Int) (seq.++ s7 s11))
-[GOOD] (define-fun s13 () (Seq Int) (ite s5 s6 s12))
-[GOOD] (define-fun s14 () Int (seq.len s6))
-[GOOD] (define-fun s15 () Bool (>= s14 s1))
+[GOOD] (define-fun s7 () (Seq Int) (seq.nth s4 s1))
+[GOOD] (define-fun s8 () Int (seq.len s4))
+[GOOD] (define-fun s9 () Int (- s8 s2))
+[GOOD] (define-fun s10 () (Seq (Seq Int)) (seq.extract s4 s2 s9))
+[GOOD] (define-fun s11 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s10))
+[GOOD] (define-fun s13 () (Seq Int) (seq.++ s7 s12))
+[GOOD] (define-fun s14 () (Seq Int) (ite s5 s6 s13))
+[GOOD] (define-fun s15 () Int (seq.len s6))
+[GOOD] (define-fun s16 () Bool (>= s15 s1))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s15))
+[GOOD] (assert (not s16))
 [SEND] (check-sat)
 [RECV] unsat
 *** Solver   : Z3
@@ -71,43 +72,44 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] (define-fun s2 () Int 1)
+[GOOD] (define-fun s3 () (Seq (Seq Int)) (as seq.empty (Seq (Seq Int))))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (SBVTuple2 (Seq Int) (Seq (Seq Int)))) ; tracks user variable "arg"
-[GOOD] (declare-fun s11 () (Seq Int)) ; tracks user variable "sbv.internal.s11"
+[GOOD] (declare-fun s12 () (Seq Int)) ; tracks user variable "sbv.internal.s12"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s3 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
-[GOOD] (define-fun s4 () Int (seq.len s3))
-[GOOD] (define-fun s5 () Bool (= s1 s4))
+[GOOD] (define-fun s4 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
+[GOOD] (define-fun s5 () Bool (= s3 s4))
 [GOOD] (define-fun s6 () (Seq Int) (proj_1_SBVTuple2 s0))
-[GOOD] (define-fun s7 () (Seq Int) (seq.nth s3 s1))
-[GOOD] (define-fun s8 () Int (- s4 s2))
-[GOOD] (define-fun s9 () (Seq (Seq Int)) (seq.extract s3 s2 s8))
-[GOOD] (define-fun s10 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s9))
-[GOOD] (define-fun s12 () (Seq Int) (seq.++ s7 s11))
-[GOOD] (define-fun s13 () (Seq Int) (ite s5 s6 s12))
-[GOOD] (define-fun s14 () Int (seq.len s6))
-[GOOD] (define-fun s15 () (Seq Int) (proj_1_SBVTuple2 s10))
-[GOOD] (define-fun s16 () Int (seq.len s15))
-[GOOD] (define-fun s17 () Bool (not s5))
-[GOOD] (define-fun s18 () Bool (> s14 s16))
-[GOOD] (define-fun s19 () Bool (=> s17 s18))
+[GOOD] (define-fun s7 () (Seq Int) (seq.nth s4 s1))
+[GOOD] (define-fun s8 () Int (seq.len s4))
+[GOOD] (define-fun s9 () Int (- s8 s2))
+[GOOD] (define-fun s10 () (Seq (Seq Int)) (seq.extract s4 s2 s9))
+[GOOD] (define-fun s11 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s10))
+[GOOD] (define-fun s13 () (Seq Int) (seq.++ s7 s12))
+[GOOD] (define-fun s14 () (Seq Int) (ite s5 s6 s13))
+[GOOD] (define-fun s15 () Int (seq.len s6))
+[GOOD] (define-fun s16 () (Seq Int) (proj_1_SBVTuple2 s11))
+[GOOD] (define-fun s17 () Int (seq.len s16))
+[GOOD] (define-fun s18 () Bool (not s5))
+[GOOD] (define-fun s19 () Bool (> s15 s17))
+[GOOD] (define-fun s20 () Bool (=> s18 s19))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s19))
+[GOOD] (assert (not s20))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s14))
-[RECV] ((s14 0))
-[SEND] (get-value (s16))
-[RECV] ((s16 0))
+[SEND] (get-value (s15))
+[RECV] ((s15 0))
+[SEND] (get-value (s17))
+[RECV] ((s17 0))
 [SEND] (get-value (s0))
 [RECV] ((s0 (mkSBVTuple2 (as seq.empty (Seq Int)) (seq.unit (seq.unit 2)))))
-[SEND] (get-value (s11))
-[RECV] ((s11 (as seq.empty (Seq Int))))
+[SEND] (get-value (s12))
+[RECV] ((s12 (as seq.empty (Seq Int))))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 [MEASURE] sbv.foldr @(SBV ([Integer],[Integer]) -> SBV [Integer])_44d71053fc @(SBV ([Integer],[[Integer]]) -> SBV [Integer]): length arg1._1 failed strict decrease: Falsifiable. Counterexample:
@@ -136,28 +138,29 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] (define-fun s2 () Int 1)
+[GOOD] (define-fun s3 () (Seq (Seq Int)) (as seq.empty (Seq (Seq Int))))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (SBVTuple2 (Seq Int) (Seq (Seq Int)))) ; tracks user variable "arg"
-[GOOD] (declare-fun s11 () (Seq Int)) ; tracks user variable "sbv.internal.s11"
+[GOOD] (declare-fun s12 () (Seq Int)) ; tracks user variable "sbv.internal.s12"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s3 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
-[GOOD] (define-fun s4 () Int (seq.len s3))
-[GOOD] (define-fun s5 () Bool (= s1 s4))
+[GOOD] (define-fun s4 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
+[GOOD] (define-fun s5 () Bool (= s3 s4))
 [GOOD] (define-fun s6 () (Seq Int) (proj_1_SBVTuple2 s0))
-[GOOD] (define-fun s7 () (Seq Int) (seq.nth s3 s1))
-[GOOD] (define-fun s8 () Int (- s4 s2))
-[GOOD] (define-fun s9 () (Seq (Seq Int)) (seq.extract s3 s2 s8))
-[GOOD] (define-fun s10 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s9))
-[GOOD] (define-fun s12 () (Seq Int) (seq.++ s7 s11))
-[GOOD] (define-fun s13 () (Seq Int) (ite s5 s6 s12))
-[GOOD] (define-fun s14 () Bool (>= s4 s1))
+[GOOD] (define-fun s7 () (Seq Int) (seq.nth s4 s1))
+[GOOD] (define-fun s8 () Int (seq.len s4))
+[GOOD] (define-fun s9 () Int (- s8 s2))
+[GOOD] (define-fun s10 () (Seq (Seq Int)) (seq.extract s4 s2 s9))
+[GOOD] (define-fun s11 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s10))
+[GOOD] (define-fun s13 () (Seq Int) (seq.++ s7 s12))
+[GOOD] (define-fun s14 () (Seq Int) (ite s5 s6 s13))
+[GOOD] (define-fun s15 () Bool (>= s8 s1))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s14))
+[GOOD] (assert (not s15))
 [SEND] (check-sat)
 [RECV] unsat
 *** Solver   : Z3
@@ -182,32 +185,33 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] (define-fun s2 () Int 1)
+[GOOD] (define-fun s3 () (Seq (Seq Int)) (as seq.empty (Seq (Seq Int))))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (SBVTuple2 (Seq Int) (Seq (Seq Int)))) ; tracks user variable "arg"
-[GOOD] (declare-fun s11 () (Seq Int)) ; tracks user variable "sbv.internal.s11"
+[GOOD] (declare-fun s12 () (Seq Int)) ; tracks user variable "sbv.internal.s12"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s3 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
-[GOOD] (define-fun s4 () Int (seq.len s3))
-[GOOD] (define-fun s5 () Bool (= s1 s4))
+[GOOD] (define-fun s4 () (Seq (Seq Int)) (proj_2_SBVTuple2 s0))
+[GOOD] (define-fun s5 () Bool (= s3 s4))
 [GOOD] (define-fun s6 () (Seq Int) (proj_1_SBVTuple2 s0))
-[GOOD] (define-fun s7 () (Seq Int) (seq.nth s3 s1))
-[GOOD] (define-fun s8 () Int (- s4 s2))
-[GOOD] (define-fun s9 () (Seq (Seq Int)) (seq.extract s3 s2 s8))
-[GOOD] (define-fun s10 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s9))
-[GOOD] (define-fun s12 () (Seq Int) (seq.++ s7 s11))
-[GOOD] (define-fun s13 () (Seq Int) (ite s5 s6 s12))
-[GOOD] (define-fun s14 () (Seq (Seq Int)) (proj_2_SBVTuple2 s10))
-[GOOD] (define-fun s15 () Int (seq.len s14))
-[GOOD] (define-fun s16 () Bool (not s5))
-[GOOD] (define-fun s17 () Bool (> s4 s15))
-[GOOD] (define-fun s18 () Bool (=> s16 s17))
+[GOOD] (define-fun s7 () (Seq Int) (seq.nth s4 s1))
+[GOOD] (define-fun s8 () Int (seq.len s4))
+[GOOD] (define-fun s9 () Int (- s8 s2))
+[GOOD] (define-fun s10 () (Seq (Seq Int)) (seq.extract s4 s2 s9))
+[GOOD] (define-fun s11 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s6 s10))
+[GOOD] (define-fun s13 () (Seq Int) (seq.++ s7 s12))
+[GOOD] (define-fun s14 () (Seq Int) (ite s5 s6 s13))
+[GOOD] (define-fun s15 () (Seq (Seq Int)) (proj_2_SBVTuple2 s11))
+[GOOD] (define-fun s16 () Int (seq.len s15))
+[GOOD] (define-fun s17 () Bool (not s5))
+[GOOD] (define-fun s18 () Bool (> s8 s16))
+[GOOD] (define-fun s19 () Bool (=> s17 s18))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s18))
+[GOOD] (assert (not s19))
 [SEND] (check-sat)
 [RECV] unsat
 *** Solver   : Z3
@@ -242,20 +246,21 @@
 [GOOD] ; --- user defined functions ---
 [GOOD] ; |sbv.foldr @(SBV ([Integer],[Integer]) -> SBV [Integer])_44d71053fc @(SBV ([Integer],[[Integer]]) -> SBV [Integer])| :: ([SInteger], [[SInteger]]) -> [SInteger] [Recursive]
 [GOOD] (define-fun-rec |sbv.foldr @(SBV ([Integer],[Integer]) -> SBV [Integer])_44d71053fc @(SBV ([Integer],[[Integer]]) -> SBV [Integer])| ((l1_s0 (SBVTuple2 (Seq Int) (Seq (Seq Int))))) (Seq Int)
-                                 (let ((l1_s3 0))
+                                 (let ((l1_s2 (as seq.empty (Seq (Seq Int)))))
+                                 (let ((l1_s5 0))
                                  (let ((l1_s7 1))
                                  (let ((l1_s1 (proj_2_SBVTuple2 l1_s0)))
-                                 (let ((l1_s2 (seq.len l1_s1)))
-                                 (let ((l1_s4 (= l1_s2 l1_s3)))
-                                 (let ((l1_s5 (proj_1_SBVTuple2 l1_s0)))
-                                 (let ((l1_s6 (seq.nth l1_s1 l1_s3)))
-                                 (let ((l1_s8 (- l1_s2 l1_s7)))
-                                 (let ((l1_s9 (seq.extract l1_s1 l1_s7 l1_s8)))
-                                 (let ((l1_s10 ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) l1_s5 l1_s9)))
-                                 (let ((l1_s11 (|sbv.foldr @(SBV ([Integer],[Integer]) -> SBV [Integer])_44d71053fc @(SBV ([Integer],[[Integer]]) -> SBV [Integer])| l1_s10)))
-                                 (let ((l1_s12 (seq.++ l1_s6 l1_s11)))
-                                 (let ((l1_s13 (ite l1_s4 l1_s5 l1_s12)))
-                                 l1_s13))))))))))))))
+                                 (let ((l1_s3 (= l1_s1 l1_s2)))
+                                 (let ((l1_s4 (proj_1_SBVTuple2 l1_s0)))
+                                 (let ((l1_s6 (seq.nth l1_s1 l1_s5)))
+                                 (let ((l1_s8 (seq.len l1_s1)))
+                                 (let ((l1_s9 (- l1_s8 l1_s7)))
+                                 (let ((l1_s10 (seq.extract l1_s1 l1_s7 l1_s9)))
+                                 (let ((l1_s11 ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) l1_s4 l1_s10)))
+                                 (let ((l1_s12 (|sbv.foldr @(SBV ([Integer],[Integer]) -> SBV [Integer])_44d71053fc @(SBV ([Integer],[[Integer]]) -> SBV [Integer])| l1_s11)))
+                                 (let ((l1_s13 (seq.++ l1_s6 l1_s12)))
+                                 (let ((l1_s14 (ite l1_s3 l1_s4 l1_s13)))
+                                 l1_s14)))))))))))))))
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s3 () Bool (= s0 s2))
 [GOOD] (define-fun s5 () (SBVTuple2 (Seq Int) (Seq (Seq Int))) ((as mkSBVTuple2 (SBVTuple2 (Seq Int) (Seq (Seq Int)))) s4 s0))

@@ -368,7 +368,7 @@ axiomsAreDangerous = runTP $ do
 -- Lemma: badRevLen
 -- *** Failed to prove badRevLen.
 -- Falsifiable. Counterexample:
---   xs = [6,12,19] :: [Integer]
+--   xs = [11,15,18] :: [Integer]
 badRevLen :: IO ()
 badRevLen = runTP $
    void $ lemma "badRevLen"

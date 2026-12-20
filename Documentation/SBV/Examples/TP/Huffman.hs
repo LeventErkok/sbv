@@ -1270,7 +1270,7 @@ insertAbove = inductWith cvc5 "insertAbove"
 -- Functions proven terminating: above
 -- [Proven] aboveWeaken :: Ɐxs ∷ [Integer] → Ɐlo ∷ Integer → Ɐhi ∷ Integer → Bool
 aboveWeaken :: TP (Proof (Forall "xs" [Integer] -> Forall "lo" Integer -> Forall "hi" Integer -> SBool))
-aboveWeaken = induct "aboveWeaken"
+aboveWeaken = inductWith cvc5 "aboveWeaken"
   (\(Forall xs) (Forall lo) (Forall hi) -> lo .<= hi .&& above hi xs .=> above lo xs) $ \ih (x, xs) lo hi ->
     [lo .<= hi, above hi (x .: xs)] |- above lo (x .: xs)
                                     =: lo .<= x .&& above lo xs
@@ -1324,7 +1324,7 @@ insertOrdered = do
 -- Functions proven terminating: above, frequencyCount
 -- [Proven] aboveCount :: Ɐxs ∷ [Integer] → Ɐlo ∷ Integer → Ɐw ∷ Integer → Bool
 aboveCount :: TP (Proof (Forall "xs" [Integer] -> Forall "lo" Integer -> Forall "w" Integer -> SBool))
-aboveCount = inductiveLemma "aboveCount" (\(Forall xs) (Forall lo) (Forall w) -> above lo xs .&& frequencyCount w xs .> 0 .=> lo .<= w) []
+aboveCount = inductiveLemmaWith cvc5 "aboveCount" (\(Forall xs) (Forall lo) (Forall w) -> above lo xs .&& frequencyCount w xs .> 0 .=> lo .<= w) []
 
 -- | Every frequency occurring in a sorted positive queue is positive.
 --

@@ -21,24 +21,25 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] (define-fun s2 () Int 1)
+[GOOD] (define-fun s3 () (Seq Int) (as seq.empty (Seq Int)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Seq Int)) ; tracks user variable "arg"
-[GOOD] (declare-fun s7 () Int) ; tracks user variable "sbv.internal.s7"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s3 () Int (seq.len s0))
-[GOOD] (define-fun s4 () Bool (= s1 s3))
-[GOOD] (define-fun s5 () Int (- s3 s2))
-[GOOD] (define-fun s6 () (Seq Int) (seq.extract s0 s2 s5))
-[GOOD] (define-fun s8 () Int (+ s2 s7))
-[GOOD] (define-fun s9 () Int (ite s4 s1 s8))
-[GOOD] (define-fun s10 () Bool (>= s3 s1))
+[GOOD] (define-fun s4 () Bool (= s0 s3))
+[GOOD] (define-fun s5 () Int (seq.len s0))
+[GOOD] (define-fun s6 () Int (- s5 s2))
+[GOOD] (define-fun s7 () (Seq Int) (seq.extract s0 s2 s6))
+[GOOD] (define-fun s9 () Int (+ s2 s8))
+[GOOD] (define-fun s10 () Int (ite s4 s1 s9))
+[GOOD] (define-fun s11 () Bool (>= s5 s1))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s10))
+[GOOD] (assert (not s11))
 [SEND] (check-sat)
 [RECV] unsat
 *** Solver   : Z3
@@ -60,27 +61,28 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Int 0)
 [GOOD] (define-fun s2 () Int 1)
+[GOOD] (define-fun s3 () (Seq Int) (as seq.empty (Seq Int)))
 [GOOD] ; --- top level inputs ---
 [GOOD] (declare-fun s0 () (Seq Int)) ; tracks user variable "arg"
-[GOOD] (declare-fun s7 () Int) ; tracks user variable "sbv.internal.s7"
+[GOOD] (declare-fun s8 () Int) ; tracks user variable "sbv.internal.s8"
 [GOOD] ; --- constant tables ---
 [GOOD] ; --- non-constant tables ---
 [GOOD] ; --- uninterpreted constants ---
 [GOOD] ; --- user defined functions ---
 [GOOD] ; --- assignments ---
-[GOOD] (define-fun s3 () Int (seq.len s0))
-[GOOD] (define-fun s4 () Bool (= s1 s3))
-[GOOD] (define-fun s5 () Int (- s3 s2))
-[GOOD] (define-fun s6 () (Seq Int) (seq.extract s0 s2 s5))
-[GOOD] (define-fun s8 () Int (+ s2 s7))
-[GOOD] (define-fun s9 () Int (ite s4 s1 s8))
-[GOOD] (define-fun s10 () Int (seq.len s6))
-[GOOD] (define-fun s11 () Bool (not s4))
-[GOOD] (define-fun s12 () Bool (> s3 s10))
-[GOOD] (define-fun s13 () Bool (=> s11 s12))
+[GOOD] (define-fun s4 () Bool (= s0 s3))
+[GOOD] (define-fun s5 () Int (seq.len s0))
+[GOOD] (define-fun s6 () Int (- s5 s2))
+[GOOD] (define-fun s7 () (Seq Int) (seq.extract s0 s2 s6))
+[GOOD] (define-fun s9 () Int (+ s2 s8))
+[GOOD] (define-fun s10 () Int (ite s4 s1 s9))
+[GOOD] (define-fun s11 () Int (seq.len s7))
+[GOOD] (define-fun s12 () Bool (not s4))
+[GOOD] (define-fun s13 () Bool (> s5 s11))
+[GOOD] (define-fun s14 () Bool (=> s12 s13))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s13))
+[GOOD] (assert (not s14))
 [SEND] (check-sat)
 [RECV] unsat
 *** Solver   : Z3
@@ -111,16 +113,17 @@
 [GOOD] ; --- user defined functions ---
 [GOOD] ; |list_length @(SBV [Integer] -> SBV Integer)| :: [SInteger] -> SInteger [Recursive]
 [GOOD] (define-fun-rec |list_length @(SBV [Integer] -> SBV Integer)| ((l1_s0 (Seq Int))) Int
-                                 (let ((l1_s2 0))
+                                 (let ((l1_s1 (as seq.empty (Seq Int))))
+                                 (let ((l1_s3 0))
                                  (let ((l1_s4 1))
-                                 (let ((l1_s1 (seq.len l1_s0)))
-                                 (let ((l1_s3 (= l1_s1 l1_s2)))
-                                 (let ((l1_s5 (- l1_s1 l1_s4)))
-                                 (let ((l1_s6 (seq.extract l1_s0 l1_s4 l1_s5)))
-                                 (let ((l1_s7 (|list_length @(SBV [Integer] -> SBV Integer)| l1_s6)))
-                                 (let ((l1_s8 (+ l1_s4 l1_s7)))
-                                 (let ((l1_s9 (ite l1_s3 l1_s2 l1_s8)))
-                                 l1_s9))))))))))
+                                 (let ((l1_s2 (= l1_s0 l1_s1)))
+                                 (let ((l1_s5 (seq.len l1_s0)))
+                                 (let ((l1_s6 (- l1_s5 l1_s4)))
+                                 (let ((l1_s7 (seq.extract l1_s0 l1_s4 l1_s6)))
+                                 (let ((l1_s8 (|list_length @(SBV [Integer] -> SBV Integer)| l1_s7)))
+                                 (let ((l1_s9 (+ l1_s4 l1_s8)))
+                                 (let ((l1_s10 (ite l1_s2 l1_s3 l1_s9)))
+                                 l1_s10)))))))))))
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s3 () Bool (= s0 s2))
 [GOOD] (define-fun s4 () Int (|list_length @(SBV [Integer] -> SBV Integer)| s0))
