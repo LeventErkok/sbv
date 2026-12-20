@@ -279,8 +279,8 @@ lookupSwap = calc "lookupSwap"
                                   =: qed
                                ]
 
--- | One-step unfolding of 'SL.lookup' on a cons cell. The solver can expand the
--- @define-fun-rec@ but struggles to fold it back, so we provide this as a reusable hint.
+-- | Unfold 'SL.lookup' on a cons cell. This is the equation used in the
+-- induction steps of 'lookupSwapPfx' and 'lookupShadowPfx'.
 --
 -- >>> runTP lookupCons
 -- Lemma: lookupCons    Q.E.D.
@@ -296,64 +296,42 @@ lookupCons = lemma "lookupCons"
 -- | Generalized swap: swapping two adjacent distinct-keyed bindings behind
 -- a prefix does not affect lookup.
 --
+-- Induct on the prefix. An empty prefix gives the statement of 'lookupSwap'.
+-- If the head binds the key, both lookups return its value. Otherwise
+-- both continue with the tail, where the induction hypothesis applies.
+--
 -- >>> runTP lookupSwapPfx
--- Lemma: lookupSwap                          Q.E.D.
--- Lemma: lookupCons                          Q.E.D.
--- Inductive lemma (strong): lookupSwapPfx
---   Step: Measure is non-negative            Q.E.D.
---   Step: 1 (2 way case split)
---     Step: 1.1 (base)                       Q.E.D.
---     Step: 1.2.1 (cons)                     Q.E.D.
---     Step: 1.2.2                            Q.E.D.
---     Step: 1.2.3                            Q.E.D.
---     Step: 1.2.4                            Q.E.D.
---     Step: 1.2.5                            Q.E.D.
---     Step: 1.Completeness                   Q.E.D.
---   Result:                                  Q.E.D.
+-- Inductive lemma: lookupSwapPfx
+--   Step: Base                      Q.E.D.
+--   Step: 1                         Q.E.D.
+--   Step: 2                         Q.E.D.
+--   Step: 3                         Q.E.D.
+--   Result:                         Q.E.D.
 -- Functions proven terminating: sbv.lookup
 -- [Proven] lookupSwapPfx :: Ɐpfx ∷ [(String, Integer)] → Ɐk ∷ String → Ɐb1 ∷ (String, Integer) → Ɐb2 ∷ (String, Integer) → Ɐenv ∷ [(String, Integer)] → Bool
 lookupSwapPfx :: TP (Proof (Forall "pfx" EL -> Forall "k" String -> Forall "b1" (String, Integer)
                          -> Forall "b2" (String, Integer) -> Forall "env" EL -> SBool))
-lookupSwapPfx = do
-   lkS <- recall lookupSwap
-   lkC <- recall lookupCons
-
-   sInduct "lookupSwapPfx"
+lookupSwapPfx =
+   induct "lookupSwapPfx"
      (\(Forall @"pfx" (pfx :: E)) (Forall @"k" (k :: SString)) (Forall @"b1" (b1 :: STuple String Integer))
        (Forall @"b2" (b2 :: STuple String Integer)) (Forall @"env" (env :: E)) ->
          let (x, _) = ST.untuple b1
              (y, _) = ST.untuple b2
          in  x ./= y .=>    SL.lookup k (pfx ++ b1 .: b2 .: env)
-                         .== SL.lookup k (pfx ++ b2 .: b1 .: env))
-     (\pfx _ _ _ _ -> SL.length pfx :: SInteger, []) $
-     \ih pfx k b1 b2 env ->
-       let (x, _) = ST.untuple b1
-           (y, _) = ST.untuple b2
+                         .== SL.lookup k (pfx ++ b2 .: b1 .: env)) $
+     \ih (h, t) k b1 b2 env ->
+       let (x, _)   = ST.untuple b1
+           (y, _)   = ST.untuple b2
+           (hk, hv) = ST.untuple h
+           left     = t ++ b1 .: b2 .: env
+           right    = t ++ b2 .: b1 .: env
        in [x ./= y]
-       |- cases [ SL.null pfx
-                  ==> SL.lookup k (pfx ++ b1 .: b2 .: env)
-                   ?? "base"
-                   ?? pfx .== SL.nil
-                   ?? lkS `at` (Inst @"k" k, Inst @"b1" b1, Inst @"b2" b2, Inst @"env" env)
-                   =: SL.lookup k (pfx ++ b2 .: b1 .: env)
-                   =: qed
-                , sNot (SL.null pfx)
-                  ==> let h      = SL.head pfx
-                          t      = SL.tail pfx
-                          (hk, hv) = ST.untuple h
-                       in SL.lookup k (pfx ++ b1 .: b2 .: env)
-                       ?? "cons"
-                       ?? pfx .== h .: t
-                       =: SL.lookup k (h .: (t ++ b1 .: b2 .: env))
-                       ?? lkC `at` (Inst @"k" k, Inst @"b" h, Inst @"rest" (t ++ b1 .: b2 .: env))
-                       =: ite (k .== hk) hv (SL.lookup k (t ++ b1 .: b2 .: env))
-                       ?? ih `at` (Inst @"pfx" t, Inst @"k" k, Inst @"b1" b1, Inst @"b2" b2, Inst @"env" env)
-                       =: ite (k .== hk) hv (SL.lookup k (t ++ b2 .: b1 .: env))
-                       ?? lkC `at` (Inst @"k" k, Inst @"b" h, Inst @"rest" (t ++ b2 .: b1 .: env))
-                       =: SL.lookup k (h .: (t ++ b2 .: b1 .: env))
-                       =: SL.lookup k (pfx ++ b2 .: b1 .: env)
-                       =: qed
-                ]
+       |- SL.lookup k (h .: left)
+       =: ite (k .== hk) hv (SL.lookup k left)
+       ?? ih `at` (Inst @"k" k, Inst @"b1" b1, Inst @"b2" b2, Inst @"env" env)
+       =: ite (k .== hk) hv (SL.lookup k right)
+       =: SL.lookup k (h .: right)
+       =: qed
 
 -- | A shadowed binding does not affect lookup: if the same key appears first, the second is irrelevant.
 --
@@ -374,103 +352,81 @@ lookupShadow = lemma "lookupShadow"
 
 -- | Generalized shadow: a shadowed binding behind a prefix does not affect lookup.
 --
+-- As in 'lookupSwapPfx', induct on the prefix. An empty prefix gives
+-- the statement of 'lookupShadow'.
+--
 -- >>> runTP lookupShadowPfx
--- Lemma: lookupShadow                          Q.E.D.
--- Lemma: lookupCons                            Q.E.D.
--- Inductive lemma (strong): lookupShadowPfx
---   Step: Measure is non-negative              Q.E.D.
---   Step: 1 (2 way case split)
---     Step: 1.1 (base)                         Q.E.D.
---     Step: 1.2.1 (cons)                       Q.E.D.
---     Step: 1.2.2                              Q.E.D.
---     Step: 1.2.3                              Q.E.D.
---     Step: 1.2.4                              Q.E.D.
---     Step: 1.2.5                              Q.E.D.
---     Step: 1.Completeness                     Q.E.D.
---   Result:                                    Q.E.D.
+-- Inductive lemma: lookupShadowPfx
+--   Step: Base                        Q.E.D.
+--   Step: 1                           Q.E.D.
+--   Step: 2                           Q.E.D.
+--   Step: 3                           Q.E.D.
+--   Result:                           Q.E.D.
 -- Functions proven terminating: sbv.lookup
 -- [Proven] lookupShadowPfx :: Ɐpfx ∷ [(String, Integer)] → Ɐk ∷ String → Ɐb1 ∷ (String, Integer) → Ɐb2 ∷ (String, Integer) → Ɐenv ∷ [(String, Integer)] → Bool
 lookupShadowPfx :: TP (Proof (Forall "pfx" EL -> Forall "k" String -> Forall "b1" (String, Integer)
                            -> Forall "b2" (String, Integer) -> Forall "env" EL -> SBool))
-lookupShadowPfx = do
-   lkSh <- recall lookupShadow
-   lkC  <- recall lookupCons
-   sInduct "lookupShadowPfx"
+lookupShadowPfx =
+   induct "lookupShadowPfx"
      (\(Forall @"pfx" (pfx :: E)) (Forall @"k" (k :: SString)) (Forall @"b1" (b1 :: STuple String Integer))
        (Forall @"b2" (b2 :: STuple String Integer)) (Forall @"env" (env :: E)) ->
          let (x, _) = ST.untuple b1
              (y, _) = ST.untuple b2
          in  x .== y .=>    SL.lookup k (pfx ++ b1 .: b2 .: env)
-                         .== SL.lookup k (pfx ++ b1 .: env))
-     (\pfx _ _ _ _ -> SL.length pfx :: SInteger, []) $
-     \ih pfx k b1 b2 env ->
-       let (x, _) = ST.untuple b1
-           (y, _) = ST.untuple b2
+                         .== SL.lookup k (pfx ++ b1 .: env)) $
+     \ih (h, t) k b1 b2 env ->
+       let (x, _)   = ST.untuple b1
+           (y, _)   = ST.untuple b2
+           (hk, hv) = ST.untuple h
+           left     = t ++ b1 .: b2 .: env
+           right    = t ++ b1 .: env
        in [x .== y]
-       |- cases [ SL.null pfx
-                  ==> SL.lookup k (pfx ++ b1 .: b2 .: env)
-                   ?? "base"
-                   ?? pfx .== SL.nil
-                   ?? lkSh `at` (Inst @"k" k, Inst @"b1" b1, Inst @"b2" b2, Inst @"env" env)
-                   =: SL.lookup k (pfx ++ b1 .: env)
-                   =: qed
-                , sNot (SL.null pfx)
-                  ==> let h  = SL.head pfx
-                          t  = SL.tail pfx
-                          (hk, hv) = ST.untuple h
-                       in SL.lookup k (pfx ++ b1 .: b2 .: env)
-                       ?? "cons"
-                       ?? pfx .== h .: t
-                       =: SL.lookup k (h .: (t ++ b1 .: b2 .: env))
-                       ?? lkC `at` (Inst @"k" k, Inst @"b" h, Inst @"rest" (t ++ b1 .: b2 .: env))
-                       =: ite (k .== hk) hv (SL.lookup k (t ++ b1 .: b2 .: env))
-                       ?? ih `at` (Inst @"pfx" t, Inst @"k" k, Inst @"b1" b1, Inst @"b2" b2, Inst @"env" env)
-                       =: ite (k .== hk) hv (SL.lookup k (t ++ b1 .: env))
-                       ?? lkC `at` (Inst @"k" k, Inst @"b" h, Inst @"rest" (t ++ b1 .: env))
-                       =: SL.lookup k (h .: (t ++ b1 .: env))
-                       =: SL.lookup k (pfx ++ b1 .: env)
-                       =: qed
-                ]
+       |- SL.lookup k (h .: left)
+       =: ite (k .== hk) hv (SL.lookup k left)
+       ?? ih `at` (Inst @"k" k, Inst @"b1" b1, Inst @"b2" b2, Inst @"env" env)
+       =: ite (k .== hk) hv (SL.lookup k right)
+       =: SL.lookup k (h .: right)
+       =: qed
 
 -- | Swapping two adjacent distinct-keyed bindings in the environment
 -- does not affect interpretation. The @pfx@ parameter allows the swap
 -- to happen at any depth in the environment.
 --
 -- >>> runTPWith cvc5 envSwap
--- Lemma: measureNonNeg                       Q.E.D.
--- Lemma: lookupSwapPfx                       Q.E.D.
--- Lemma: sqrCong                             Q.E.D.
--- Lemma: sqrHelper                           Q.E.D.
--- Lemma: addCongL                            Q.E.D.
--- Lemma: addCongR                            Q.E.D.
--- Lemma: addHelper                           Q.E.D.
--- Lemma: mulCongL                            Q.E.D.
--- Lemma: mulCongR                            Q.E.D.
--- Lemma: mulHelper                           Q.E.D.
--- Lemma: letHelper                           Q.E.D.
+-- Lemma: measureNonNeg                 Q.E.D.
+-- Lemma: lookupSwapPfx                 Q.E.D.
+-- Lemma: sqrCong                       Q.E.D.
+-- Lemma: sqrHelper                     Q.E.D.
+-- Lemma: addCongL                      Q.E.D.
+-- Lemma: addCongR                      Q.E.D.
+-- Lemma: addHelper                     Q.E.D.
+-- Lemma: mulCongL                      Q.E.D.
+-- Lemma: mulCongR                      Q.E.D.
+-- Lemma: mulHelper                     Q.E.D.
+-- Lemma: letHelper                     Q.E.D.
 -- Inductive lemma (strong): envSwap
---   Step: Measure is non-negative            Q.E.D.
+--   Step: Measure is non-negative      Q.E.D.
 --   Step: 1 (7 way case split)
---     Step: 1.1 (Var)                        Q.E.D.
---     Step: 1.2 (Con)                        Q.E.D.
---     Step: 1.3.1 (Sqr)                      Q.E.D.
---     Step: 1.3.2                            Q.E.D.
---     Step: 1.3.3                            Q.E.D.
---     Step: 1.4 (Inc)                        Q.E.D.
---     Step: 1.5.1 (Add)                      Q.E.D.
---     Step: 1.5.2                            Q.E.D.
---     Step: 1.5.3                            Q.E.D.
---     Step: 1.5.4                            Q.E.D.
---     Step: 1.6.1 (Mul)                      Q.E.D.
---     Step: 1.6.2                            Q.E.D.
---     Step: 1.6.3                            Q.E.D.
---     Step: 1.6.4                            Q.E.D.
---     Step: 1.7.1 (Let)                      Q.E.D.
---     Step: 1.7.2                            Q.E.D.
---     Step: 1.7.3                            Q.E.D.
---     Step: 1.7.4                            Q.E.D.
---     Step: 1.Completeness                   Q.E.D.
---   Result:                                  Q.E.D.
+--     Step: 1.1 (Var)                  Q.E.D.
+--     Step: 1.2 (Con)                  Q.E.D.
+--     Step: 1.3.1 (Sqr)                Q.E.D.
+--     Step: 1.3.2                      Q.E.D.
+--     Step: 1.3.3                      Q.E.D.
+--     Step: 1.4 (Inc)                  Q.E.D.
+--     Step: 1.5.1 (Add)                Q.E.D.
+--     Step: 1.5.2                      Q.E.D.
+--     Step: 1.5.3                      Q.E.D.
+--     Step: 1.5.4                      Q.E.D.
+--     Step: 1.6.1 (Mul)                Q.E.D.
+--     Step: 1.6.2                      Q.E.D.
+--     Step: 1.6.3                      Q.E.D.
+--     Step: 1.6.4                      Q.E.D.
+--     Step: 1.7.1 (Let)                Q.E.D.
+--     Step: 1.7.2                      Q.E.D.
+--     Step: 1.7.3                      Q.E.D.
+--     Step: 1.7.4                      Q.E.D.
+--     Step: 1.Completeness             Q.E.D.
+--   Result:                            Q.E.D.
 -- Functions proven terminating: exprSize, interpInEnv, sbv.lookup
 -- [Proven] envSwap :: Ɐe ∷ (Expr String Integer) → Ɐpfx ∷ [(String, Integer)] → Ɐenv ∷ [(String, Integer)] → Ɐb1 ∷ (String, Integer) → Ɐb2 ∷ (String, Integer) → Bool
 envSwap :: TP (Proof (Forall "e" Exp -> Forall "pfx" EL -> Forall "env" EL
@@ -594,40 +550,40 @@ envSwap = do
 -- The @pfx@ parameter allows the shadow to occur at any depth.
 --
 -- >>> runTPWith cvc5 envShadow
--- Lemma: measureNonNeg                         Q.E.D.
--- Lemma: lookupShadowPfx                       Q.E.D.
--- Lemma: sqrCong                               Q.E.D.
--- Lemma: sqrHelper                             Q.E.D.
--- Lemma: addCongL                              Q.E.D.
--- Lemma: addCongR                              Q.E.D.
--- Lemma: addHelper                             Q.E.D.
--- Lemma: mulCongL                              Q.E.D.
--- Lemma: mulCongR                              Q.E.D.
--- Lemma: mulHelper                             Q.E.D.
--- Lemma: letHelper                             Q.E.D.
+-- Lemma: measureNonNeg                   Q.E.D.
+-- Lemma: lookupShadowPfx                 Q.E.D.
+-- Lemma: sqrCong                         Q.E.D.
+-- Lemma: sqrHelper                       Q.E.D.
+-- Lemma: addCongL                        Q.E.D.
+-- Lemma: addCongR                        Q.E.D.
+-- Lemma: addHelper                       Q.E.D.
+-- Lemma: mulCongL                        Q.E.D.
+-- Lemma: mulCongR                        Q.E.D.
+-- Lemma: mulHelper                       Q.E.D.
+-- Lemma: letHelper                       Q.E.D.
 -- Inductive lemma (strong): envShadow
---   Step: Measure is non-negative              Q.E.D.
+--   Step: Measure is non-negative        Q.E.D.
 --   Step: 1 (7 way case split)
---     Step: 1.1 (Var)                          Q.E.D.
---     Step: 1.2 (Con)                          Q.E.D.
---     Step: 1.3.1 (Sqr)                        Q.E.D.
---     Step: 1.3.2                              Q.E.D.
---     Step: 1.3.3                              Q.E.D.
---     Step: 1.4 (Inc)                          Q.E.D.
---     Step: 1.5.1 (Add)                        Q.E.D.
---     Step: 1.5.2                              Q.E.D.
---     Step: 1.5.3                              Q.E.D.
---     Step: 1.5.4                              Q.E.D.
---     Step: 1.6.1 (Mul)                        Q.E.D.
---     Step: 1.6.2                              Q.E.D.
---     Step: 1.6.3                              Q.E.D.
---     Step: 1.6.4                              Q.E.D.
---     Step: 1.7.1 (Let)                        Q.E.D.
---     Step: 1.7.2                              Q.E.D.
---     Step: 1.7.3                              Q.E.D.
---     Step: 1.7.4                              Q.E.D.
---     Step: 1.Completeness                     Q.E.D.
---   Result:                                    Q.E.D.
+--     Step: 1.1 (Var)                    Q.E.D.
+--     Step: 1.2 (Con)                    Q.E.D.
+--     Step: 1.3.1 (Sqr)                  Q.E.D.
+--     Step: 1.3.2                        Q.E.D.
+--     Step: 1.3.3                        Q.E.D.
+--     Step: 1.4 (Inc)                    Q.E.D.
+--     Step: 1.5.1 (Add)                  Q.E.D.
+--     Step: 1.5.2                        Q.E.D.
+--     Step: 1.5.3                        Q.E.D.
+--     Step: 1.5.4                        Q.E.D.
+--     Step: 1.6.1 (Mul)                  Q.E.D.
+--     Step: 1.6.2                        Q.E.D.
+--     Step: 1.6.3                        Q.E.D.
+--     Step: 1.6.4                        Q.E.D.
+--     Step: 1.7.1 (Let)                  Q.E.D.
+--     Step: 1.7.2                        Q.E.D.
+--     Step: 1.7.3                        Q.E.D.
+--     Step: 1.7.4                        Q.E.D.
+--     Step: 1.Completeness               Q.E.D.
+--   Result:                              Q.E.D.
 -- Functions proven terminating: exprSize, interpInEnv, sbv.lookup
 -- [Proven] envShadow :: Ɐe ∷ (Expr String Integer) → Ɐpfx ∷ [(String, Integer)] → Ɐenv ∷ [(String, Integer)] → Ɐb1 ∷ (String, Integer) → Ɐb2 ∷ (String, Integer) → Bool
 envShadow :: TP (Proof (Forall "e" Exp -> Forall "pfx" EL -> Forall "env" EL
@@ -764,63 +720,63 @@ varHelper = lemma "varHelper"
 -- is the same as substituting and interpreting in the original environment.
 --
 -- >>> runTPWith cvc5 substCorrect
--- Lemma: measureNonNeg                         Q.E.D.
--- Lemma: sqrCong                               Q.E.D.
--- Lemma: sqrHelper                             Q.E.D.
--- Lemma: addHelper                             Q.E.D.
--- Lemma: mulCongL                              Q.E.D.
--- Lemma: mulCongR                              Q.E.D.
--- Lemma: mulHelper                             Q.E.D.
--- Lemma: letHelper                             Q.E.D.
--- Lemma: varHelper                             Q.E.D.
--- Lemma: envSwap                               Q.E.D.
--- Lemma: envShadow                             Q.E.D.
+-- Lemma: measureNonNeg                      Q.E.D.
+-- Lemma: sqrCong                            Q.E.D.
+-- Lemma: sqrHelper                          Q.E.D.
+-- Lemma: addHelper                          Q.E.D.
+-- Lemma: mulCongL                           Q.E.D.
+-- Lemma: mulCongR                           Q.E.D.
+-- Lemma: mulHelper                          Q.E.D.
+-- Lemma: letHelper                          Q.E.D.
+-- Lemma: varHelper                          Q.E.D.
+-- Lemma: envSwap                            Q.E.D.
+-- Lemma: envShadow                          Q.E.D.
 -- Inductive lemma (strong): substCorrect
---   Step: Measure is non-negative              Q.E.D.
+--   Step: Measure is non-negative           Q.E.D.
 --   Step: 1 (7 way case split)
 --     Step: 1.1 (2 way case split)
---       Step: 1.1.1.1 (Var)                    Q.E.D.
---       Step: 1.1.1.2                          Q.E.D.
---       Step: 1.1.1.3                          Q.E.D.
---       Step: 1.1.1.4                          Q.E.D.
---       Step: 1.1.1.5                          Q.E.D.
---       Step: 1.1.2.1 (Var)                    Q.E.D.
---       Step: 1.1.2.2                          Q.E.D.
---       Step: 1.1.2.3                          Q.E.D.
---       Step: 1.1.2.4                          Q.E.D.
---       Step: 1.1.2.5                          Q.E.D.
---       Step: 1.1.Completeness                 Q.E.D.
---     Step: 1.2 (Con)                          Q.E.D.
---     Step: 1.3.1 (Sqr)                        Q.E.D.
---     Step: 1.3.2                              Q.E.D.
---     Step: 1.3.3                              Q.E.D.
---     Step: 1.3.4                              Q.E.D.
---     Step: 1.4 (Inc)                          Q.E.D.
---     Step: 1.5.1 (Add)                        Q.E.D.
---     Step: 1.5.2                              Q.E.D.
---     Step: 1.5.3                              Q.E.D.
---     Step: 1.5.4                              Q.E.D.
---     Step: 1.6.1 (Mul)                        Q.E.D.
---     Step: 1.6.2                              Q.E.D.
---     Step: 1.6.3                              Q.E.D.
---     Step: 1.6.4                              Q.E.D.
---     Step: 1.6.5                              Q.E.D.
---     Step: 1.7.1 (Let)                        Q.E.D.
+--       Step: 1.1.1.1 (Var)                 Q.E.D.
+--       Step: 1.1.1.2                       Q.E.D.
+--       Step: 1.1.1.3                       Q.E.D.
+--       Step: 1.1.1.4                       Q.E.D.
+--       Step: 1.1.1.5                       Q.E.D.
+--       Step: 1.1.2.1 (Var)                 Q.E.D.
+--       Step: 1.1.2.2                       Q.E.D.
+--       Step: 1.1.2.3                       Q.E.D.
+--       Step: 1.1.2.4                       Q.E.D.
+--       Step: 1.1.2.5                       Q.E.D.
+--       Step: 1.1.Completeness              Q.E.D.
+--     Step: 1.2 (Con)                       Q.E.D.
+--     Step: 1.3.1 (Sqr)                     Q.E.D.
+--     Step: 1.3.2                           Q.E.D.
+--     Step: 1.3.3                           Q.E.D.
+--     Step: 1.3.4                           Q.E.D.
+--     Step: 1.4 (Inc)                       Q.E.D.
+--     Step: 1.5.1 (Add)                     Q.E.D.
+--     Step: 1.5.2                           Q.E.D.
+--     Step: 1.5.3                           Q.E.D.
+--     Step: 1.5.4                           Q.E.D.
+--     Step: 1.6.1 (Mul)                     Q.E.D.
+--     Step: 1.6.2                           Q.E.D.
+--     Step: 1.6.3                           Q.E.D.
+--     Step: 1.6.4                           Q.E.D.
+--     Step: 1.6.5                           Q.E.D.
+--     Step: 1.7.1 (Let)                     Q.E.D.
 --     Step: 1.7.2 (2 way case split)
---       Step: 1.7.2.1.1                        Q.E.D.
---       Step: 1.7.2.1.2 (shadow)               Q.E.D.
---       Step: 1.7.2.1.3                        Q.E.D.
---       Step: 1.7.2.1.4                        Q.E.D.
---       Step: 1.7.2.1.5                        Q.E.D.
---       Step: 1.7.2.2.1                        Q.E.D.
---       Step: 1.7.2.2.2 (swap)                 Q.E.D.
---       Step: 1.7.2.2.3                        Q.E.D.
---       Step: 1.7.2.2.4                        Q.E.D.
---       Step: 1.7.2.2.5                        Q.E.D.
---       Step: 1.7.2.2.6                        Q.E.D.
---       Step: 1.7.2.Completeness               Q.E.D.
---     Step: 1.Completeness                     Q.E.D.
---   Result:                                    Q.E.D.
+--       Step: 1.7.2.1.1                     Q.E.D.
+--       Step: 1.7.2.1.2 (shadow)            Q.E.D.
+--       Step: 1.7.2.1.3                     Q.E.D.
+--       Step: 1.7.2.1.4                     Q.E.D.
+--       Step: 1.7.2.1.5                     Q.E.D.
+--       Step: 1.7.2.2.1                     Q.E.D.
+--       Step: 1.7.2.2.2 (swap)              Q.E.D.
+--       Step: 1.7.2.2.3                     Q.E.D.
+--       Step: 1.7.2.2.4                     Q.E.D.
+--       Step: 1.7.2.2.5                     Q.E.D.
+--       Step: 1.7.2.2.6                     Q.E.D.
+--       Step: 1.7.2.Completeness            Q.E.D.
+--     Step: 1.Completeness                  Q.E.D.
+--   Result:                                 Q.E.D.
 -- Functions proven terminating: exprSize, interpInEnv, sbv.lookup, subst
 -- [Proven] substCorrect :: Ɐe ∷ (Expr String Integer) → Ɐnm ∷ String → Ɐv ∷ Integer → Ɐenv ∷ [(String, Integer)] → Bool
 substCorrect :: TP (Proof (Forall "e" Exp -> Forall "nm" String -> Forall "v" Integer -> Forall "env" EL -> SBool))
@@ -971,130 +927,130 @@ substCorrect = do
 -- | Simplification preserves semantics.
 --
 -- >>> runTPWith cvc5 simpCorrect
--- Lemma: sqrCong                               Q.E.D.
--- Lemma: sqrHelper                             Q.E.D.
--- Lemma: addHelper                             Q.E.D.
--- Lemma: mulCongL                              Q.E.D.
--- Lemma: mulCongR                              Q.E.D.
--- Lemma: mulHelper                             Q.E.D.
--- Lemma: letHelper                             Q.E.D.
--- Lemma: substCorrect                          Q.E.D.
+-- Lemma: sqrCong                            Q.E.D.
+-- Lemma: sqrHelper                          Q.E.D.
+-- Lemma: addHelper                          Q.E.D.
+-- Lemma: mulCongL                           Q.E.D.
+-- Lemma: mulCongR                           Q.E.D.
+-- Lemma: mulHelper                          Q.E.D.
+-- Lemma: letHelper                          Q.E.D.
+-- Lemma: substCorrect                       Q.E.D.
 -- Lemma: simpCorrect
 --   Step: 1 (7 way case split)
---     Step: 1.1.1 (Var)                        Q.E.D.
---     Step: 1.1.2                              Q.E.D.
---     Step: 1.1.3                              Q.E.D.
---     Step: 1.2.1 (Con)                        Q.E.D.
---     Step: 1.2.2                              Q.E.D.
---     Step: 1.2.3                              Q.E.D.
---     Step: 1.3.1 (Sqr)                        Q.E.D.
+--     Step: 1.1.1 (Var)                     Q.E.D.
+--     Step: 1.1.2                           Q.E.D.
+--     Step: 1.1.3                           Q.E.D.
+--     Step: 1.2.1 (Con)                     Q.E.D.
+--     Step: 1.2.2                           Q.E.D.
+--     Step: 1.2.3                           Q.E.D.
+--     Step: 1.3.1 (Sqr)                     Q.E.D.
 --     Step: 1.3.2 (2 way case split)
---       Step: 1.3.2.1.1                        Q.E.D.
---       Step: 1.3.2.1.2 (Sqr Con)              Q.E.D.
---       Step: 1.3.2.1.3                        Q.E.D.
---       Step: 1.3.2.1.4                        Q.E.D.
---       Step: 1.3.2.1.5                        Q.E.D.
---       Step: 1.3.2.2.1                        Q.E.D.
---       Step: 1.3.2.2.2 (Sqr _)                Q.E.D.
---       Step: 1.3.2.Completeness               Q.E.D.
---     Step: 1.4.1 (Inc)                        Q.E.D.
+--       Step: 1.3.2.1.1                     Q.E.D.
+--       Step: 1.3.2.1.2 (Sqr Con)           Q.E.D.
+--       Step: 1.3.2.1.3                     Q.E.D.
+--       Step: 1.3.2.1.4                     Q.E.D.
+--       Step: 1.3.2.1.5                     Q.E.D.
+--       Step: 1.3.2.2.1                     Q.E.D.
+--       Step: 1.3.2.2.2 (Sqr _)             Q.E.D.
+--       Step: 1.3.2.Completeness            Q.E.D.
+--     Step: 1.4.1 (Inc)                     Q.E.D.
 --     Step: 1.4.2 (2 way case split)
---       Step: 1.4.2.1.1                        Q.E.D.
---       Step: 1.4.2.1.2 (Inc Con)              Q.E.D.
---       Step: 1.4.2.1.3                        Q.E.D.
---       Step: 1.4.2.2.1                        Q.E.D.
---       Step: 1.4.2.2.2 (Inc _)                Q.E.D.
---       Step: 1.4.2.Completeness               Q.E.D.
---     Step: 1.5.1 (Add)                        Q.E.D.
+--       Step: 1.4.2.1.1                     Q.E.D.
+--       Step: 1.4.2.1.2 (Inc Con)           Q.E.D.
+--       Step: 1.4.2.1.3                     Q.E.D.
+--       Step: 1.4.2.2.1                     Q.E.D.
+--       Step: 1.4.2.2.2 (Inc _)             Q.E.D.
+--       Step: 1.4.2.Completeness            Q.E.D.
+--     Step: 1.5.1 (Add)                     Q.E.D.
 --     Step: 1.5.2 (6 way case split)
---       Step: 1.5.2.1.1                        Q.E.D.
---       Step: 1.5.2.1.2 (Add 0+b)              Q.E.D.
---       Step: 1.5.2.1.3                        Q.E.D.
---       Step: 1.5.2.2.1                        Q.E.D.
---       Step: 1.5.2.2.2 (Add a+0)              Q.E.D.
---       Step: 1.5.2.2.3                        Q.E.D.
---       Step: 1.5.2.3.1                        Q.E.D.
---       Step: 1.5.2.3.2 (Add Con)              Q.E.D.
---       Step: 1.5.2.3.3                        Q.E.D.
+--       Step: 1.5.2.1.1                     Q.E.D.
+--       Step: 1.5.2.1.2 (Add 0+b)           Q.E.D.
+--       Step: 1.5.2.1.3                     Q.E.D.
+--       Step: 1.5.2.2.1                     Q.E.D.
+--       Step: 1.5.2.2.2 (Add a+0)           Q.E.D.
+--       Step: 1.5.2.2.3                     Q.E.D.
+--       Step: 1.5.2.3.1                     Q.E.D.
+--       Step: 1.5.2.3.2 (Add Con)           Q.E.D.
+--       Step: 1.5.2.3.3                     Q.E.D.
 --       Step: 1.5.2.4 (2 way case split)
---         Step: 1.5.2.4.1.1                    Q.E.D.
---         Step: 1.5.2.4.1.2 (Add 0,_)          Q.E.D.
---         Step: 1.5.2.4.1.3                    Q.E.D.
---         Step: 1.5.2.4.2.1                    Q.E.D.
---         Step: 1.5.2.4.2.2 (Add C,_)          Q.E.D.
---         Step: 1.5.2.4.Completeness           Q.E.D.
+--         Step: 1.5.2.4.1.1                 Q.E.D.
+--         Step: 1.5.2.4.1.2 (Add 0,_)       Q.E.D.
+--         Step: 1.5.2.4.1.3                 Q.E.D.
+--         Step: 1.5.2.4.2.1                 Q.E.D.
+--         Step: 1.5.2.4.2.2 (Add C,_)       Q.E.D.
+--         Step: 1.5.2.4.Completeness        Q.E.D.
 --       Step: 1.5.2.5 (2 way case split)
---         Step: 1.5.2.5.1.1                    Q.E.D.
---         Step: 1.5.2.5.1.2 (Add _,0)          Q.E.D.
---         Step: 1.5.2.5.1.3                    Q.E.D.
---         Step: 1.5.2.5.2.1                    Q.E.D.
---         Step: 1.5.2.5.2.2 (Add _,C)          Q.E.D.
---         Step: 1.5.2.5.Completeness           Q.E.D.
---       Step: 1.5.2.6.1                        Q.E.D.
---       Step: 1.5.2.6.2 (Add _,_)              Q.E.D.
---       Step: 1.5.2.Completeness               Q.E.D.
---     Step: 1.6.1 (Mul)                        Q.E.D.
+--         Step: 1.5.2.5.1.1                 Q.E.D.
+--         Step: 1.5.2.5.1.2 (Add _,0)       Q.E.D.
+--         Step: 1.5.2.5.1.3                 Q.E.D.
+--         Step: 1.5.2.5.2.1                 Q.E.D.
+--         Step: 1.5.2.5.2.2 (Add _,C)       Q.E.D.
+--         Step: 1.5.2.5.Completeness        Q.E.D.
+--       Step: 1.5.2.6.1                     Q.E.D.
+--       Step: 1.5.2.6.2 (Add _,_)           Q.E.D.
+--       Step: 1.5.2.Completeness            Q.E.D.
+--     Step: 1.6.1 (Mul)                     Q.E.D.
 --     Step: 1.6.2 (8 way case split)
---       Step: 1.6.2.1.1                        Q.E.D.
---       Step: 1.6.2.1.2 (Mul 0*b)              Q.E.D.
---       Step: 1.6.2.1.3                        Q.E.D.
---       Step: 1.6.2.2.1                        Q.E.D.
---       Step: 1.6.2.2.2 (Mul a*0)              Q.E.D.
---       Step: 1.6.2.2.3                        Q.E.D.
---       Step: 1.6.2.3.1                        Q.E.D.
---       Step: 1.6.2.3.2 (Mul 1*b)              Q.E.D.
---       Step: 1.6.2.3.3                        Q.E.D.
---       Step: 1.6.2.3.4                        Q.E.D.
---       Step: 1.6.2.3.5                        Q.E.D.
---       Step: 1.6.2.4.1                        Q.E.D.
---       Step: 1.6.2.4.2 (Mul a*1)              Q.E.D.
---       Step: 1.6.2.4.3                        Q.E.D.
---       Step: 1.6.2.4.4                        Q.E.D.
---       Step: 1.6.2.4.5                        Q.E.D.
---       Step: 1.6.2.5.1                        Q.E.D.
---       Step: 1.6.2.5.2 (Mul Con)              Q.E.D.
---       Step: 1.6.2.5.3                        Q.E.D.
---       Step: 1.6.2.5.4                        Q.E.D.
---       Step: 1.6.2.5.5                        Q.E.D.
---       Step: 1.6.2.5.6                        Q.E.D.
+--       Step: 1.6.2.1.1                     Q.E.D.
+--       Step: 1.6.2.1.2 (Mul 0*b)           Q.E.D.
+--       Step: 1.6.2.1.3                     Q.E.D.
+--       Step: 1.6.2.2.1                     Q.E.D.
+--       Step: 1.6.2.2.2 (Mul a*0)           Q.E.D.
+--       Step: 1.6.2.2.3                     Q.E.D.
+--       Step: 1.6.2.3.1                     Q.E.D.
+--       Step: 1.6.2.3.2 (Mul 1*b)           Q.E.D.
+--       Step: 1.6.2.3.3                     Q.E.D.
+--       Step: 1.6.2.3.4                     Q.E.D.
+--       Step: 1.6.2.3.5                     Q.E.D.
+--       Step: 1.6.2.4.1                     Q.E.D.
+--       Step: 1.6.2.4.2 (Mul a*1)           Q.E.D.
+--       Step: 1.6.2.4.3                     Q.E.D.
+--       Step: 1.6.2.4.4                     Q.E.D.
+--       Step: 1.6.2.4.5                     Q.E.D.
+--       Step: 1.6.2.5.1                     Q.E.D.
+--       Step: 1.6.2.5.2 (Mul Con)           Q.E.D.
+--       Step: 1.6.2.5.3                     Q.E.D.
+--       Step: 1.6.2.5.4                     Q.E.D.
+--       Step: 1.6.2.5.5                     Q.E.D.
+--       Step: 1.6.2.5.6                     Q.E.D.
 --       Step: 1.6.2.6 (3 way case split)
---         Step: 1.6.2.6.1.1                    Q.E.D.
---         Step: 1.6.2.6.1.2 (Mul 0,_)          Q.E.D.
---         Step: 1.6.2.6.1.3                    Q.E.D.
---         Step: 1.6.2.6.2.1                    Q.E.D.
---         Step: 1.6.2.6.2.2 (Mul 1,_)          Q.E.D.
---         Step: 1.6.2.6.2.3                    Q.E.D.
---         Step: 1.6.2.6.2.4                    Q.E.D.
---         Step: 1.6.2.6.2.5                    Q.E.D.
---         Step: 1.6.2.6.3.1                    Q.E.D.
---         Step: 1.6.2.6.3.2 (Mul C,_)          Q.E.D.
---         Step: 1.6.2.6.Completeness           Q.E.D.
+--         Step: 1.6.2.6.1.1                 Q.E.D.
+--         Step: 1.6.2.6.1.2 (Mul 0,_)       Q.E.D.
+--         Step: 1.6.2.6.1.3                 Q.E.D.
+--         Step: 1.6.2.6.2.1                 Q.E.D.
+--         Step: 1.6.2.6.2.2 (Mul 1,_)       Q.E.D.
+--         Step: 1.6.2.6.2.3                 Q.E.D.
+--         Step: 1.6.2.6.2.4                 Q.E.D.
+--         Step: 1.6.2.6.2.5                 Q.E.D.
+--         Step: 1.6.2.6.3.1                 Q.E.D.
+--         Step: 1.6.2.6.3.2 (Mul C,_)       Q.E.D.
+--         Step: 1.6.2.6.Completeness        Q.E.D.
 --       Step: 1.6.2.7 (3 way case split)
---         Step: 1.6.2.7.1.1                    Q.E.D.
---         Step: 1.6.2.7.1.2 (Mul _,0)          Q.E.D.
---         Step: 1.6.2.7.1.3                    Q.E.D.
---         Step: 1.6.2.7.2.1                    Q.E.D.
---         Step: 1.6.2.7.2.2 (Mul _,1)          Q.E.D.
---         Step: 1.6.2.7.2.3                    Q.E.D.
---         Step: 1.6.2.7.2.4                    Q.E.D.
---         Step: 1.6.2.7.2.5                    Q.E.D.
---         Step: 1.6.2.7.3.1                    Q.E.D.
---         Step: 1.6.2.7.3.2 (Mul _,C)          Q.E.D.
---         Step: 1.6.2.7.Completeness           Q.E.D.
---       Step: 1.6.2.8.1                        Q.E.D.
---       Step: 1.6.2.8.2 (Mul _,_)              Q.E.D.
---       Step: 1.6.2.Completeness               Q.E.D.
---     Step: 1.7.1 (Let)                        Q.E.D.
+--         Step: 1.6.2.7.1.1                 Q.E.D.
+--         Step: 1.6.2.7.1.2 (Mul _,0)       Q.E.D.
+--         Step: 1.6.2.7.1.3                 Q.E.D.
+--         Step: 1.6.2.7.2.1                 Q.E.D.
+--         Step: 1.6.2.7.2.2 (Mul _,1)       Q.E.D.
+--         Step: 1.6.2.7.2.3                 Q.E.D.
+--         Step: 1.6.2.7.2.4                 Q.E.D.
+--         Step: 1.6.2.7.2.5                 Q.E.D.
+--         Step: 1.6.2.7.3.1                 Q.E.D.
+--         Step: 1.6.2.7.3.2 (Mul _,C)       Q.E.D.
+--         Step: 1.6.2.7.Completeness        Q.E.D.
+--       Step: 1.6.2.8.1                     Q.E.D.
+--       Step: 1.6.2.8.2 (Mul _,_)           Q.E.D.
+--       Step: 1.6.2.Completeness            Q.E.D.
+--     Step: 1.7.1 (Let)                     Q.E.D.
 --     Step: 1.7.2 (2 way case split)
---       Step: 1.7.2.1.1                        Q.E.D.
---       Step: 1.7.2.1.2 (Let Con)              Q.E.D.
---       Step: 1.7.2.1.3                        Q.E.D.
---       Step: 1.7.2.1.4                        Q.E.D.
---       Step: 1.7.2.2.1                        Q.E.D.
---       Step: 1.7.2.2.2 (Let _)                Q.E.D.
---       Step: 1.7.2.Completeness               Q.E.D.
---     Step: 1.Completeness                     Q.E.D.
---   Result:                                    Q.E.D.
+--       Step: 1.7.2.1.1                     Q.E.D.
+--       Step: 1.7.2.1.2 (Let Con)           Q.E.D.
+--       Step: 1.7.2.1.3                     Q.E.D.
+--       Step: 1.7.2.1.4                     Q.E.D.
+--       Step: 1.7.2.2.1                     Q.E.D.
+--       Step: 1.7.2.2.2 (Let _)             Q.E.D.
+--       Step: 1.7.2.Completeness            Q.E.D.
+--     Step: 1.Completeness                  Q.E.D.
+--   Result:                                 Q.E.D.
 -- Functions proven terminating: exprSize, interpInEnv, sbv.lookup, simplify, subst
 -- [Proven] simpCorrect :: Ɐe ∷ (Expr String Integer) → Ɐenv ∷ [(String, Integer)] → Bool
 simpCorrect :: TP (Proof (Forall "e" Exp -> Forall "env" EL -> SBool))
@@ -1373,54 +1329,54 @@ simpCorrect = do
 -- is the same as constant-folding it first and then interpreting the result.
 --
 -- >>> runTPWith cvc5 cfoldCorrect
--- Lemma: measureNonNeg                         Q.E.D.
--- Lemma: simpCorrect                           Q.E.D.
--- Lemma: sqrCong                               Q.E.D. [Cached]
--- Lemma: sqrHelper                             Q.E.D. [Cached]
--- Lemma: mulCongL                              Q.E.D. [Cached]
--- Lemma: mulCongR                              Q.E.D. [Cached]
--- Lemma: mulHelper                             Q.E.D. [Cached]
+-- Lemma: measureNonNeg                      Q.E.D.
+-- Lemma: simpCorrect                        Q.E.D.
+-- Lemma: sqrCong                            Q.E.D. [Cached]
+-- Lemma: sqrHelper                          Q.E.D. [Cached]
+-- Lemma: mulCongL                           Q.E.D. [Cached]
+-- Lemma: mulCongR                           Q.E.D. [Cached]
+-- Lemma: mulHelper                          Q.E.D. [Cached]
 -- Inductive lemma (strong): cfoldCorrect
---   Step: Measure is non-negative              Q.E.D.
+--   Step: Measure is non-negative           Q.E.D.
 --   Step: 1 (7 way case split)
---     Step: 1.1.1 (case Var)                   Q.E.D.
---     Step: 1.1.2                              Q.E.D.
---     Step: 1.1.3                              Q.E.D.
---     Step: 1.2.1 (case Con)                   Q.E.D.
---     Step: 1.2.2                              Q.E.D.
---     Step: 1.2.3                              Q.E.D.
---     Step: 1.3.1 (case Sqr)                   Q.E.D.
---     Step: 1.3.2                              Q.E.D.
---     Step: 1.3.3                              Q.E.D.
---     Step: 1.3.4                              Q.E.D.
---     Step: 1.3.5                              Q.E.D.
---     Step: 1.3.6                              Q.E.D.
---     Step: 1.3.7                              Q.E.D.
---     Step: 1.4.1 (case Inc)                   Q.E.D.
---     Step: 1.4.2                              Q.E.D.
---     Step: 1.4.3                              Q.E.D.
---     Step: 1.4.4                              Q.E.D.
---     Step: 1.4.5                              Q.E.D.
---     Step: 1.5.1 (case Add)                   Q.E.D.
---     Step: 1.5.2                              Q.E.D.
---     Step: 1.5.3                              Q.E.D.
---     Step: 1.5.4                              Q.E.D.
---     Step: 1.5.5                              Q.E.D.
---     Step: 1.6.1 (case Mul)                   Q.E.D.
---     Step: 1.6.2                              Q.E.D.
---     Step: 1.6.3                              Q.E.D.
---     Step: 1.6.4                              Q.E.D.
---     Step: 1.6.5                              Q.E.D.
---     Step: 1.6.6                              Q.E.D.
---     Step: 1.6.7                              Q.E.D.
---     Step: 1.6.8                              Q.E.D.
---     Step: 1.7.1 (case Let)                   Q.E.D.
---     Step: 1.7.2                              Q.E.D.
---     Step: 1.7.3                              Q.E.D.
---     Step: 1.7.4                              Q.E.D.
---     Step: 1.7.5                              Q.E.D.
---     Step: 1.Completeness                     Q.E.D.
---   Result:                                    Q.E.D.
+--     Step: 1.1.1 (case Var)                Q.E.D.
+--     Step: 1.1.2                           Q.E.D.
+--     Step: 1.1.3                           Q.E.D.
+--     Step: 1.2.1 (case Con)                Q.E.D.
+--     Step: 1.2.2                           Q.E.D.
+--     Step: 1.2.3                           Q.E.D.
+--     Step: 1.3.1 (case Sqr)                Q.E.D.
+--     Step: 1.3.2                           Q.E.D.
+--     Step: 1.3.3                           Q.E.D.
+--     Step: 1.3.4                           Q.E.D.
+--     Step: 1.3.5                           Q.E.D.
+--     Step: 1.3.6                           Q.E.D.
+--     Step: 1.3.7                           Q.E.D.
+--     Step: 1.4.1 (case Inc)                Q.E.D.
+--     Step: 1.4.2                           Q.E.D.
+--     Step: 1.4.3                           Q.E.D.
+--     Step: 1.4.4                           Q.E.D.
+--     Step: 1.4.5                           Q.E.D.
+--     Step: 1.5.1 (case Add)                Q.E.D.
+--     Step: 1.5.2                           Q.E.D.
+--     Step: 1.5.3                           Q.E.D.
+--     Step: 1.5.4                           Q.E.D.
+--     Step: 1.5.5                           Q.E.D.
+--     Step: 1.6.1 (case Mul)                Q.E.D.
+--     Step: 1.6.2                           Q.E.D.
+--     Step: 1.6.3                           Q.E.D.
+--     Step: 1.6.4                           Q.E.D.
+--     Step: 1.6.5                           Q.E.D.
+--     Step: 1.6.6                           Q.E.D.
+--     Step: 1.6.7                           Q.E.D.
+--     Step: 1.6.8                           Q.E.D.
+--     Step: 1.7.1 (case Let)                Q.E.D.
+--     Step: 1.7.2                           Q.E.D.
+--     Step: 1.7.3                           Q.E.D.
+--     Step: 1.7.4                           Q.E.D.
+--     Step: 1.7.5                           Q.E.D.
+--     Step: 1.Completeness                  Q.E.D.
+--   Result:                                 Q.E.D.
 -- Functions proven terminating: cfold, exprSize, interpInEnv, sbv.lookup, simplify, subst
 -- [Proven] cfoldCorrect :: Ɐe ∷ (Expr String Integer) → Ɐenv ∷ [(String, Integer)] → Bool
 cfoldCorrect :: TP (Proof (Forall "e" Exp -> Forall "env" EL -> SBool))
