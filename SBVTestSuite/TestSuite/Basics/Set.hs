@@ -25,6 +25,9 @@ import Data.SBV.Control
 
 import Data.SBV.Tuple
 
+import qualified Data.Set as Set
+import qualified Data.Text as T
+
 import Utils.SBVTestFramework hiding (complement)
 
 data E = A | B | C deriving (Show, Eq, Ord)
@@ -61,10 +64,55 @@ tests = testGroup "Basics.Set" [
         , goldenCapturedIO "set_member1"    $ tq $ templateBEB cIntA  cSetAL member
         , goldenCapturedIO "set_notMember1" $ tq $ templateBEB cIntA  cSetAL notMember
         , goldenCapturedIO "set_tupleSet"   $ ta setOfTuples
+        , rationalSetModels
         ]
     where ta tc goldFile    = record goldFile =<< tc defaultSMTCfg{verbose=True, redirectVerbose=Just goldFile}
           tq tc goldFile    = record goldFile =<< runSMTWith defaultSMTCfg{verbose=True, redirectVerbose=Just goldFile} tc
           record goldFile r = appendFile goldFile ("\nFINAL:\n" ++ show r ++ "\nDONE!\n")
+
+-- Supply the get-value reply with echo so we can test invalid models without
+-- depending on a solver violating the asserted set membership constraints.
+rationalSetModels :: TestTree
+rationalSetModels = testGroup "rational set models"
+   [ testCase "irrational nonmember" $ do
+        s <- readSet (store oneThird root "false")
+        showsAs s "{1 % 3}"
+   , testCase "irrational member" $ reject $ readSet (store oneThird root "true")
+   , testCase "overwritten membership" $ do
+        s <- readSet (store (store oneThird root "true") root "false")
+        showsAs s "{1 % 3}"
+   , testCase "irrational field of a member" $ reject $ readTupleSet "true"
+   , testCase "irrational field of a nonmember" $ do
+        s <- readTupleSet "false"
+        showsAs s "{}"
+   , testCase "universal set" $ reject $ readSet allReals
+   , testCase "finite exclusions" $ reject $ readSet (store allReals root "false")
+   , testCase "truncated decimal is inconclusive" $
+        expectSBVError ["Data.SBV.interpretSet", "Unexpected value for kind"] $ readSet (store oneThird "0.333?" "false")
+   , testCase "irrational member of a set of reals" $ do
+        s <- reply @AlgReal (store noReals root "true")
+        case s of
+          RegularSet vs | [AlgPolyRoot{}] <- Set.toList vs -> pure ()
+          _ -> assertFailure $ "Expected a singleton containing sqrt 2, got " ++ show s
+   ]
+  where root = "(root-obj (+ (^ x 2) (- 2)) 2)"  -- sqrt 2
+        noReals  = "((as const (Array Real Bool)) false)"
+        allReals = "((as const (Array Real Bool)) true)"
+        oneThird = store noReals "(/ 1.0 3.0)" "true"
+        store s key value = "(store " ++ s ++ " " ++ key ++ " " ++ value ++ ")"
+        reject = expectSBVError ["Data.SBV.interpretSet", "Invalid set model", "irrational"]
+        readSet = reply @Rational
+        readTupleSet = reply @(Integer, Rational) . store noPairs ("(mkSBVTuple2 1 " ++ root ++ ")")
+        noPairs = "((as const (Array (SBVTuple2 Int Real) Bool)) false)"
+        reply :: forall a. (SymVal a, Ord a) => String -> IO (RCSet a)
+        reply value = runSMTWith cfg $ do
+          s <- sSet "s"
+          query $ ensureSat >> getValue s
+          where backend = solver z3
+                inject cmd | cmd == T.pack "(get-value (s0))" = T.pack $ "(echo \"((s0 " ++ value ++ "))\")"
+                           | True                             = preprocess backend cmd
+                -- Z3 otherwise quotes the echoed reply as a string.
+                cfg = z3{smtLib2Compliant = False, solver = backend{preprocess = inject}}
 
 setE1 :: SMTConfig -> IO AllSatResult
 setE1 cfg = allSatWith cfg $ \(_ :: SSet E) -> sTrue

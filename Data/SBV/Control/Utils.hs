@@ -87,7 +87,7 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
 
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
-import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, substituteADTVars)
+import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, containsRationalIn, substituteADTVars)
 import Data.SBV.Core.Concrete    (maxSMTChar, setNonElements)
 import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqual)
 
@@ -1101,11 +1101,9 @@ recoverKindedValue si k e =
                           where t = show topExpr
 
         -- Essentially treat sets as functions, since we do allow for store associations
-        interpretSet ke setExpr
-             | isUniversal setExpr             = ComplementSet Set.empty
-             | isEmpty     setExpr             = RegularSet    Set.empty
-             | Just (Right assocs) <- mbAssocs = decode assocs
-             | True                            = tbd "Expected a set value, but couldn't decipher the solver output."
+        interpretSet ke setExpr = case parseSExprFunction setExpr of
+             Just (Right assocs) -> decode assocs
+             _                   -> tbd "Expected a set value, but couldn't decipher the solver output."
 
            where tbd :: String -> a
                  tbd w = error $ unlines [ ""
@@ -1124,26 +1122,23 @@ recoverKindedValue si k e =
                  isTrue (ENum (0, Nothing, True)) = False
                  isTrue bad                 = tbd $ "Non-boolean membership value seen: " ++ show bad
 
-                 isUniversal (EApp [EApp [ECon "as", ECon "const", EApp [ECon "Array", _, ECon "Bool"]], r]) = isTrue r
-                 isUniversal _                                                                               = False
+                 -- A true default with finitely many exclusions still includes irrational keys.
+                 decode (args, r)
+                   | isTrue r, containsRationalIn (sInfoKinds si) ke
+                   = tbd "Invalid set model: default membership includes irrational values in a Rational field."
+                   | isTrue r = ComplementSet $! Set.fromList [x | (x, False) <- concatMap contents args]
+                   | True     = RegularSet    $! Set.fromList [x | (x, True)  <- concatMap contents args]
 
-                 isEmpty     (EApp [EApp [ECon "as", ECon "const", EApp [ECon "Array", _, ECon "Bool"]], r]) = not $ isTrue r
-                 isEmpty     _                                                                               = False
-
-                 mbAssocs = parseSExprFunction setExpr
-
-                 decode (args, r) | isTrue r = ComplementSet $ Set.fromList [x | (x, False) <- concatMap contents args]  -- deletions from universal
-                                  | True     = RegularSet    $ Set.fromList [x | (x, True)  <- concatMap contents args]  -- additions to empty
-
-                 contents ([v], r) = let t = isTrue r in map (, t) (element v)
-                 contents bad      = tbd $ "Multi-valued set member seen: " ++ show bad
-
-                 -- Skip irrational keys for Rational fields and float values that cannot be set members.
-                 element x
-                   | notAValue si ke x = []
-                   | True              = case recoverKindedValue si ke x of
-                                           Just v  -> [cvVal v | cvVal v `notElem` setNonElements ke]
-                                           Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
+                 -- The solver indexes the set by reals. An irrational key may occur
+                 -- in the model, but the membership constraint requires it to map to false.
+                 contents ([x], r)
+                   | isInvalidSetKey si ke x
+                   = if isTrue r then tbd $ "Invalid set model: member has an irrational value in a Rational field: " ++ show x
+                                 else []
+                   | True = case recoverKindedValue si ke x of
+                              Just v  -> [(cvVal v, isTrue r) | cvVal v `notElem` setNonElements ke]
+                              Nothing -> tbd $ "Unexpected value for kind: " ++ show (x, ke)
+                 contents bad = tbd $ "Multi-valued set member seen: " ++ show bad
 
         interpretTuple te = walk (1 :: Int) (zipWith (recoverKindedValue si) ks args) []
                 where (ks, n) = case k of
@@ -1251,11 +1246,11 @@ recoverKindedValue si k e =
                                                   , "   Kind: " ++ show someK
                                                   ]
 
--- | Skip a set key only when the solver gives a provably irrational value
--- for a Rational field. A truncated decimal is inconclusive. Leave it to
--- 'recoverKindedValue' to report any decoding failure.
-notAValue :: SInfo -> Kind -> SExpr -> Bool
-notAValue si = go
+-- | Does a set key contain an irrational value in a Rational field?
+-- A truncated decimal is inconclusive. Leave it to 'recoverKindedValue'
+-- to report any decoding failure.
+isInvalidSetKey :: SInfo -> Kind -> SExpr -> Bool
+isInvalidSetKey si = go
   where go k e = case k of
           KRational | EReal AlgPolyRoot{} <- e -> True
 
@@ -1294,6 +1289,8 @@ getValueCV mbi s
   = getValueCVHelper mbi s
   | True
   = do cfg <- getConfig
+       -- Only Z3 currently sets supportsApproxReals. This path requires
+       -- its nonstandard :pp.decimal and :pp.decimal_precision options.
        if not (supportsApproxReals (capabilities (solver cfg)))
           then getValueCVHelper mbi s
           else do send True "(set-option :pp.decimal false)"

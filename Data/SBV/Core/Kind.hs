@@ -36,7 +36,7 @@ module Data.SBV.Core.Kind (
         , showBaseKind, needsFlattening
         , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
         , byName, recursiveADTs, validityInstances, needsValidityIn
-        , needsValidity, containsRational, containsArrayOrSet, containsRestrictedIndexArray
+        , needsValidity, containsRational, containsRationalIn, containsArrayOrSet, containsRestrictedIndexArray
         , substituteADTVars
         , kRoundingMode
         ) where
@@ -639,7 +639,11 @@ validityInstances env k
 
 -- | Set complements cannot include irrational reals in a Rational field.
 containsRational :: Kind -> Bool
-containsRational = anyStored KeysAndValues [] (== KRational)
+containsRational = containsRationalIn []
+
+-- | A set decoded inside an ADT may refer to types declared by the enclosing value.
+containsRationalIn :: [Kind] -> Kind -> Bool
+containsRationalIn env = anyStored KeysAndValues env (== KRational)
 
 -- | Arrays and sets can have different concrete representations of the same value.
 containsArrayOrSet :: Kind -> Bool
