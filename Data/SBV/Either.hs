@@ -142,35 +142,33 @@ first f = bimap f id
 second :: (SymVal a, SymVal b, SymVal c) => (SBV b -> SBV c) -> SEither a b -> SEither a c
 second = bimap id
 
--- | Return the value from the left component. The behavior is undefined if
--- passed a right value, i.e., it can return any value.
+-- | Return the left component. For a 'Right' value, the result is unspecified.
 --
 -- >>> fromLeft (sLeft (literal 'a') :: SEither Char Integer)
 -- 'a' :: SChar
 -- >>> prove $ \x -> fromLeft (sLeft x :: SEither Char Integer) .== (x :: SChar)
 -- Q.E.D.
--- >>> sat $ \x -> x .== literal 'A' .&& x .== (fromLeft (sRight 4 :: SEither Char Integer))
+--
+-- Since @Right 4@ has no left component, the solver can choose any character.
+--
+-- >>> sat $ \x -> x .== fromLeft (sRight 4 :: SEither Char Integer)
 -- Satisfiable. Model:
 --   s0 = 'A' :: Char
---
--- The result is unspecified, so the solver can choose the character
--- required by the constraint on @x@.
 fromLeft :: forall a b. (SymVal a, SymVal b) => SEither a b -> SBV a
 fromLeft = getLeft_1
 
--- | Return the value from the right component. The behavior is undefined if
--- passed a left value, i.e., it can return any value.
+-- | Return the right component. For a 'Left' value, the result is unspecified.
 --
 -- >>> fromRight (sRight (literal 'a') :: SEither Integer Char)
 -- 'a' :: SChar
 -- >>> prove $ \x -> fromRight (sRight x :: SEither Char Integer) .== (x :: SInteger)
 -- Q.E.D.
--- >>> sat $ \x -> x .== literal 'A' .&& x .== (fromRight (sLeft (literal 2) :: SEither Integer Char))
+--
+-- Since @Left 2@ has no right component, the solver can choose any character.
+--
+-- >>> sat $ \x -> x .== fromRight (sLeft 2 :: SEither Integer Char)
 -- Satisfiable. Model:
 --   s0 = 'A' :: Char
---
--- The result is unspecified, so the solver can choose the character
--- required by the constraint on @x@.
 fromRight :: forall a b. (SymVal a, SymVal b) => SEither a b -> SBV b
 fromRight = getRight_1
 

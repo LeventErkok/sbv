@@ -54,8 +54,7 @@ allSame = smtFunction "allSame"
                     _                -> sTrue
                  |]
 
--- | The claim is false, and SBV has no trouble finding two horses of different colors
--- if we ask it directly:
+-- | When we ask SBV to prove the claim directly, it finds a counterexample.
 --
 -- >>> allHorsesAreTheSameColor `catch` (\(_ :: SomeException) -> pure ())
 -- Lemma: allHorsesAreTheSameColor

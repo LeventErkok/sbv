@@ -887,10 +887,11 @@ Strings and regular expressions follow the
 Z3's @Unicode@ extension. Of the solvers supported by SBV, only Z3 sets
 @supportsChars@ in @SolverCapabilities@. The sort name @Unicode@ is reserved.
 
-Use Z3 when indexing an 'SString' to get an 'SChar'. On cvc5,
+Both Z3 and cvc5 support whole-string operations such as concatenation,
+substring search and regular expression matching. On either solver,
 @Data.SBV.List.listToListAt s i@ returns a one-character 'SString' for
-a valid index. Whole-string operations such as concatenation, substring
-search and regular expression matching also work on cvc5.
+a valid index. @Data.SBV.List.elemAt s i@ returns an 'SChar' and
+requires Z3 for symbolic indexing.
 
 See "Data.SBV.Char", "Data.SBV.List", "Data.SBV.RegExp" for related functions.
 -}
@@ -1345,12 +1346,9 @@ Q.E.D.
 -}
 
 {- $conversionNote
-Capture convertability from/to FloatingPoint representations.
-
-Conversions to float: 'toSFloat' and 'toSDouble' simply return the
-nearest representable float from the given type based on the rounding
-mode provided. Similarly, 'toSFloatingPoint' converts to a generalized
-floating-point number with specified exponent and significand bit widths.
+'toSFloat' and 'toSDouble' round the input to single or double precision
+using the supplied rounding mode. 'toSFloatingPoint' uses the same rounding
+mode with the specified exponent and significand bit widths.
 
 Conversions from float: 'fromSFloat', 'fromSDouble', 'fromSFloatingPoint' functions do
 the reverse conversion. However some care is needed when given values
@@ -1389,7 +1387,8 @@ and can be rather tricky to determine. (See <http://github.com/LeventErkok/sbv/i
 for a discussion of the issues involved.) In a future release, we hope to be able to
 provide underflow and overflow predicates for these conversions as well.
 
-Some examples to illustrate the behavior follows:
+The following examples check whether converting an integer to a floating-point
+value and back preserves the original integer for every rounding mode.
 
 >>> :{
 roundTrip :: forall a. (Eq a, IEEEFloatConvertible a) => SRoundingMode -> SBV a -> SBool
@@ -1409,13 +1408,15 @@ Falsifiable. Counterexample:
   s0 = RoundTowardNegative :: RoundingMode
   s1 =           206091279 :: Int32
 
-Note how we get a failure on `Int32`. The counterexample value is not representable exactly as a single precision float:
+The 'Int32' counterexample loses precision on the first conversion.
+We can see the exact intermediate value by applying 'toRational' to the
+'Float' produced with 'sRTN' ('RoundTowardNegative').
 
->>> toRational (206091279 :: Float)
-206091280 % 1
+>>> toRational <$> unliteral (toSFloat sRTN (206091279 :: SInt32))
+Just (206091264 % 1)
 
-Haskell rounds to the nearest representable float, one above the input. The counterexample uses
-'RoundTowardNegative', which instead gives the next lower float, 206091264.
+Converting this value back to 'Int32' gives 206091264, which is 15 less
+than the input. Now try the same round trip with double precision.
 
 >>> :{
 roundTrip :: forall a. (Eq a, IEEEFloatConvertible a) => SRoundingMode -> SBV a -> SBool
@@ -1439,13 +1440,13 @@ Falsifiable. Counterexample:
   s0 = RoundNearestTiesToEven :: RoundingMode
   s1 =   -3794366248405951487 :: Int64
 
-Just like in the `SFloat` case, once we reach 64-bits, we no longer can exactly represent the
-integer value for all possible values:
+Double precision suffices for every 'Int32' and 'Word32'. For the 'Int64'
+counterexample, the solver chose 'sRNE' ('RoundNearestTiesToEven').
 
->>> toRational (fromIntegral (-3794366248405951487 :: Int64) :: Double)
-(-3794366248405951488) % 1
+>>> toRational <$> unliteral (toSDouble sRNE (-3794366248405951487 :: SInt64))
+Just ((-3794366248405951488) % 1)
 
-In this case the numerator is off by one.
+Converting this value back to 'Int64' gives one less than the input.
 -}
 
 -- | An implementation of rotate-left, using a barrel shifter like design. Only works when both

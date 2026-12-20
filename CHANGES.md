@@ -3,8 +3,8 @@
 
 ### Version 14.10, Not yet released
 
-  * [SOUNDNESS] [BACKWARDS COMPATIBILITY] Earlier versions could prove false
-    statements. Some previously accepted programs now need changes.
+  * [BACKWARDS COMPATIBILITY] A variety of fixes to TP interface, fixing corner-case bugs
+    and strengthening the checks:
 
       - In **TP**, give distinct functions distinct names within `runTP`. `recall`
         now checks types. Dry-run proofs and induction hypotheses cannot escape
@@ -72,6 +72,10 @@
 
   * [BACKWARDS COMPATIBILITY] Diagnostics now print `Counterexample` instead
     of `Counter-example`.
+
+  * [BACKWARDS COMPATIBILITY] Moved `Documentation.SBV.Examples.Lists.CountOutAndTransfer`
+    to `Documentation.SBV.Examples.TP.CountOutAndTransfer`. Replace `coatCheck n`
+    with `runTP coatCheck` to prove the card trick for all finite deck sizes.
 
   * cvc5 now uses `--arrays-exp` for constant arrays. Include this flag if you
     override `SBV_CVC5_OPTIONS`.

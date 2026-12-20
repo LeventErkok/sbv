@@ -180,7 +180,6 @@ Library
                     , Documentation.SBV.Examples.Existentials.Diophantine
                     , Documentation.SBV.Examples.Lists.Fibonacci
                     , Documentation.SBV.Examples.Lists.BoundedMutex
-                    , Documentation.SBV.Examples.Lists.CountOutAndTransfer
                     , Documentation.SBV.Examples.Misc.Definitions
                     , Documentation.SBV.Examples.Misc.Enumerate
                     , Documentation.SBV.Examples.Misc.FirstOrderLogic
@@ -262,6 +261,7 @@ Library
                     , Documentation.SBV.Examples.TP.Collatz
                     , Documentation.SBV.Examples.TP.ConstFold
                     , Documentation.SBV.Examples.TP.Countdown
+                    , Documentation.SBV.Examples.TP.CountOutAndTransfer
                     , Documentation.SBV.Examples.TP.Fibonacci
                     , Documentation.SBV.Examples.TP.GCD
                     , Documentation.SBV.Examples.TP.Huffman

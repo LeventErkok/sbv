@@ -26,6 +26,8 @@ import Data.SBV
 import Data.SBV.List
 import Data.SBV.TP
 
+import Documentation.SBV.Examples.Misc.Definitions (evenOrOdd, parityMeasure)
+
 #ifdef DOCTEST
 -- $setup
 -- >>> :set -XScopedTypeVariables
@@ -33,6 +35,32 @@ import Data.SBV.TP
 #endif
 
 -- * Numeric examples
+
+-- | Prove that every integer is either even or odd, as attempted in
+-- "Documentation.SBV.Examples.Misc.Definitions". Induct on the same
+-- measure that proves termination of the recursive definition.
+--
+-- For negative @x@ we use the hypothesis at @-x@. For positive @x@ we
+-- use it at @x-1@, since swapping the two results preserves exclusive or.
+-- At zero the pair is @(True, False)@, so no hypothesis is needed.
+--
+-- >>> evenOrOddTP
+-- Inductive lemma (strong): evenOrOdd
+--   Step: Measure is non-negative        Q.E.D.
+--   Step: 1                              Q.E.D.
+--   Result:                              Q.E.D.
+-- Functions proven terminating: isEvenOdd
+-- [Proven] evenOrOdd :: Ɐx ∷ Integer → Bool
+evenOrOddTP :: IO (Proof (Forall "x" Integer -> SBool))
+evenOrOddTP = runTP $
+  sInduct "evenOrOdd"
+          (\(Forall x) -> evenOrOdd x)
+          (parityMeasure, []) $
+          \ih x -> [] |- evenOrOdd x
+                      ?? ih `at` Inst @"x" (-x)
+                      ?? ih `at` Inst @"x" (x-1)
+                      =: sTrue
+                      =: qed
 
 -- | Prove that the sequence @1@, @3@, @S_{k-2} + 2 S_{k-1}@ is always odd.
 --

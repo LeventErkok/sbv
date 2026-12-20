@@ -340,12 +340,10 @@ floating = withFraction + withoutFraction
 -- Prove that identifiers start with a lowercase ASCII character in two steps.
 -- First isolate the initial range, then relate that range to 'isAsciiLower'.
 --
--- >>> :{
--- sequence [ prove $ \(s :: SString) -> s `match` identifier .=> head s `match` asciiLower
---          , prove $ \(c :: SChar)   -> c `match` asciiLower .=> isAsciiLower c
---          ]
--- :}
--- [Q.E.D.,Q.E.D.]
+-- >>> prove $ \(s :: SString) -> s `match` identifier .=> head s `match` asciiLower
+-- Q.E.D.
+-- >>> prove $ \(c :: SChar) -> c `match` asciiLower .=> isAsciiLower c
+-- Q.E.D.
 --
 -- >>> prove $ \(s :: SString) -> s `match` identifier .=> length s .>= 1
 -- Q.E.D.

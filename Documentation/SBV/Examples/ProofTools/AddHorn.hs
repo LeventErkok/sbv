@@ -76,7 +76,7 @@ vc3 inv = quantify $ \(x, y, z, i) -> inv (x, y, z, i) .&& i .>= y .=> z .== x +
 --
 -- This is a bit hard to read, but you can convince yourself it is equivalent to @x + i .== z .&& x + y .>= z@:
 --
--- >>> let f (x, y, z, i) = x + (-z) + i .> (-1) .&& x + (-z) + i .< 1 .&& x + y + (-z) .> (-1)
+-- >>> let f (x, y, z, i) = x + (-z) + i .> (-1) .&& x + y + (-z) .> (-1) .&& x + (-z) + i .< 1
 -- >>> let g (x, y, z, i) = x + i .== z .&& x + y .>= z
 -- >>> f === (g :: Inv)
 -- Q.E.D.
@@ -98,11 +98,11 @@ synthesize = sat vcs
 verify :: IO ThmResult
 verify = prove vcs
   where invariant :: Inv
-        invariant (x, y, z, i) = x + (-z) + i .> (-1) .&& x + (-z) + i .< 1 .&& x + y + (-z) .> (-1)
+        invariant (x, y, z, i) = x + (-z) + i .> (-1) .&& x + y + (-z) .> (-1) .&& x + (-z) + i .< 1
 
         vcs :: SBool
         vcs =   quantifiedBool (vc1 invariant)
-            .&& quantifiedBool (vc3 invariant)
+            .&& quantifiedBool (vc2 invariant)
             .&& quantifiedBool (vc3 invariant)
 
 {- HLint ignore quantify "Redundant lambda" -}

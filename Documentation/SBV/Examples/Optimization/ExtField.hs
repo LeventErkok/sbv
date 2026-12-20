@@ -26,14 +26,26 @@ import Data.SBV
 -- both attain their minima at @z = 5@. With 'Independent', we can
 -- read @z@ from those two models even though the first goal is unbounded.
 --
--- >>> :{
--- do results <- optIndependent problem
---    let report (name, r) = (name, getModelObjectiveValue name r, getModelValue "z" r :: Maybe AlgReal)
---    mapM_ (print . report) results
--- :}
--- ("one-x",Just oo :: Integer,Nothing)
--- ("min_y",Just 7.0 :: Real,Just 5.0)
--- ("min_z",Just 5.0 :: Real,Just 5.0)
+-- >>> optimize Independent problem
+-- Objective "one-x": Optimal in an extension field:
+--   one-x = oo :: Integer
+-- Objective "min_y": Optimal model:
+--   x     =   0 :: Integer
+--   y     = 0.0 :: Real
+--   z     = 5.0 :: Real
+--   one-x =   1 :: Integer
+--   min_y = 7.0 :: Real
+--   min_z = 5.0 :: Real
+-- Objective "min_z": Optimal model:
+--   x     =   0 :: Integer
+--   y     = 1.0 :: Real
+--   z     = 5.0 :: Real
+--   one-x =   1 :: Integer
+--   min_y = 8.0 :: Real
+--   min_z = 5.0 :: Real
+--
+-- The last model minimizes only @z@, so Z3 can choose any nonnegative
+-- @y@. Here it chose @y = 1@, giving @min_y = 2 + 1 + 5 = 8@.
 problem :: ConstraintSet
 problem = do x <- sInteger "x"
              y <- sReal "y"

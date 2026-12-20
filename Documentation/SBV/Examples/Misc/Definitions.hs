@@ -6,9 +6,11 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Demonstrates how we can add actual SMT-definitions for functions
--- that cannot otherwise be defined in SBV. Typically, these are used
--- for recursive definitions.
+-- Use 'smtFunction' to give the solver a named SMT-LIB definition.
+-- We start with a simple arithmetic function, then explore recursion
+-- on integers and lists, mutual recursion, and nested recursion.
+-- Along the way we look at two ways to compute parity and ask what
+-- it takes to prove a property of the result for every integer.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE OverloadedLists #-}
@@ -22,15 +24,15 @@ import Data.SBV
 import Data.SBV.Tuple
 
 -------------------------------------------------------------------------
--- * Simple functions
+-- * Defining a function in SMT-LIB
 -------------------------------------------------------------------------
 
--- | Add one to an argument
+-- | Define a function that adds one. The generated SMT-LIB includes a
+-- definition of @add1@, so the solver can use it in either direction.
 add1 :: SInteger -> SInteger
 add1 = smtFunction "add1" (+1)
 
--- | Reverse run the add1 function. Note that the generated SMTLib will have the function
--- add1 itself defined. You can verify this by running the below in verbose mode.
+-- | Work backwards from the result. Which input gives 5?
 --
 -- >>> add1Example
 -- Satisfiable. Model:
@@ -41,22 +43,26 @@ add1Example = sat $ do
         pure $ 5 .== add1 x
 
 -------------------------------------------------------------------------
--- * Basic recursive functions
+-- * Recursion on integers and lists
 -------------------------------------------------------------------------
 
--- | Sum of numbers from 0 to the given number. Since this is a recursive
--- definition, we cannot simply symbolically simulate it as it wouldn't
--- terminate. So, we use the function generation facilities to define it
--- directly in SMTLib.
+-- $recursion
+-- When the input is symbolic, we don't know how many recursive calls
+-- it takes to reach the base case. With 'smtFunction' we can give the
+-- solver the recursive definition itself. In the next two examples,
+-- SBV can infer what gets smaller at each call.
+
+-- ** Summing the integers up to a bound
+
+-- | Sum the integers from 1 to @x@. Each call decreases @x@ by one
+-- until it reaches zero. A nonpositive input gives the empty sum.
 sumToN :: SInteger -> SInteger
 sumToN = smtFunction "sumToN" $ \x -> [sCase| x of
                                          _ | x .<= 0 -> 0
                                          _           -> x + sumToN (x - 1)
                                       |]
 
--- | Prove that sumToN works as expected.
---
--- We have:
+-- | Ask the solver for the sum up to 5.
 --
 -- >>> sumToNExample
 -- Satisfiable. Model:
@@ -65,16 +71,17 @@ sumToN = smtFunction "sumToN" $ \x -> [sCase| x of
 sumToNExample :: IO SatResult
 sumToNExample = sat $ \a r -> a .== 5 .&& r .== sumToN a
 
--- | Coding list-length recursively. Again, we map directly to an SMTLib function.
+-- ** Counting the elements of a list
+
+-- | Here the list gets shorter at each call. The empty list has length
+-- zero, and a nonempty list has one more element than its tail.
 len :: SList Integer -> SInteger
 len = smtFunction "list_length" $ \xs -> [sCase| xs of
                                             []   -> 0
                                             _:ts -> 1 + len ts
                                          |]
 
--- | Calculate the length of a list, using recursive functions.
---
--- We have:
+-- | Ask the solver for the length of @[1,2,3]@.
 --
 -- >>> lenExample
 -- Satisfiable. Model:
@@ -84,10 +91,19 @@ lenExample :: IO SatResult
 lenExample = sat $ \a r -> a .== [1,2,3] .&& r .== len a
 
 -------------------------------------------------------------------------
--- * Mutual recursion
+-- * Mutual recursion with a Boolean flag
 -------------------------------------------------------------------------
 
--- | A simple mutual-recursion example, from the z3 documentation. We have:
+-- $mutual
+-- Here @ping@ can call @pong@ and @pong@ can call @ping@. The integer
+-- argument can increase, so how do we know the calls stop?
+--
+-- Both functions make a call only when the flag is true, and pass
+-- false to the other function. We use 'smtFunctionWithMeasure' to tell
+-- SBV to count a true flag as 1 and a false flag as 0. Every call
+-- between the two functions decreases this measure.
+
+-- | Find a positive @x@ for which @ping x True@ is greater than @x@.
 --
 -- >>> pingPong
 -- Satisfiable. Model:
@@ -108,53 +124,93 @@ pingPong = sat $ \x -> x .> 0 .&& ping x sTrue .> x
                            False -> a
                         |]
 
--- | Mutually recursive definitions of even and odd. Z3 5.5.0 solves this
--- example within the time limit. See 'isEvenOdd' for a single-function
--- alternative that also works on older versions of Z3.
+-------------------------------------------------------------------------
+-- * Even and odd numbers
+-------------------------------------------------------------------------
+
+-- $parity
+-- In 'pingPong' the flag allows just one call between the functions.
+-- Now consider a chain of calls whose length depends on the input.
+-- Is 3 even? To find out, ask whether 2 is odd, then whether 1 is even,
+-- and finally whether 0 is odd. At zero we know the answer.
+--
+-- We will write this calculation twice, first with two functions that
+-- call each other, then with one function that returns both answers.
+-- Both versions start by taking the absolute value of a negative input.
+
+-- ** Why the recursion terminates
+
+-- | The call from @-3@ to @3@ leaves the absolute value unchanged.
+-- We therefore pair the absolute value with a flag that is 1 for
+-- negative inputs and 0 otherwise.
+-- The pairs decrease in lexicographic order.
+--
+-- @
+-- input      -3       3       2       1       0
+-- measure   (3,1) → (3,0) → (2,0) → (1,0) → (0,0)
+-- @
+parityMeasure :: SInteger -> STuple Integer Integer
+parityMeasure x = tuple (abs x, ite (x .< 0) 1 0)
+
+-- ** Two mutually recursive predicates
+
+-- | Zero is even, so @isE 0@ is true and @isO 0@ is false. For a
+-- positive input, each predicate asks the other about its predecessor.
+-- Here Z3 5.5.0 evaluates both predicates at 20 within the time limit.
 --
 -- >>> evenOdd
 -- Satisfiable. Model:
---   a =   20 :: Integer
---   r = True :: Bool
+--   a =    20 :: Integer
+--   e =  True :: Bool
+--   o = False :: Bool
 evenOdd :: IO SatResult
 evenOdd = sat $ do setTimeOut 5000
                    a <- sInteger "a"
-                   r <- sBool "r"
-                   constrain $ a .== 20 .&& r .== isE a
+                   e <- sBool "e"
+                   o <- sBool "o"
+                   constrain $ a .== 20 .&& e .== isE a .&& o .== isO a
   where isE, isO :: SInteger -> SBool
-        isE = smtFunctionWithMeasure "isE" (\x -> tuple (abs x, ite (x .< 0) (1 :: SInteger) 0), [])
+        isE = smtFunctionWithMeasure "isE" (parityMeasure, [])
             $ \x -> [sCase| x of
-                       _ | x .< 0 -> isE (-x)
-                       _          -> x .== 0 .|| isO (x - 1)
+                       _ | x .<  0 -> isE (-x)
+                       _ | x .== 0 -> sTrue
+                       _           -> isO (x - 1)
                     |]
-        isO = smtFunctionWithMeasure "isO" (\x -> tuple (abs x, ite (x .< 0) (1 :: SInteger) 0), [])
+        isO = smtFunctionWithMeasure "isO" (parityMeasure, [])
             $ \x -> [sCase| x of
-                       _ | x .< 0 -> isO (-x)
-                       _          -> x .== 0 .|| isE (x - 1)
+                       _ | x .<  0 -> isO (-x)
+                       _ | x .== 0 -> sFalse
+                       _           -> isE (x - 1)
                     |]
 
--- | Another technique to handle mutually definitions is to define the functions together, and pull the results out individually.
+-- ** One function returning a pair
+
+-- | Compute both answers together as @(even, odd)@. Start with
+-- @(True, False)@ at zero and swap the answers at each step, since
+-- consecutive integers have opposite parity. This definition also
+-- works on older versions of Z3.
 --
--- The measure @(abs x, ite (x < 0) 1 0)@ ensures termination: when @x < 0@, the call @isEvenOdd(-x)@
--- keeps @abs x@ the same but drops the second component from 1 to 0. When @x > 0@, the call
--- @isEvenOdd(x-1)@ decreases @abs x@.
+-- >>> isEvenOdd (-3)
+-- (False,True) :: (SBool, SBool)
+--
+-- 'parityMeasure' decreases on each recursive call.
 isEvenOdd :: SInteger -> STuple Bool Bool
-isEvenOdd = smtFunctionWithMeasure "isEvenOdd" (\x -> tuple (abs x, ite (x .< 0) (1 :: SInteger) 0), [])
+isEvenOdd = smtFunctionWithMeasure "isEvenOdd" (parityMeasure, [])
           $ \x -> [sCase| x of
                      _ | x .<  0 -> isEvenOdd (-x)
                      _ | x .== 0 -> tuple (sTrue, sFalse)
                      _           -> swap (isEvenOdd (x - 1))
                   |]
 
--- | Extract the isEven function for easier use.
+-- | Select the first component of 'isEvenOdd'.
 isEven :: SInteger -> SBool
 isEven x = isEvenOdd x ^._1
 
--- | Extract the isOdd function for easier use.
+-- | Select the second component of 'isEvenOdd'.
 isOdd :: SInteger -> SBool
 isOdd x = isEvenOdd x ^._2
 
--- | We can prove 20 is even and definitely not odd, thusly:
+-- | Check the same input as in 'evenOdd' using the two projections.
 --
 -- >>> evenOdd2
 -- Satisfiable. Model:
@@ -164,11 +220,38 @@ isOdd x = isEvenOdd x ^._2
 evenOdd2 :: IO SatResult
 evenOdd2 = sat $ \a r1 r2 -> a .== 20 .&& r1 .== isEven a .&& r2 .== isOdd a
 
+-- ** From one input to all integers
+
+-- | We have checked the answers for 20. For every integer we expect
+-- exactly one of the predicates to hold. The operator '.<+>' is exclusive or.
+evenOrOdd :: SInteger -> SBool
+evenOrOdd x = isEven x .<+> isOdd x
+
+-- | Can Z3 prove 'evenOrOdd' for every integer? For a fixed input such as 20,
+-- Z3 can unfold 'isEvenOdd' until it reaches zero. For an arbitrary integer
+-- there is no fixed bound on the number of unfoldings.
+--
+-- >>> proveEvenOrOdd
+-- Unknown.
+--   Reason: timeout
+--
+-- Z3 5.5.0 ran out of time without finding a proof or a counterexample.
+-- See 'Documentation.SBV.Examples.TP.StrongInduction.evenOrOddTP' for a proof
+-- of the same claim using strong induction in "Data.SBV.TP".
+proveEvenOrOdd :: IO ThmResult
+proveEvenOrOdd = prove $ do
+   setTimeOut 1000
+   x <- sInteger "x"
+   pure $ evenOrOdd x
+
 -------------------------------------------------------------------------
--- * Nested recursion
+-- * Nested recursion in the Ackermann function
 -------------------------------------------------------------------------
 
--- | Ackermann function, demonstrating nested recursion.
+-- | The parity examples make one recursive call at a time. In the last
+-- branch of the Ackermann function, the result of @ack x (y-1)@ becomes
+-- the second argument of another call, @ack (x-1)@. The inner call
+-- decreases @y@ and the outer call decreases @x@.
 ack :: SInteger -> SInteger -> SInteger
 ack = smtFunction "ack"
     $ \x y -> [sCase| x of
@@ -177,14 +260,18 @@ ack = smtFunction "ack"
                  _           -> ack (x - 1) (ack x (y - 1))
               |]
 
--- | We can prove constant-folding instances of the equality @ack 1 y == y + 2@:
+-- | For nonnegative @y@ we expect @ack 1 y == y + 2@. Try @y = 5@.
 --
 -- >>> ack1y
 -- Satisfiable. Model:
 --   s0 = 5 :: Integer
 --   s1 = 7 :: Integer
 --
--- Expecting the prover to handle the general case for arbitrary @y@ is beyond the current
--- scope of what SMT solvers do out-of-the-box for the time being.
+-- For every nonnegative @y@, this identity follows from the inductive
+-- proof of 'Documentation.SBV.Examples.TP.Ackermann.petAck'. In that module,
+-- @pet@ is the function defined here as 'ack', and @ack@ is Ackermann's
+-- original three-argument function. Setting @m = 1@ and @n = y@ gives
+-- @pet 1 y + 3 = ack 0 (y + 3) 2 = (y + 3) + 2@.
+-- Subtracting 3 gives @pet 1 y = y + 2@.
 ack1y :: IO SatResult
 ack1y = sat $ \y r -> y .== 5 .&& r .== ack 1 y

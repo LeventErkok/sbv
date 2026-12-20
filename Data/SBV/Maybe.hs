@@ -95,20 +95,20 @@ sMaybes = symbolics
 fromMaybe :: SymVal a => SBV a -> SMaybe a -> SBV a
 fromMaybe def = maybe def id
 
--- | Return the value of an optional value. The behavior is undefined if
--- passed Nothing, i.e., it can return any value. Compare to 'fromMaybe'.
+-- | Extract the value inside 'Just'. For 'Nothing', the result is unspecified.
+-- Use 'fromMaybe' to supply a default.
 --
 -- >>> sat $ \x -> fromJust (sJust (literal 'a')) .== x
 -- Satisfiable. Model:
 --   s0 = 'a' :: Char
 -- >>> prove $ \x -> fromJust (sJust x) .== (x :: SChar)
 -- Q.E.D.
--- >>> sat $ \x -> x .== literal 'A' .&& x .== (fromJust sNothing :: SChar)
+--
+-- Since 'Nothing' contains no value, the solver can choose any character.
+--
+-- >>> sat $ \x -> x .== (fromJust sNothing :: SChar)
 -- Satisfiable. Model:
 --   s0 = 'A' :: Char
---
--- The result is unspecified, so the solver can choose the character
--- required by the constraint on @x@.
 fromJust :: forall a. SymVal a => SMaybe a -> SBV a
 fromJust = getJust_1
 
