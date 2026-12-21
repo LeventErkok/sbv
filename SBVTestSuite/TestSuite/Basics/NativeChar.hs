@@ -104,6 +104,7 @@ tests = testGroup "Basics.NativeChar"
   , testCase "round trip through ord" $ check z3 Unsat $ do
       c <- sChar_
       pure $ C.chr (C.ord c) ./= c
+  , literalChr
   , testCase "out of bounds depends on string and index" $ check z3 Sat $
       pure $ distinct [L.elemAt ("a" :: SString) 2, L.elemAt "a" 3, L.elemAt "b" 2]
   , testCase "out of bounds congruence" $ check z3 Unsat $ do
@@ -141,6 +142,22 @@ tests = testGroup "Basics.NativeChar"
   , testGroup "cvc5" cvc5Tests
   , testGroup "keys" keyTests
   ]
+
+literalChr :: TestTree
+literalChr = testGroup "literalChr"
+  [ testCase "valid endpoints fold" $ do
+      assertEqual "minimum" (Just '\NUL')    (unliteral (C.chr 0))
+      assertEqual "maximum" (Just '\x2ffff') (unliteral (C.chr 0x2ffff))
+  , testCase "negative" $ assertEqual "chr (-1)" Nothing (unliteral (C.chr (-1)))
+  , testCase "above SMT range" $ assertEqual "chr 0x30000" Nothing (unliteral (C.chr 0x30000))
+  , testCase "beyond Int" $ assertEqual "chr (2^64 + 65)" Nothing (unliteral (C.chr large))
+  , testCase "invalid codes can differ" $ check z3 Sat $
+      pure $ distinct [C.chr (-1), C.chr 0x30000, C.chr large, literal 'A']
+  , testCase "agrees with symbolic input" $ check z3 Unsat $ do
+      i <- sInteger_
+      pure $ i .== large .&& C.chr i ./= C.chr large
+  ]
+ where large = literal (2 ^ (64 :: Int) + 65)
 
 -- Keep the input symbolic so the folds generate recursive SMT definitions.
 stringMeasures :: [TestTree]

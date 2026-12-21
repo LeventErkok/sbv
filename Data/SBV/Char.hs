@@ -101,8 +101,9 @@ ord c
  where r st = do csv <- sbvToSV st c
                  newExpr st KUnbounded (SBVApp (StrOp StrToCode) [csv])
 
--- | Conversion from an integer to a character. Unspecified if the integer is not the code of a character: It
--- is some character, which only depends on the integer.
+-- | Convert a code point in the range @0@ through @0x2FFFF@ to a character.
+-- Outside this range, even a literal input gives an unspecified symbolic
+-- character that depends only on the original integer.
 --
 -- SBV declares a function for out-of-range codes. If you select a logic
 -- explicitly, it must allow uninterpreted functions even when your
@@ -114,14 +115,16 @@ ord c
 -- Q.E.D.
 chr :: SInteger -> SChar
 chr w
- | Just cw <- unliteral w
- = literal (C.chr (fromIntegral cw))
+ | Just cw <- unliteral w, 0 <= cw, cw <= maxCode
+ = literal (C.chr (fromInteger cw))
  | True
  = SBV $ SVal KChar $ Right $ cache r
- where r st = do rm <- readIORef (runMode st)
-                 case rm of
-                   CodeGen -> sbvToSV st fromCode   -- The generated code has its own treatment
-                   _       -> sbvToSV st $ ite (w .>= 0 .&& w .<= literal (fromIntegral (C.ord maxSMTChar))) fromCode outOfRange
+ where maxCode = toInteger (C.ord maxSMTChar)
+
+       r st    = do rm <- readIORef (runMode st)
+                    case rm of
+                      CodeGen -> sbvToSV st fromCode   -- The generated code has its own treatment
+                      _       -> sbvToSV st $ ite (w .>= 0 .&& w .<= literal maxCode) fromCode outOfRange
 
        fromCode :: SChar
        fromCode = SBV $ SVal KChar $ Right $ cache $ \st -> do wsv <- sbvToSV st w

@@ -132,6 +132,11 @@
   * Fix strong equality (`.===`) and inequality (`./==`) for Haskell's
     `Maybe`. Comparing two `Just` values now uses strong equality on their contents.
 
+  * Fix `Data.SBV.Char.chr` on literal integers outside the range 0 through
+    0x2FFFF. These now give the same unspecified character as a symbolic
+    input of equal value. Previously they could raise an exception or wrap
+    around to a different code point.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.
