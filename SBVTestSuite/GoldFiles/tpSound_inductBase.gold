@@ -1,0 +1,9 @@
+Inductive lemma: nonEmpty
+  Step: Base
+*** Failed to prove nonEmpty.Base.
+Falsifiable. Counterexample:
+  x  =  0 :: Integer
+  xs = [] :: [Integer]
+
+REJECTED:
+Failed

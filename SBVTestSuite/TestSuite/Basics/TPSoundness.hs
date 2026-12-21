@@ -75,6 +75,10 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_cacheKindClash"      cacheKindClash
    , exploit "tpSound_dryRunException"     dryRunException
    , exploit "tpSound_dryRunIORef"         dryRunIORef
+   , exploit "tpSound_inductBase"          inductBase
+   , exploit "tpSound_inductBaseArg"       inductBaseArg
+   , exploit "tpSound_inductBasePair"      inductBasePair
+   , exploit "tpSound_inductBaseScope"     inductBaseScope
    , exploit "tpSound_hypothesisLeak"      hypothesisLeak
    , exploit "tpSound_hypothesisInMeasure" hypothesisInMeasure
    , exploit "tpSound_appendNotGuarded"    appendNotGuarded
@@ -416,6 +420,28 @@ dryRunIORef using = do
                                           liftIO $ writeIORef ref (Just p)
                                           pure p
    horses oops
+
+-- | The step is trivial for a non-empty list. Assuming its intros in the base case
+-- used to let us prove that even the empty list is non-empty.
+inductBase :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+inductBase _ = induct "nonEmpty" (\(Forall xs) -> sNot (null xs)) $
+               \_ _ -> [sFalse] |- sTrue =: qed
+
+-- | Even satisfiable intros can hide a counterexample when they restrict an extra argument.
+inductBaseArg :: (SMTConfig -> SMTConfig) -> TP (Proof (Forall "xs" [Integer] -> Forall "a" Integer -> SBool))
+inductBaseArg _ = induct "emptyImpliesPositive" (\(Forall xs) (Forall a) -> null xs .=> a .> 0) $
+                  \_ _ a -> [a .> 0] |- sTrue =: qed
+
+-- | The two lists agree when both are empty or both are non-empty. The base
+-- case must also check the two ways in which just one list can be empty.
+inductBasePair :: (SMTConfig -> SMTConfig) -> TP (Proof ((Forall "xs" [Integer], Forall "ys" [Integer]) -> SBool))
+inductBasePair _ = induct "emptyTogether" (\(Forall xs, Forall ys) -> null xs .== null ys) $
+                   \_ _ -> [sFalse] |- sTrue =: qed
+
+-- | The negated base case is inconsistent here. It must be popped before checking the step.
+inductBaseScope :: (SMTConfig -> SMTConfig) -> TP (Proof Horses)
+inductBaseScope _ = induct "alwaysEmpty" (\(Forall xs) -> null xs) $
+                    \_ _ -> [] |- sTrue =: sFalse =: qed
 
 -- | The induction hypothesis is handed to the user as a proof, to be used in the inductive step. It used to be usable
 -- anywhere, if it could be taken out of the step. So we claim falsehood for all lists, which makes the induction

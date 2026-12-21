@@ -1,0 +1,11 @@
+Inductive lemma: emptyTogether
+  Step: Base
+*** Failed to prove emptyTogether.Base.
+Falsifiable. Counterexample:
+  x  =   0 :: Integer
+  xs =  [] :: [Integer]
+  y  =   0 :: Integer
+  ys = [2] :: [Integer]
+
+REJECTED:
+Failed

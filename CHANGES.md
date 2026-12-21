@@ -9,7 +9,8 @@
       - In **TP**, give distinct functions distinct names within `runTP`. `recall`
         now checks types. Dry-run proofs and induction hypotheses cannot escape
         their scope. Proofs using axioms are marked `[Modulo: Axioms ...]` and
-        `rootOfTrust` lists the axioms.
+        `rootOfTrust` lists the axioms. Induction now checks the base case
+        independently of the assumptions introduced for the inductive step.
 
       - **Termination checks** reject circular and unchecked dependencies in
         measures, contracts and helpers. Replace self-referential measures with

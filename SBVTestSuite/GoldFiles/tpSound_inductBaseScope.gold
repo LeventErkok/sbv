@@ -1,0 +1,10 @@
+Inductive lemma: alwaysEmpty
+  Step: Base                    Q.E.D.
+  Step: 1
+*** Failed to prove alwaysEmpty.1.
+Falsifiable. Counterexample:
+  x  =  0 :: Integer
+  xs = [] :: [Integer]
+
+REJECTED:
+Failed
