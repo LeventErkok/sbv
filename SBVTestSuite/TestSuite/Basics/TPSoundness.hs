@@ -17,6 +17,7 @@
 {-# LANGUAGE OverloadedLists     #-}
 {-# LANGUAGE QuasiQuotes         #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskell     #-}
 {-# LANGUAGE TypeAbstractions    #-}
 {-# LANGUAGE TypeApplications    #-}
 
@@ -40,6 +41,7 @@ import Control.Monad.Trans (liftIO)
 import Data.IORef        (newIORef, readIORef, writeIORef)
 import Data.List         (isInfixOf, isPrefixOf)
 import Data.Typeable     (Typeable)
+import Language.Haskell.TH (lookupValueName)
 
 -- | Run an exploit. The gold file should show SBV rejecting it, or at least not trusting the result. The exploit
 -- receives a function to prepare the solvers it wants to use, so that all the output lands in the gold file.
@@ -108,6 +110,11 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_hiddenInArrayMsr"    hiddenInArrayMsr
    , exploit "tpSound_hiddenViaHelper"     hiddenViaHelper
    , exploit "tpSound_hiddenInQuantifier"  hiddenInQuantifier
+   -- Either the constructor or record update would allow an unchecked termination axiom.
+   , testCase "tpSound_measureHelperConstructor" $
+        $(lookupValueName "MeasureHelper" >>= maybe [| True |] (const [| False |])) @? "MeasureHelper constructor is public"
+   , testCase "tpSound_measureHelperField" $
+        $(lookupValueName "runMeasureHelper" >>= maybe [| True |] (const [| False |])) @? "runMeasureHelper field is public"
    ]
 
 -- | Are all the elements of the list the same?

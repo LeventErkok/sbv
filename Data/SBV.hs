@@ -364,7 +364,7 @@ module Data.SBV (
   , smtFunctionWithContract
   , smtProductiveFunction
   , smtFunctionNoTermination
-  , ContractOf, MeasureHelper(..)
+  , ContractOf, MeasureHelper
   , smtHOFunction, smtHOFunctionWithMeasure, Closure(..), registerType
 
   -- * Special relations

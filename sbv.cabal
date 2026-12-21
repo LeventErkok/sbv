@@ -397,6 +397,7 @@ Test-Suite SBVTest
                   , tasty-golden
                   , tasty-hunit
                   , tasty-quickcheck
+                  , template-haskell
                   , temporary
                   , text
   hs-source-dirs  : SBVTestSuite

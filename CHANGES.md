@@ -21,6 +21,9 @@
         contracts (see `TP/Reverse.hs`). Every recursive call must decrease the
         measure at each use. SBV rejects recursion inside `lambdaArray` or quantifiers.
 
+      - `MeasureHelper` is now abstract. Use `measureLemma` or `measureLemmaWith`
+        from `Data.SBV.TP` to supply a proof for a termination check.
+
       - Use TP for **infinite lists**, productive functions and floating-point
         enumerations. Each recursive call in a productive function must
         occur under a result constructor. TP marks proofs that depend on these
