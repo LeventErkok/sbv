@@ -824,11 +824,12 @@ ppExpr cfg consts (SBVApp op opArgs) lhs (typ, var)
                                                KApp      s _   -> die $ "ADT app: " ++ s
                                                KADT      s _ _ -> die $ "ADT: "     ++ s
 
-        -- Div/Rem should be careful on 0, in the SBV world x `div` 0 is 0, x `rem` 0 is x
-        -- NB: Quot is supposed to truncate toward 0; Not clear to me if C guarantees this behavior.
-        -- Brief googling suggests C99 does indeed truncate toward 0, but other C compilers might differ.
+        -- Raw bit-vector division follows SMT-LIB. The typed sQuot guards zero separately.
         p Quot [a, b] = let k = kindOf (hd "Quot" opArgs)
-                            z = mkConst cfg $ mkConstCV k (0::Integer)
+                            z = case k of
+                                  KBounded True  _ -> parens (a <+> text "< 0 ? 1 : -1")
+                                  KBounded False _ -> mkConst cfg $ mkConstCV k (-1 :: Integer)
+                                  _                -> mkConst cfg $ mkConstCV k (0 :: Integer)
                         in protectDiv0 k "/" z a b
         p Rem  [a, b] = protectDiv0 (kindOf (hd "Rem" opArgs)) "%" a a b
         p UNeg [a]    = parens (text "-" <+> a)

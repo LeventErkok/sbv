@@ -120,6 +120,12 @@
     after garbage collection. SBV now rejects conflicting definitions under
     the same name even when their stable names have the same hash.
 
+  * In `Data.SBV.Dynamic`, `svQuot` and `svDivide` now follow SMT-LIB for
+    bit-vector division by zero, including in generated C. The quotient
+    has all bits set unless the dividend is negative, when it is 1.
+    For unbounded integers, `svDivide` now leaves division by zero
+    unspecified, just like `svQuot`. The typed `sQuot` still returns zero.
+
   * [BACKWARDS COMPATIBILITY] `safe` and `safeWith` now check assertions in
     values returned by symbolic actions. Previously, a violated assertion
     could go unreported. The result must now be accepted by `output`.

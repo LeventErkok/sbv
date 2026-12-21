@@ -29,6 +29,7 @@ import Data.Proxy (Proxy(..))
 import Data.SBV.Internals
 import Data.SBV.Tools.CodeGen (compileToC, compileToCLib)
 import qualified Data.SBV.Char as SC
+import qualified Data.SBV.Dynamic as D
 import qualified Data.SBV.List as SL
 import qualified Data.SBV.Set as SS
 import Data.SBV.Tuple (tuple, untuple)
@@ -145,6 +146,8 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "compile mapped real non-linear operations" mappedRealNonLinearOperations
   , testCase "compile mapped integer exponentiation" mappedIntegerExponentiation
   , testCase "execute mapped integer arithmetic at every native width" mappedIntegerArithmetic
+  , testCase "dynamicDivision in generated C" $ dynamicDivision compileToC' [8, 65]
+  , testCase "dynamicDivision in legacy C" $ dynamicDivision PublicLegacy.compileToC' [8]
   , testCase "reject non-linear exact real operations" exactRealNonLinearDiagnostic
   , testCase "compile repeated exact rationals into a library" exactRationalLibrary
   , testCase "compile and execute persistent arrays" persistentArrays
@@ -2314,6 +2317,29 @@ mappedIntegerExponentiation = withSystemTempDirectory "sbv-mapped-integer-expone
   stdoutText <- compileProgramAndRunGenerated dir "mappedIntegerExponentiation" program
   assertBool ("Expected mapped integer exponentiation to succeed, received:\n" ++ stdoutText)
              (") = 1" `isInfixOf` stdoutText)
+
+-- | The Dynamic API uses the SMT-LIB quotient for a zero divisor, both
+-- for native C integers and for bit-vectors represented by limbs.
+dynamicDivision :: (String -> SBVCodeGen () -> IO ((), CgConfig, CgPgmBundle)) -> [Int] -> Assertion
+dynamicDivision compile widths = withSystemTempDirectory "sbv-dynamic-division" $ \dir -> do
+  let program = do
+        cgOverwriteFiles True
+        cgSetDriverValues (repeat 0)
+        checks <- forM widths $ \width -> do
+          let u = KBounded False width
+              s = KBounded True  width
+          y <- D.svCgInput u ("unsignedDivisor" ++ show width)
+          z <- D.svCgInput s ("signedDivisor" ++ show width)
+          pure $ D.svAnd (D.svQuot (D.svInteger u 5) y `D.svEqual` D.svInteger u (-1))
+               $ D.svAnd (D.svDivide (D.svInteger s 5) z `D.svEqual` D.svInteger s (-1))
+                         (D.svQuot (D.svInteger s (-5)) z `D.svEqual` D.svInteger s 1)
+        divisor <- cgInput "divisor" :: SBVCodeGen SInt8
+        let typed = sQuotRem (-5) divisor .== (0, -5)
+        D.svCgReturn (foldr D.svAnd (unSBV typed) checks)
+  (_, cfg, bundle) <- compile "dynamicDivision" program
+  renderCgPgmBundle (Just dir) (cfg, bundle)
+  result <- compileAndRunGenerated dir "dynamicDivision"
+  assertBool result (") = 1" `isInfixOf` result)
 
 -- | Check fixed-width integer arithmetic against independently reduced
 -- mathematical results. Include signed overflow, Euclidean versus truncating

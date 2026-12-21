@@ -238,15 +238,12 @@ svSignum a
         z = SVal k $ Left $ mkConstCV k (0 :: Integer)
         i = SVal k $ Left $ mkConstCV k (1 :: Integer)
 
--- | Division. For integers, this behaves like 'svQuot', except that this
--- ensures @'svQuot' a 0 = a@.
+-- | Division. For bit-vectors and unbounded integers this is 'svQuot',
+-- including its behavior on a zero divisor.
 svDivide :: SVal -> SVal -> SVal
-svDivide x y = liftSym2 (mkSymOp Quot) [rationalCheck] (/) idiv (/) (/) (/) (/) x y
-   where isInteger = kindOf x == KUnbounded
-
-         idiv a 0 = a
-         idiv a b | isInteger = a `divEucl` b
-                  | True      = a `quot` b
+svDivide x y
+  | isBounded x || isUnbounded x = svQuot x y
+  | True                         = liftSym2 (mkSymOp Quot) [rationalCheck] (/) (noInt "divide") (/) (/) (/) (/) x y
 
 -- | Divides predicate
 svDivides :: Integer -> SVal -> SVal
@@ -319,7 +316,9 @@ svDecrement x = svAddConstant x (-1 :: Integer)
 -- "div" operator ("Euclidean" division, which always has a
 -- non-negative remainder). For unsigned bitvectors, it is "bvudiv";
 -- and for signed bitvectors it is "bvsdiv", which rounds toward zero.
--- Note that this variant does not respect the division/reminder by 0. That's handled at the SBV level.
+-- With a zero divisor, SMT-LIB gives an all-ones bit-vector unless the
+-- dividend is negative, in which case it gives 1. For unbounded integers
+-- the result is unspecified. 'Data.SBV.sQuot' returns zero in all these cases.
 --
 -- Note that despite the similarities in their names, the semantics of 'svQuot'
 -- are different from those of the higher-level 'Data.SBV.sQuot' function when dealing
@@ -328,25 +327,21 @@ svDecrement x = svAddConstant x (-1 :: Integer)
 -- division (which may have a negative remainder).
 svQuot :: SVal -> SVal -> SVal
 svQuot x y
-  | not isInteger && isConcreteZero x = x
-  | not isInteger && isConcreteZero y = svInteger (kindOf x) 0
-  | not isInteger && isConcreteOne  y = x
+  | isBounded x && isConcreteOne y = x
   | True
-  = liftSym2 (mkSymOp Quot) [nonzeroCheck]
+  = liftSym2 (mkSymOp Quot) [nonzeroCheck | isUnbounded x]
              (noReal "quot") quot' (noFloat "quot") (noDouble "quot") (noFP "quot") (noRat "quot") x y
-  where
-    isInteger = kindOf x == KUnbounded
-
-    quot' a b | isInteger = divEucl a b
-              | True      = quot a b
+  where quot' a b | isUnbounded x = divEucl a b
+                  | b == 0        = if a < 0 then 1 else -1
+                  | True          = quot a b
 
 -- | Remainder: Overloaded operation whose meaning depends on the kind at which
 -- it is used: For unbounded integers, it corresponds to the SMT-Lib
 -- "mod" operator ("Euclidean" modular division, which always has a
 -- non-negative remainder). For unsigned bitvectors, it is "bvurem"; and for
 -- signed bitvectors it is "bvsrem", which rounds toward zero (sign of
--- remainder matches that of @x@). Division by 0 is defined s.t. @x/0 = 0@,
--- which holds even when @x@ itself is @0@.
+-- remainder matches that of @x@). With a zero divisor the remainder is
+-- the dividend for bit-vectors and is unspecified for unbounded integers.
 --
 -- Note that despite the similarities in their names, the semantics of 'svRem'
 -- are different from those of the higher-level 'Data.SBV.sRem' function when dealing
@@ -1949,7 +1944,7 @@ rationalCheck a b = case (cvVal a, cvVal b) of
                      (CAlgReal x, CAlgReal y) -> isExactRational x && isExactRational y
                      _                        -> True
 
--- | Quot/Rem operations require a nonzero check on the divisor.
+-- | Leave division and remainder by zero symbolic for unbounded integers.
 nonzeroCheck :: CV -> CV -> Bool
 nonzeroCheck _ b = cvVal b /= CInteger 0
 

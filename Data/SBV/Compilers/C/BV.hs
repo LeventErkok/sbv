@@ -445,10 +445,15 @@ nativeArithmeticRuntime arith kind =
          SpecialAbs
            | hasSign kind -> modular ("(" ++ raw "a" ++ " & " ++ signMask ++ ") != 0 ? UINT64_C(0) - " ++ raw "a" ++ " : " ++ raw "a")
            | True         -> modular (raw "a")
-         SpecialQuot          -> divisionBody "/" ("(" ++ ty ++ ") 0") "a"
+         SpecialQuot          -> divisionBody "/" quotientByZero "a"
          SpecialRem           -> divisionBody "%" "a" ("(" ++ ty ++ ") 0")
          SpecialEuclideanQuot -> euclideanBody True
          SpecialEuclideanRem  -> euclideanBody False
+
+       -- Raw SMT-LIB bit-vector division. The typed sQuot supplies its own zero guard.
+       quotientByZero
+         | hasSign kind = "a < 0 ? 1 : -1"
+         | True         = "(" ++ ty ++ ") -1"
 
        -- Once zero and minimum/-1 are excluded, both division and its
        -- Euclidean correction fit the signed type. Subtract the negative
@@ -750,7 +755,7 @@ coreRuntime k =
      , "static inline void " ++ p ++ "_udivrem(" ++ ty ++ " a, " ++ ty ++ " b, " ++ ty ++ " *q, " ++ ty ++ " *r)"
      , "{"
      , "  uint64_t bit; *q = " ++ p ++ "_zero(); *r = " ++ p ++ "_zero();"
-     , "  if (" ++ p ++ "_is_zero(b)) { *r = a; return; }"
+     , "  if (" ++ p ++ "_is_zero(b)) { *q = " ++ p ++ "_not(*q); *r = a; return; }"
      , "  for (bit = " ++ show w ++ "; bit-- > 0;) {"
      , "    *r = " ++ p ++ "_shl(*r, 1); " ++ p ++ "_set(r, 0, " ++ p ++ "_get(a, bit));"
      , "    if (" ++ p ++ "_cmpu(*r, b) >= 0) { *r = " ++ p ++ "_sub(*r, b); " ++ p ++ "_set(q, bit, true); }"
