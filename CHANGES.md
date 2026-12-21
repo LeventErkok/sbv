@@ -12,6 +12,9 @@
         Proofs using axioms are marked `[Modulo: Axioms ...]` and
         `rootOfTrust` lists the axioms. Induction now checks the base case
         independently of the assumptions introduced for the inductive step.
+        Strong induction reports assumptions used to justify its measure
+        in `rootOfTrust`. Termination helpers supplied via `measureLemma` or
+        `measureLemmaWith` must be proved without user axioms.
 
       - **Termination checks** reject circular and unchecked dependencies in
         measures, contracts and helpers. Replace self-referential measures with

@@ -846,7 +846,7 @@ tpAsms cfg = cfg{tpOptions = (tpOptions cfg) { printAsms = True }}
 -- it cannot refer to the function whose termination it helps establish: That would be assuming what
 -- we are trying to prove. (If you need a property of the results of recursive calls, use
 -- 'Data.SBV.smtFunctionWithContract' instead.) Second, its proof must be unconditional: It cannot
--- rely on 'sorry', quick-check, or functions whose termination is not checked.
+-- rely on user axioms, 'sorry', quick-check, or functions whose termination is not checked.
 --
 -- Example usage with 'Data.SBV.smtFunctionWithMeasure':
 --
@@ -869,14 +869,13 @@ measureLemmaWith userCfg tp = MeasureHelper $ \cfg -> runMeasureHelperProof "mea
 
 -- | Run the proof of a measure helper, and extract the proven property. The proof must be unconditional:
 -- A measure helper is asserted as an axiom during the termination check, and a function is reported
--- as terminating without any qualification. So, we can't accept a helper that relies on 'sorry',
--- on quick-check, or on functions whose termination was not checked.
+-- as terminating without any qualification. No assumptions can be carried forward.
 runMeasureHelperProof :: forall a. (QuantifiedBool a, Typeable a) => String -> SMTConfig -> TP (Proof a) -> IO SBool
 runMeasureHelperProof what cfg tp = do
   proof <- runTPWith (tpQuiet True cfg) tp
   case rootOfTrust proof of
-    RootOfTrust (Just ps) | not (all isUserAxiom ps)
-                          -> error $ unlines [ ""
+    RootOfTrust Nothing   -> pure ()
+    RootOfTrust (Just ps) -> error $ unlines [ ""
                                              , "*** Data.SBV." ++ what ++ ": Measure helper is not fully proven."
                                              , "***"
                                              , "***   Helper   : " ++ proofName (proofOf proof)
@@ -885,7 +884,6 @@ runMeasureHelperProof what cfg tp = do
                                              , "*** A measure helper is used as an axiom while establishing termination,"
                                              , "*** hence its proof cannot depend on unproven assumptions."
                                              ]
-    _                     -> pure ()
   case fromDynamic @a (getProp (proofOf proof)) of
     Just prop -> pure (quantifiedBool prop)
     Nothing   -> error $ "Data.SBV." ++ what ++ ": impossible type mismatch in measure helper"

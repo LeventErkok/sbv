@@ -198,7 +198,7 @@ class Calc a where
              liftIO $ do writeIORef (rSkipMeasureChecks st) True
                          checkNewMeasures cfg st tpSt
 
-             query $ proveProofTree cfg tpSt nm (result, calcGoal) calcIntros calcProofTree u calcQCInstance
+             query $ proveProofTree cfg tpSt nm (result, calcGoal) calcIntros [] calcProofTree u calcQCInstance
 
           addToProofCache result (proofOf proof)
           pure proof
@@ -214,6 +214,7 @@ nextProofStep bs = case reverse bs of
 --      result           : The ultimate goal we want to prove. Note that this is a general proposition, and we don't actually prove it. See the next param.
 --      resultBool       : The instance of result that, if we prove it, establishes the result itself
 --      initialHypotheses: Hypotheses (conjuncted)
+--      measureDeps      : Proofs used to justify the induction measure, if any
 --      calcProofTree    : A tree of steps, which give rise to a bunch of equalities
 --
 -- Note that we do not check the resultBool is the result itself just "instantiated" appropriately. This is the contract with the caller who
@@ -234,11 +235,12 @@ proveProofTree :: Proposition a
                -> String                    -- ^ the name of the top result
                -> (a, SBool)                -- ^ goal: as a proposition and as a boolean
                -> SBool                     -- ^ hypotheses
+               -> [ProofObj]                -- ^ induction measure dependencies
                -> TPProof                   -- ^ proof tree
                -> TPUnique                  -- ^ unique id
                -> ([Int] -> Symbolic SBool) -- ^ quick-checker
                -> Query (Proof a)
-proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses calcProofTree uniq quickCheckInstance = do
+proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses measureDeps calcProofTree uniq quickCheckInstance = do
     results <- walk initialHypotheses 1 ([1], calcProofTree)
 
     queryDebug [T.pack nm <> ": Proof end: proving the result:"]
@@ -251,12 +253,11 @@ proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses calcProofTree 
                  (Just (initialHypotheses .=> sAnd results))
                  resultBool [] $ \d ->
                    do mbElapsed <- getElapsedTime mbStartTime
-                      let allDeps  = getDependencies calcProofTree ++ ntcDeps
-                          modulo   = concludeModulo (concatMap getHelperProofs (getAllHelpers calcProofTree) ++ ntcDeps)
+                      let allDeps = measureDeps ++ getDependencies calcProofTree ++ ntcDeps
 
                       rejectDryRunProofs tpSt allDeps
 
-                      finishTP cfg ("Q.E.D." ++ modulo) d (catMaybes [mbElapsed])
+                      finishTP cfg ("Q.E.D." ++ concludeModulo allDeps) d (catMaybes [mbElapsed])
 
                       pure $ Proof $ ProofObj { dependencies = allDeps
                                               , isUserAxiom  = False
@@ -581,6 +582,7 @@ class Inductive a where
 -- | A class for doing generalized measure based strong inductive proofs.
 class SInductive a where
    -- | Inductively prove a lemma, using measure based induction, using the default config.
+   -- Proofs supplied with the measure justify its non-negativity and are dependencies of the resulting proof.
    -- Inductive proofs over lists only hold for finite lists. We also assume that all functions involved are terminating. SBV does not prove termination, so only
    -- partial correctness is guaranteed if non-terminating functions are involved.
    sInduct :: (Proposition a, Zero m, SymVal t, EqSymbolic (SBV t)) => String -> a -> (MeasureArgs a m, [ProofObj]) -> (Proof a -> StepArgs a t) -> TP (Proof a)
@@ -628,6 +630,8 @@ inductionEngine style cfg nm result getStrategy = do
                                      , inductiveQCInstance
                                      } <- getStrategy
 
+          let measureDeps = maybe [] snd inductionMeasure
+          liftIO $ rejectDryRunProofs tpSt measureDeps
           mapM_ qSaturateSavingObservables $ getInductionStrategySaturatables strategy
 
           -- Run measure checks for any newly encountered recursive functions
@@ -645,7 +649,7 @@ inductionEngine style cfg nm result getStrategy = do
                                                        (Just (sAnd (inductionIntros : map getObjProof hs)))
                                                        m
                                                        []
-                                                       (\d -> finishTP cfg "Q.E.D." d [])
+                                                       (\d -> finishTP cfg ("Q.E.D." ++ concludeModulo hs) d [])
            case inductionBaseCase of
               Nothing -> queryDebug [T.pack nm <> ": Induction" <> T.pack qual <> ", there is no base case to prove."]
               Just bc -> do queryDebug [T.pack nm <> ": Induction, proving base case:"]
@@ -658,7 +662,7 @@ inductionEngine style cfg nm result getStrategy = do
                                                   []
                                                   (\d -> finishTP cfg "Q.E.D." d [])
 
-           proveProofTree cfg tpSt nm (result, inductiveStep) inductionIntros inductionProofTree u inductiveQCInstance
+           proveProofTree cfg tpSt nm (result, inductiveStep) inductionIntros measureDeps inductionProofTree u inductiveQCInstance
 
        addToProofCache result (proofOf proof)
        pure proof
@@ -1236,12 +1240,6 @@ data Helper = HelperProof  ProofObj     -- A previously proven theorem
             | HelperQC     QC.Args      -- Quickcheck with these args
             | HelperString String       -- Just a text, only used for diagnostics
             | HelperDisp   String SVal  -- Show the value of this expression in case of failure
-
--- | Get all helpers used in a proof
-getAllHelpers :: TPProof -> [Helper]
-getAllHelpers (ProofStep   _           hs               p)  = hs ++ getAllHelpers p
-getAllHelpers (ProofBranch (_ :: Bool) (_ :: [String]) ps) = concatMap (getAllHelpers . snd) ps
-getAllHelpers (ProofEnd    _           hs                ) = hs
 
 -- | Get proofs from helpers
 getHelperProofs :: Helper -> [ProofObj]

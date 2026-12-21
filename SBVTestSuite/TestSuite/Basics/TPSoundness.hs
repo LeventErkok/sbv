@@ -64,6 +64,7 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_uncheckedInMeasure"  uncheckedInMeasure
    , exploit "tpSound_noTermInMeasure"     noTermInMeasure
    , exploit "tpSound_sorryHelper"         sorryHelper
+   , measureTrust
    , exploit "tpSound_falseContract"       falseContract
    , exploit "tpSound_infiniteList"        infiniteList
    , exploit "tpSound_infiniteViaRecall"   infiniteViaRecall
@@ -263,6 +264,59 @@ sorryHelper using = falseFrom (using cvc5) f >>= horses
 
         cheat :: TP (Proof Falsehood)
         cheat = lemma "cheat" (\(Forall @"b" (_ :: SInteger)) -> sFalse) [sorry]
+
+-- | Strong induction can record assumptions used to justify the measure.
+-- A function's termination check, on the other hand, must be unconditional.
+measureTrust :: TestTree
+measureTrust = testGroup "tpSound_measureTrust"
+   [ testCase "sorry" $ do
+        p <- runTPWith cfg $ falseAll sorry
+        show (rootOfTrust p) == "Just [sorry]" @? show p
+   , testCase "indirect axiom" $ do
+        p <- runTPWith cfg $ cheat >>= falseAll . proofOf
+        show (rootOfTrust p) == "Just [Axiom bad]" @? show p
+   , testCase "dry run" $ do
+        res <- try $ runTPWith cfg $ lemma "oops" sFalse [] >>= liftIO . throwIO . Leak
+        case res of
+          Left (Leak p) -> expectSBVError ["Unproven results are used as proofs: oops"] $
+                              runTPWith cfg $ falseAll (proofOf p)
+          Right ()      -> error "The dry-run proof did not leak."
+   , testCase "measureLemma" $
+        expectSBVError ["measureLemma: Measure helper is not fully proven", "Relies on: Axiom bad"] $
+          runTPWith cfg $ falseFrom cvc5 (evil (measureLemma cheat)) >>= horses
+   , testCase "measureLemmaWith" $
+        expectSBVError ["measureLemmaWith: Measure helper is not fully proven", "Relies on: Axiom bad"] $
+          runTPWith cfg $ falseFrom cvc5 (evil (measureLemmaWith z3 bad)) >>= horses
+   , testCase "proven helper" $ do
+        let good = lemma "nonNegative" (\(Forall @"n" (n :: SInteger)) -> abs n .>= 0) []
+            count :: SInteger -> SInteger
+            count = smtFunctionWithMeasure "count" (abs, [measureLemma good]) $
+                      \n -> ite (n .<= 0) 0 (1 + count (n - 1))
+        p <- runTPWith cfg $ do
+               h <- good
+               sInduct "absBound" (\(Forall @"n" (n :: SInteger)) -> abs n .>= n) (abs, [proofOf h]) $
+                 \_ _ -> [] |- sTrue =: qed
+        show (rootOfTrust p) == "Nothing" @? show p
+        assertIsThm $ \n -> n .== 1 .=> count n .== 1
+   ]
+ where cfg = tpQuiet True z3
+
+       -- With an unbounded measure we can invoke the hypothesis at n-1 forever.
+       falseAll h = sInduct "falseAll" (\(Forall @"n" (n :: SInteger)) -> n .== n + 1) (id, [h]) $
+                      \ih n -> [] |- sTrue
+                                  ?? ih `at` Inst @"n" (n - 1)
+                                  =: sFalse
+                                  =: qed
+
+       bad = axiom "bad" (\(Forall @"z" (z :: SInteger)) -> z .== z + 1)
+
+       cheat :: TP (Proof Falsehood)
+       cheat = do a <- bad
+                  lemma "cheat" (\(Forall _) -> sFalse) [proofOf a]
+
+       evil :: MeasureHelper -> SInteger -> SInteger
+       evil helper = f
+         where f = smtFunctionWithMeasure "evil" (abs, [helper]) $ \x -> 1 + abs (f (x + 1))
 
 -- | The contract of a function used to be assumed for the results of all recursive calls, regardless of
 -- whether the call was on a smaller input. So, a contract that no function can satisfy made
