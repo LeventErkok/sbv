@@ -116,6 +116,12 @@
     groups. Group names can contain spaces and punctuation without changing
     the solver commands or colliding with numeric objectives.
 
+  * [BACKWARDS COMPATIBILITY] `safe` and `safeWith` now check assertions in
+    values returned by symbolic actions. Previously, a violated assertion
+    could go unreported. The result must now be accepted by `output`.
+    For a custom result type, call `output` on its symbolic fields and
+    return `()`.
+
   * `Data.SBV.List.null` now compares symbolic lists and strings directly
     with `nil`. Generated C uses the full list or string length for this
     check, even with a narrow `cgIntegerSize` or array-valued elements.

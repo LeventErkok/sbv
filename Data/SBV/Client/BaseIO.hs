@@ -181,12 +181,15 @@ sName :: SExecutable IO a => a -> Symbolic ()
 sName = Trans.sName
 
 -- | Check safety using the default solver.
+-- For a 'Symbolic' action, 'safe' checks assertions in its return value
+-- just as if you had passed it to 'output'. For a custom result type,
+-- call 'output' on the symbolic fields you want checked and return @()@.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.safe'
 safe :: SExecutable IO a => a -> IO [SafeResult]
 safe = Trans.safe
 
--- | Check if any of the 'Data.SBV.sAssert' calls can be violated.
+-- | Like 'safe', with a choice of solver and settings.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.safeWith'
 safeWith :: SExecutable IO a => SMTConfig -> a -> IO [SafeResult]

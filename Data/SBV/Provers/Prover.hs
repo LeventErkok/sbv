@@ -36,7 +36,7 @@ module Data.SBV.Provers.Prover (
        ) where
 
 
-import Control.Monad          (unless)
+import Control.Monad          (unless, void)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.DeepSeq        (rnf, NFData(..))
 
@@ -1055,43 +1055,37 @@ class ExtractIO m => SExecutable m a where
 
                    pure $ SafeResult (location, msg, result)
 
-instance (ExtractIO m, NFData a) => SExecutable m (SymbolicT m a) where
-   sName a = a >>= \r -> rnf r `seq` pure ()
+-- Forcing a returned SBV with rnf leaves its cached computation untouched.
+-- Run it through output so sAssert registers its check before we query the solver.
+instance (ExtractIO m, Outputtable a) => SExecutable m (SymbolicT m a) where
+   sName action = void (action >>= output)
 
 instance ExtractIO m => SExecutable m (SBV a) where
-   sName v = sName (output v :: SymbolicT m (SBV a))
+   sName = void . output
 
--- Unit output
 instance ExtractIO m => SExecutable m () where
-   sName () = sName (output () :: SymbolicT m ())
+   sName () = pure ()
 
--- List output
 instance ExtractIO m => SExecutable m [SBV a] where
-   sName vs = sName (output vs :: SymbolicT m [SBV a])
+   sName = void . output
 
--- 2 Tuple output
-instance (ExtractIO m, NFData a, SymVal a, NFData b, SymVal b) => SExecutable m (SBV a, SBV b) where
-  sName (a, b) = sName (output a >> output b :: SymbolicT m (SBV b))
+instance ExtractIO m => SExecutable m (SBV a, SBV b) where
+   sName = void . output
 
--- 3 Tuple output
-instance (ExtractIO m, NFData a, SymVal a, NFData b, SymVal b, NFData c, SymVal c) => SExecutable m (SBV a, SBV b, SBV c) where
-  sName (a, b, c) = sName (output a >> output b >> output c :: SymbolicT m (SBV c))
+instance ExtractIO m => SExecutable m (SBV a, SBV b, SBV c) where
+   sName = void . output
 
--- 4 Tuple output
-instance (ExtractIO m, NFData a, SymVal a, NFData b, SymVal b, NFData c, SymVal c, NFData d, SymVal d) => SExecutable m (SBV a, SBV b, SBV c, SBV d) where
-  sName (a, b, c, d) = sName (output a >> output b >> output c >> output c >> output d :: SymbolicT m (SBV d))
+instance ExtractIO m => SExecutable m (SBV a, SBV b, SBV c, SBV d) where
+   sName = void . output
 
--- 5 Tuple output
-instance (ExtractIO m, NFData a, SymVal a, NFData b, SymVal b, NFData c, SymVal c, NFData d, SymVal d, NFData e, SymVal e) => SExecutable m (SBV a, SBV b, SBV c, SBV d, SBV e) where
-  sName (a, b, c, d, e) = sName (output a >> output b >> output c >> output d >> output e :: SymbolicT m (SBV e))
+instance ExtractIO m => SExecutable m (SBV a, SBV b, SBV c, SBV d, SBV e) where
+   sName = void . output
 
--- 6 Tuple output
-instance (ExtractIO m, NFData a, SymVal a, NFData b, SymVal b, NFData c, SymVal c, NFData d, SymVal d, NFData e, SymVal e, NFData f, SymVal f) => SExecutable m (SBV a, SBV b, SBV c, SBV d, SBV e, SBV f) where
-  sName (a, b, c, d, e, f) = sName (output a >> output b >> output c >> output d >> output e >> output f :: SymbolicT m (SBV f))
+instance ExtractIO m => SExecutable m (SBV a, SBV b, SBV c, SBV d, SBV e, SBV f) where
+   sName = void . output
 
--- 7 Tuple output
-instance (ExtractIO m, NFData a, SymVal a, NFData b, SymVal b, NFData c, SymVal c, NFData d, SymVal d, NFData e, SymVal e, NFData f, SymVal f, NFData g, SymVal g) => SExecutable m (SBV a, SBV b, SBV c, SBV d, SBV e, SBV f, SBV g) where
-  sName (a, b, c, d, e, f, g) = sName (output a >> output b >> output c >> output d >> output e >> output f >> output g :: SymbolicT m (SBV g))
+instance ExtractIO m => SExecutable m (SBV a, SBV b, SBV c, SBV d, SBV e, SBV f, SBV g) where
+   sName = void . output
 
 -- Functions
 instance (SymVal a, SExecutable m p) => SExecutable m (SBV a -> p) where
