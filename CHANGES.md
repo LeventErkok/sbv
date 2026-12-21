@@ -112,6 +112,10 @@
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.
 
+  * `assertWithPenalty` now uses internal SMT-LIB identifiers for named
+    groups. Group names can contain spaces and punctuation without changing
+    the solver commands or colliding with numeric objectives.
+
   * `Data.SBV.List.null` now compares symbolic lists and strings directly
     with `nil`. Generated C uses the full list or string length for this
     check, even with a narrow `cgIntegerSize` or array-valued elements.

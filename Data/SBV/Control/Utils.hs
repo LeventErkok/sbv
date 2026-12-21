@@ -37,7 +37,7 @@ module Data.SBV.Control.Utils (
      , registerObjectives, getObjectiveValues, getObjectiveInfo, getModel, getModelAtIndex
      ) where
 
-import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate)
+import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate, mapAccumL)
 
 import Data.Char      (chr, ord, isPunctuation, isSpace, isDigit)
 import Data.Function  (on)
@@ -94,6 +94,7 @@ import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqua
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
 import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions)
+import Data.SBV.SMT.SMTLibNames (sbvName)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, addAnnotations, alignPlain, debug
                             , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
                             )
@@ -2227,9 +2228,19 @@ registerObjectives objectives =
                            , "*** NOT ensure that they are optimal."
                            ]
 
-    mapM_ (send True . T.pack) (concatMap minmax objectives)
-    modifyQueryState $ \qs -> qs{queryObjectives = objectives}
-  where mkEq (x, y) = "(assert (= " ++ show x ++ " " ++ show y ++ "))"
+    -- Z3 returns group IDs alongside numeric objective trackers. Give each
+    -- group a private symbol so user text cannot change a command or collide
+    -- with a tracker. Keep the same IDs for independent models and resets.
+    let (_, registered) = mapAccumL nameGroup Map.empty objectives
+    mapM_ (send True . T.pack) (concatMap minmax registered)
+    modifyQueryState $ \qs -> qs{queryObjectives = registered}
+  where nameGroup groups (AssertWithPenalty nm xy (Penalty w (Just g))) =
+          let key = unBar g  -- A and |A| have always named the same group.
+              gid = Map.findWithDefault (sbvName ("soft." ++ show (Map.size groups))) key groups
+          in (Map.insert key gid groups, AssertWithPenalty nm xy (Penalty w (Just gid)))
+        nameGroup groups obj                                            = (groups, obj)
+
+        mkEq (x, y) = "(assert (= " ++ show x ++ " " ++ show y ++ "))"
 
         minmax (Minimize          _  xy@(_, v))     = [mkEq xy, "(minimize "    ++ show v                 ++ ")"]
         minmax (Maximize          _  xy@(_, v))     = [mkEq xy, "(maximize "    ++ show v                 ++ ")"]
@@ -2242,7 +2253,7 @@ registerObjectives objectives =
                    | True   = " :weight " ++ shw ++ maybe "" group mbGrp
                    where shw = show (fromRational w :: Double)
 
-                group g = " :id " ++ g
+                group gid = " :id " ++ gid
 
 -- | Just after a check-sat is issued, collect objective values. Used
 -- internally only, not exposed to the user.
