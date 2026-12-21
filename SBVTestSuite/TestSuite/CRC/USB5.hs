@@ -27,6 +27,7 @@ newtype SWord11 = S11 SWord16
 
 instance EqSymbolic SWord11 where
   S11 w .== S11 w' = w .== w'
+  (.===)           = (.==)
 
 mkSWord11 :: SWord16 -> SWord11
 mkSWord11 w = S11 (w .&. 0x07FF)

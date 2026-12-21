@@ -42,7 +42,8 @@ instance Show a => Show (S a) where
 
 -- | Symbolic equality for @S@.
 instance EqSymbolic a => EqSymbolic (S a) where
-   S {x = x1, y = y1} .== S {x = x2, y = y2} = x1 .== x2 .&& y1 .== y2
+   S {x = x1, y = y1} .==  S {x = x2, y = y2} = x1 .==  x2 .&& y1 .==  y2
+   S {x = x1, y = y1} .=== S {x = x2, y = y2} = x1 .=== x2 .&& y1 .=== y2
 
 -- | 'Queriable instance for our state
 instance Queriable IO (S SInteger) where

@@ -31,6 +31,7 @@ tests = testGroup "Basics.EqSym"
    , distinctExceptConcrete
    , distinctExceptSymbolic
    , maybeStrongEquality
+   , genericStrongEquality
    ]
 
 -- These should fold to literal booleans without a solver.
@@ -61,6 +62,12 @@ distinctExceptSymbolic = testGroup "distinctExceptSymbolic"
         distinctExcept [x, y, x] [y] .== (x .== y)
    ]
 
+checkEquality :: EqSymbolic a => TestName -> a -> a -> Bool -> Bool -> TestTree
+checkEquality labelText x y ordinary strong = testCase labelText $ do
+   assertEqual ".=="  (Just ordinary)     (unliteral (x .== y))
+   assertEqual ".===" (Just strong)       (unliteral (x .=== y))
+   assertEqual "./==" (Just (not strong)) (unliteral (x ./== y))
+
 maybeStrongEquality :: TestTree
 maybeStrongEquality = testGroup "maybeStrongEquality"
    [ check "NaN"           (Just sNaN) (Just sNaN) False True
@@ -71,10 +78,35 @@ maybeStrongEquality = testGroup "maybeStrongEquality"
    , testCase "symbolic payloads" $ assertIsThm $ \(x :: SDouble) y ->
         (Just x .=== Just y) .== (x .=== y)
    ]
-   where check labelText (x :: Maybe SFloat) y ordinary strong = testCase labelText $ do
-           assertEqual ".=="  (Just ordinary)     (unliteral (x .== y))
-           assertEqual ".===" (Just strong)       (unliteral (x .=== y))
-           assertEqual "./==" (Just (not strong)) (unliteral (x ./== y))
+   where check labelText (x :: Maybe SFloat) = checkEquality labelText x
+
+data Box = Box SFloat | Pair Box SDouble | Empty
+         deriving (Generic, EqSymbolic)
+
+-- Without Generic, explicitly reuse ordinary equality for both comparisons.
+newtype Manual = Manual SFloat
+
+instance EqSymbolic Manual where
+  Manual x .== Manual y = x .== y
+  (.===)                = (.==)
+
+-- A custom (.==) does not affect the generic default for (.===).
+data ById = ById SInteger SInteger deriving Generic
+
+instance EqSymbolic ById where
+  ById i _ .== ById j _ = i .== j
+
+genericStrongEquality :: TestTree
+genericStrongEquality = testGroup "genericStrongEquality"
+   [ checkEquality "NaN"             (Box sNaN)    (Box sNaN)    False True
+   , checkEquality "signed zeros"    (Box 0)       (Box (-0))    True  False
+   , checkEquality "different tags"  (Box 0)       Empty         False False
+   , checkEquality "nullary"         Empty         Empty         True  True
+   , checkEquality "explicit reuse"  (Manual sNaN) (Manual sNaN) False False
+   , checkEquality "custom equality" (ById 42 100) (ById 42 200) True  False
+   , testCase "nested symbolic fields" $ assertIsThm $ \x y u v ->
+        (Pair (Box x) u .=== Pair (Box y) v) .== (x .=== y .&& u .=== v)
+   ]
 
 data F = A SWord8 SWord16
        | B SBool

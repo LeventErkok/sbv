@@ -1257,6 +1257,7 @@ smtComparable op x y
 -- Bool
 instance EqSymbolic Bool where
   x .== y = fromBool $ x == y
+  (.===)  = (.==)
 
 -- Lists
 instance EqSymbolic a => EqSymbolic [a] where
@@ -2740,6 +2741,8 @@ instance EqSymbolic RegExp where
 
   r1 ./= r2 = SBV $ SVal KBool $ Right $ cache r
     where r st = newExpr st KBool $ SBVApp (RegExOp (RegExNEq r1 r2)) []
+
+  (.===) = (.==)
 
 -- | Symbolic Numbers. This is a simple class that simply incorporates all number like
 -- base types together, simplifying writing polymorphic type-signatures that work for all

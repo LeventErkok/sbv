@@ -774,7 +774,12 @@ instance (Random a, SymVal a) => Random (SBV a) where
 -- them when checking equality directly, but not when you use containers with floating-point elements. In the
 -- latter case, object-equality will be used.
 --
--- Minimal complete definition: None, if the type is instance of @Generic@. Otherwise '(.==)'.
+-- With 'Generic', the defaults for '(.==)' and '(.===)' compare matching constructors
+-- by applying the corresponding operator to each field. Defining '(.==)' yourself
+-- leaves the generic default for '(.===)' in place.
+--
+-- Without 'Generic', define both '(.==)' and '(.===)'. If the two comparisons should
+-- agree, write @(.===) = (.==)@ in your instance.
 infix 4 .==, ./=, .===, ./==
 class EqSymbolic a where
   -- | Symbolic equality.
@@ -783,8 +788,8 @@ class EqSymbolic a where
   -- | Symbolic inequality.
   (./=) :: a -> a -> SBool
 
-  -- | Strong equality. On floats ('SFloat'/'SDouble'), strong equality is object equality; that
-  -- is @NaN == NaN@ holds, but @+0 == -0@ doesn't. On other types, (.===) is simply (.==).
+  -- | Strong equality. On floats, strong equality is object equality. It treats
+  -- two NaNs as equal and distinguishes positive and negative zero.
   -- Note that (.==) is the /right/ notion of equality for floats per IEEE754 specs, since by
   -- definition @+0 == -0@ and @NaN@ equals no other value including itself. But occasionally
   -- we want to be stronger and state @NaN@ equals @NaN@ and @+0@ and @-0@ are different from
@@ -794,7 +799,7 @@ class EqSymbolic a where
   -- NB. If you do not care about or work with floats, simply use (.==) and (./=).
   (.===) :: a -> a -> SBool
 
-  -- | Negation of strong equality. Equaivalent to negation of (.===) on all types.
+  -- | Negation of strong equality '(.===)'.
   (./==) :: a -> a -> SBool
 
   -- | Returns (symbolic) 'sTrue' if all the elements of the given list are different.
@@ -815,7 +820,6 @@ class EqSymbolic a where
   sNotElem :: a -> [a] -> SBool
 
   x ./=  y = sNot (x .==  y)
-  x .=== y = x .== y
   x ./== y = sNot (x .=== y)
 
   allEqual []     = sTrue
@@ -838,18 +842,22 @@ class EqSymbolic a where
   x `sElem`    xs = sAny (.== x) xs
   x `sNotElem` xs = sNot (x `sElem` xs)
 
-  -- Default implementation for '(.==)' if the type is 'Generic'
   default (.==) :: (G.Generic a, GEqSymbolic (G.Rep a)) => a -> a -> SBool
-  (.==) = symbolicEqDefault
+  (.==) = symbolicEqDefault (.==)
 
--- | Default implementation of symbolic equality, when the underlying type is generic
--- Not exported, used with automatic deriving.
-symbolicEqDefault :: (G.Generic a, GEqSymbolic (G.Rep a)) => a -> a -> SBool
-symbolicEqDefault x y = symbolicEq (G.from x) (G.from y)
+  default (.===) :: (G.Generic a, GEqSymbolic (G.Rep a)) => a -> a -> SBool
+  (.===) = symbolicEqDefault (.===)
+
+-- Each field can have a different type. Pass the chosen operator through the
+-- generic representation and use the field's own instance at K1.
+type FieldEq = forall a. EqSymbolic a => a -> a -> SBool
+
+symbolicEqDefault :: (G.Generic a, GEqSymbolic (G.Rep a)) => FieldEq -> a -> a -> SBool
+symbolicEqDefault eq x y = symbolicEq eq (G.from x) (G.from y)
 
 -- | Not exported, used for implementing generic equality.
 class GEqSymbolic f where
-  symbolicEq :: f a -> f a -> SBool
+  symbolicEq :: FieldEq -> f a -> f a -> SBool
 
 {-
  - N.B. A V1 instance like the below would be wrong!
@@ -857,26 +865,26 @@ class GEqSymbolic f where
  - something that has no constructors. Perhaps that was a bad design
  - decision. So, do not allow equality checking of such values.
 instance GEqSymbolic V1 where
-  symbolicEq _ _ = sTrue
+  symbolicEq _ _ _ = sTrue
 -}
 
 instance GEqSymbolic U1 where
-  symbolicEq _ _ = sTrue
+  symbolicEq _ _ _ = sTrue
 
 instance (EqSymbolic c) => GEqSymbolic (K1 i c) where
-  symbolicEq (K1 x) (K1 y) = x .== y
+  symbolicEq eq (K1 x) (K1 y) = eq x y
 
 instance (GEqSymbolic f) => GEqSymbolic (M1 i c f) where
-  symbolicEq (M1 x) (M1 y) = symbolicEq x y
+  symbolicEq eq (M1 x) (M1 y) = symbolicEq eq x y
 
 instance (GEqSymbolic f, GEqSymbolic g) => GEqSymbolic (f :*: g) where
-  symbolicEq (x1 :*: y1) (x2 :*: y2) = symbolicEq x1 x2 .&& symbolicEq y1 y2
+  symbolicEq eq (x1 :*: y1) (x2 :*: y2) = symbolicEq eq x1 x2 .&& symbolicEq eq y1 y2
 
 instance (GEqSymbolic f, GEqSymbolic g) => GEqSymbolic (f :+: g) where
-  symbolicEq (L1 l) (L1 r) = symbolicEq l r
-  symbolicEq (R1 l) (R1 r) = symbolicEq l r
-  symbolicEq (L1 _) (R1 _) = sFalse
-  symbolicEq (R1 _) (L1 _) = sFalse
+  symbolicEq eq (L1 l) (L1 r) = symbolicEq eq l r
+  symbolicEq eq (R1 l) (R1 r) = symbolicEq eq l r
+  symbolicEq _  (L1 _) (R1 _) = sFalse
+  symbolicEq _  (R1 _) (L1 _) = sFalse
 
 -- We don't want to do a generic Num a => Num (SBV a) instance; since that would be dangerous. Liftings
 -- would only work for types we already handle. If a user defines his own type and makes an instance

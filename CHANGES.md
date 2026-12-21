@@ -82,6 +82,16 @@
       - SBV rejects **characters** above `'\x2FFFF'` in character and string
         literals. Symbolic `chr` needs a logic with uninterpreted functions.
 
+  * [BACKWARDS COMPATIBILITY] `EqSymbolic` now derives strong equality
+    (`.===`) independently of ordinary equality (`.==`). The generic default
+    uses `.===` on each field, so two NaNs compare equal and signed zeros
+    compare unequal. This also affects `./==`.
+
+    Hand-written instances without `Generic` must now define `.===`. With
+    `Generic`, a custom `.==` that ignores a field can still compile while
+    `.===` starts comparing that field. In either case, add `(.===) = (.==)`
+    to your instance to keep the previous default.
+
   * [BACKWARDS COMPATIBILITY] Replace `maxBVWith` and `minBVWith` with `maxBV`
     and `minBV`. Select the solver with `runSMTWith`. Both functions now report
     the solver used.
