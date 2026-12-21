@@ -1136,7 +1136,7 @@ instance (HasKind a, SymVal a) => EqSymbolic (SBV a) where
   distinctExcept [_] _       = sTrue
   distinctExcept es  ignored
     | all isConc (es ++ ignored)
-    = distinct (filter ignoreConc es)
+    = distinct (filter (not . ignoreConc) es)
     | True
     = SBV (SVal KBool (Right (cache r)))
     where ignoreConc x = case x `sElem` ignored of
