@@ -118,6 +118,7 @@ import qualified Test.QuickCheck         as QC (quickCheckResult, counterexample
 import qualified Test.QuickCheck.Monadic as QC (monadicIO, run, assert, pre, monitor)
 
 import qualified Data.Foldable as F (toList, for_)
+import qualified Data.IntMap.Strict as IMap
 import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
@@ -4549,10 +4550,11 @@ retrieveNamedUICode nm st fk (UIFun   (_, f)) = do
        | True
        -> pure $ UINone True
     _ -> do userFuncs <- readIORef (rUserFuncs st)
-            sn <- hashStableName <$> makeStableName f
+            sn <- f `seq` makeStableName f
+            let h = hashStableName sn
             case Map.lookup nm userFuncs of
-              Just (knownHashes, origLevel, _)
-                | sn `Set.member` knownHashes
+              Just (known, origLevel, _)
+                | sn `elem` IMap.findWithDefault [] h known
                 -> -- Same closure we've seen before; skip immediately.
                    pure $ UINone True
                 | True
@@ -4577,9 +4579,9 @@ retrieveNamedUICode nm st fk (UIFun   (_, f)) = do
                                     | not (smtDefEq d oldDef)
                                     -> conflictError nm
                                   _ -> pure ()
-                                -- Body matches; memoize this StableName hash so future calls
-                                -- with the same closure skip instantly.
-                                modifyState st rUserFuncs (Map.adjust (\(hs, l, c) -> (Set.insert sn hs, l, c)) nm) (pure ())
+                                -- Remember this closure only after its body has passed the check.
+                                let remember (ns, l, c) = (IMap.insertWith (++) h [sn] ns, l, c)
+                                modifyState st rUserFuncs (Map.adjust remember nm) (pure ())
                       pure $ UINone True
               Nothing
                 -> do -- First time seeing this name. Record lambda level for future comparison.
@@ -4598,7 +4600,7 @@ retrieveNamedUICode nm st fk (UIFun   (_, f)) = do
                                          modifyIORef' (rCompilingFuncs throwaway) (CompilingFunction nm :)
                                          f throwaway fk
 
-                      modifyState st rUserFuncs      (Map.insert nm (Set.singleton sn, ll, canonical)) (pure ())
+                      modifyState st rUserFuncs      (Map.insert nm (IMap.singleton h [sn], ll, canonical)) (pure ())
                       modifyState st rCompilingFuncs (CompilingFunction nm :) (pure ())
                       d <- UISMT <$> f st fk
                       modifyState st rCompilingFuncs (drop 1) (pure ())

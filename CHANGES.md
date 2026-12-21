@@ -116,6 +116,10 @@
     groups. Group names can contain spaces and punctuation without changing
     the solver commands or colliding with numeric objectives.
 
+  * Fix a bug where `smtFunction` could silently reuse an earlier definition
+    after garbage collection. SBV now rejects conflicting definitions under
+    the same name even when their stable names have the same hash.
+
   * [BACKWARDS COMPATIBILITY] `safe` and `safeWith` now check assertions in
     values returned by symbolic actions. Previously, a violated assertion
     could go unreported. The result must now be accepted by `output`.

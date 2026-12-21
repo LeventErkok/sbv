@@ -18,13 +18,16 @@ module TestSuite.Basics.SmtFunctionUnique(tests) where
 import Utils.SBVTestFramework
 
 import qualified Control.Exception as C
+import Control.Monad.Trans (liftIO)
+import Data.List (isInfixOf)
+import System.Mem (performMajorGC)
 
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.SmtFunctionUnique"
-   [
+   [ smtFuncUniqGC
    -- Same name, same body: should succeed (idempotent re-registration).
-     goldenCapturedIO "smtFuncUniq_sameOk" $ \rf -> do
+   , goldenCapturedIO "smtFuncUniq_sameOk" $ \rf -> do
         let f :: SInteger -> SInteger
             f = smtFunction "f" $ \x -> x + 1
         m <- satWith z3{verbose=True, redirectVerbose=Just rf} $
@@ -82,3 +85,32 @@ tests = testGroup "Basics.SmtFunctionUnique"
                 \x -> bar "two" 2 x + bar "three" 3 x .== 10
         appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
    ]
+
+-- Register two closures with the same body, then allow their stable-name
+-- hashes to be recycled before using the same SMT name again.
+smtFuncUniqGC :: TestTree
+smtFuncUniqGC = testGroup "smtFuncUniqGC"
+  [ testCase "different body after GC"   $ conflict performMajorGC
+  , testCase "different body without GC" $ conflict (pure ())
+  , testCase "same body" $ do
+      r <- check performMajorGC 2
+      getModelValue "x" r == Just (5 :: Integer) @? show r
+  ]
+  where conflict gc = do
+          r <- C.try (check gc 3)
+          case r of
+            Left (e :: C.ErrorCall) -> "defined with conflicting bodies" `isInfixOf` show e @? show e
+            Right m                 -> assertFailure $ "Expected conflicting definitions, got " ++ show m
+
+        check :: IO () -> Integer -> IO SatResult
+        check gc k = sat $ do
+          x <- sInteger "x"
+          constrain $ add 2 x .== 7
+          constrain $ add 2 x .== 7 + 0
+          liftIO gc
+          constrain $ add k x .== literal (5 + k)
+          pure sTrue
+
+        {-# NOINLINE add #-}
+        add :: Integer -> SInteger -> SInteger
+        add k = smtFunction "gcAdd" (\x -> x + literal k)

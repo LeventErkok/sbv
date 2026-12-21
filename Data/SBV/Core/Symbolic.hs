@@ -1032,6 +1032,10 @@ type CgMap = Map.Map String [String]
 -- | Cached values, implementing sharing
 type Cache a = IMap.IntMap [(StableName (State -> IO a), a)]
 
+-- | Closures already checked for one SMT function. Stable-name hashes can
+-- collide and can be reused after GC, so keep the names in each bucket.
+type VerifiedClosures = IMap.IntMap [StableName (State -> Kind -> IO SMTDef)]
+
 -- | Stage of an interactive run
 data IStage = ISetup        -- Before we initiate contact.
             | ISafe         -- In the context of a safe/safeWith call
@@ -1342,7 +1346,7 @@ data State  = State { sbvContext            :: SBVContext
                     , rconstMap             :: IORef CnstMap
                     , rexprMap              :: IORef ExprMap
                     , rUIMap                :: IORef UIMap
-                    , rUserFuncs            :: IORef (Map.Map String (Set.Set Int, Maybe Int, SMTConfig -> IO SMTDef)) -- Functions with explicit code generation; maps name to (verified StableName hashes, lambda level at first compilation, canonical compilation)
+                    , rUserFuncs            :: IORef (Map.Map String (VerifiedClosures, Maybe Int, SMTConfig -> IO SMTDef)) -- Function name to (verified closures, lambda level at first compilation, canonical compilation)
                     , rNameRoles            :: IORef (Map.Map String NameRole) -- What each user given name stands for. See 'claimName'.
                     , rRelations            :: IORef (Map.Map String SV)       -- Special relations, by internal name, with the node defining them
                     , rInfiniteCases        :: IORef [(String, SVal)]          -- Values that would be infinite if the condition holds, with a description
