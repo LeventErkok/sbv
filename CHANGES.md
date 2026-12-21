@@ -119,6 +119,9 @@
   * Fix `distinctExcept` on symbolic floating-point values. As with `distinct`,
     the two signed zeros compare equal and repeated NaNs count as distinct.
 
+  * Fix strong equality (`.===`) and inequality (`./==`) for Haskell's
+    `Maybe`. Comparing two `Just` values now uses strong equality on their contents.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.

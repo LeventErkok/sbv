@@ -30,6 +30,7 @@ tests = testGroup "Basics.EqSym"
    , goldenCapturedIO "check2" $ \rf -> void (isTheoremWith z3{verbose=True, redirectVerbose=Just rf} check2)
    , distinctExceptConcrete
    , distinctExceptSymbolic
+   , maybeStrongEquality
    ]
 
 -- These should fold to literal booleans without a solver.
@@ -59,6 +60,21 @@ distinctExceptSymbolic = testGroup "distinctExceptSymbolic"
    , testCase "integer exception" $ assertIsThm $ \(x :: SInteger) y ->
         distinctExcept [x, y, x] [y] .== (x .== y)
    ]
+
+maybeStrongEquality :: TestTree
+maybeStrongEquality = testGroup "maybeStrongEquality"
+   [ check "NaN"           (Just sNaN) (Just sNaN) False True
+   , check "signed zeros"  (Just 0)    (Just (-0)) True  False
+   , check "both Nothing"  Nothing     Nothing     True  True
+   , check "Nothing/Just"  Nothing     (Just 0)    False False
+   , check "Just/Nothing"  (Just 0)    Nothing     False False
+   , testCase "symbolic payloads" $ assertIsThm $ \(x :: SDouble) y ->
+        (Just x .=== Just y) .== (x .=== y)
+   ]
+   where check labelText (x :: Maybe SFloat) y ordinary strong = testCase labelText $ do
+           assertEqual ".=="  (Just ordinary)     (unliteral (x .== y))
+           assertEqual ".===" (Just strong)       (unliteral (x .=== y))
+           assertEqual "./==" (Just (not strong)) (unliteral (x ./== y))
 
 data F = A SWord8 SWord16
        | B SBool

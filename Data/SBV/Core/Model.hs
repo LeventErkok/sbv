@@ -1284,9 +1284,13 @@ instance OrdSymbolic a => OrdSymbolic (NonEmpty a) where
 
 -- Maybe
 instance EqSymbolic a => EqSymbolic (Maybe a) where
-  Nothing .== Nothing = sTrue
-  Just a  .== Just b  = a .== b
-  _       .== _       = sFalse
+  Nothing .==  Nothing = sTrue
+  Just a  .==  Just b  = a .== b
+  _       .==  _       = sFalse
+
+  Nothing .=== Nothing = sTrue
+  Just a  .=== Just b  = a .=== b
+  _       .=== _       = sFalse
 
 instance OrdSymbolic a => OrdSymbolic (Maybe a) where
   Nothing .<  Nothing = sFalse
