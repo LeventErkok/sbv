@@ -903,13 +903,16 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
         sh (SBVApp Ite [a, b, c]) = "(ite " <> cvtSV a <> " " <> cvtSV b <> " " <> cvtSV c <> ")"
 
         sh (SBVApp (LkUp (t, aKnd, _, l) i e) [])
-          | needsCheck = "(ite " <> cond <> cvtSV e <> " " <> lkUp <> ")"
-          | True       = lkUp
+          | needsUpper || hasSign i = "(ite " <> cond <> cvtSV e <> " " <> lkUp <> ")"
+          | True                    = lkUp
           where unexpected = error $ "SBV.SMT.SMTLib2.cvtExp: Unexpected: " ++ show aKnd
-                needsCheck = case aKnd of
+                -- If the table covers all nonnegative indices, its length
+                -- cannot be represented in the index type. For signed indices
+                -- we still need to reject negative values.
+                needsUpper = case aKnd of
                               KVar{}        -> unexpected
                               KBool         -> (2::Integer) > fromIntegral l
-                              KBounded _ n  -> (2::Integer)^n > fromIntegral l
+                              KBounded s n  -> (2::Integer)^(if s then n-1 else n) > fromIntegral l
                               KUnbounded    -> True
                               KApp _ _      -> unexpected
                               KADT _ _ _    -> unexpected
@@ -928,8 +931,9 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
                 lkUp = "(" <> getTable tableMap t <> " " <> cvtSV i <> ")"
 
                 cond
-                 | hasSign i = "(or " <> le0 <> " " <> gtl <> ") "
-                 | True      = gtl <> " "
+                 | not needsUpper = le0 <> " "
+                 | hasSign i      = "(or " <> le0 <> " " <> gtl <> ") "
+                 | True           = gtl <> " "
 
                 (less, leq) = case aKnd of
                                 KVar{}        -> error "SBV.SMT.SMTLib2.cvtExp: unexpected variable index"
