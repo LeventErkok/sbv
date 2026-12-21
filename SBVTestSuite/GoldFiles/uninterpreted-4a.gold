@@ -26,12 +26,6 @@
 [GOOD] ; --- formula ---
 [GOOD] (assert s2)
 *** Checking Satisfiability, all solutions..
-*** SBV.allSat: Uninterpreted function: c :: Q
-*** Will *not* be used in allSat considerations since its type
-*** has uninterpreted sorts present.
-*** SBV.allSat: Uninterpreted function: d :: Q
-*** Will *not* be used in allSat considerations since its type
-*** has uninterpreted sorts present.
 *** SBV.allSat: Uninterpreted sorts present: Q
 ***             SBV will use equivalence classes to generate all-satisfying instances.
 Looking for solution 1
@@ -41,6 +35,11 @@ Looking for solution 1
 [RECV] ((c Q!val!0))
 [SEND] (get-value (d))
 [RECV] ((d Q!val!1))
+[GOOD] (define-fun s3 () Bool (not s2))
+[GOOD] (assert s3)
+Looking for solution 2
+[SEND] (check-sat)
+[RECV] unsat
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

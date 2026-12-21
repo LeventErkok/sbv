@@ -19,17 +19,71 @@ module TestSuite.Basics.AllSat(tests) where
 import Utils.SBVTestFramework
 
 import Control.Monad(void)
-import Data.List (isSuffixOf, sortOn)
+import Data.List (isSuffixOf, sort, sortOn)
+import qualified Data.Map.Strict as Map
+import Test.Tasty.HUnit (assertEqual)
 
 import qualified Control.Exception as C
 
 data Q
-mkSymbolic [''Q]
+data R
+mkSymbolic [''Q, ''R]
+
+-- Compare equality patterns within each model. Names chosen by the solver
+-- for elements of an uninterpreted sort have no meaning across models.
+sortPartitions :: TestTree
+sortPartitions = testGroup "sortPartitions"
+  [ testCase "distinct first" $ do
+      r <- allSatWith cfg $ do
+             x <- free "x"
+             y <- free "y"
+             softConstrain $ x ./= (y :: SQ)
+             pure sTrue
+      check [("x", "y")] [[False], [True]] r
+  , testCase "three variables" $ do
+      r <- allSatWith cfg $ do
+             _ <- symbolics ["x", "y", "z"] :: Symbolic [SQ]
+             pure sTrue
+      check [("x", "y"), ("x", "z"), ("y", "z")]
+            [[True, True, True], [True, False, False], [False, True, False], [False, False, True], [False, False, False]] r
+  , testCase "independent sorts" $ do
+      r <- allSatWith cfg $ do
+             _ <- symbolics ["x", "y"] :: Symbolic [SQ]
+             _ <- symbolics ["a", "b"] :: Symbolic [SR]
+             pure sTrue
+      check [("x", "y"), ("a", "b")] [[p, q] | p <- [False, True], q <- [False, True]] r
+  , testCase "interpreted value and uninterpreted sort" $ do
+      r <- allSatWith cfg $ do
+             x <- free "x"
+             y <- free "y"
+             softConstrain $ x ./= (y :: SQ)
+             _ <- sBool "b"
+             sBool "t"
+      check [("x", "y"), ("b", "t")] [[p, q] | p <- [False, True], q <- [False, True]] r
+  , testCase "free variable and named constant" $ do
+      r <- allSatWith cfg $ do
+             x <- free "x"
+             softConstrain $ x ./= (sym "y" :: SQ)
+             pure sTrue
+      check [("x", "y")] [[False], [True]] r
+  , testCase "ignored variables do not split a partition" $ do
+      r <- allSatWith cfg{isNonModelVar = (== "z")} $ do
+             _ <- symbolics ["x", "y", "z"] :: Symbolic [SQ]
+             pure sTrue
+      check [("x", "y")] [[False], [True]] r
+  ]
+  where cfg = z3{allSatMaxModelCount = Just 6}
+
+        check pairs expected r = do
+          let actual = [[m Map.! x == m Map.! y | (x, y) <- pairs] | m <- getModelDictionaries r]
+          not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
+          assertEqual "equality patterns" (sort expected) (sort actual)
 
 tests :: TestTree
 tests =
   testGroup "Basics.AllSat"
-    [ testCase "unknown before the first solution" $ do
+    [ sortPartitions
+    , testCase "unknown before the first solution" $ do
         -- Exercise both enumeration algorithms without relying on a timeout.
         let cfg = z3{solverSetOptions = [], satCmd = "(echo \"unknown\")"}
             check r = do allSatSolverReturnedUnknown r @? show r

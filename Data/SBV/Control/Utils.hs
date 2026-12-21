@@ -37,7 +37,7 @@ module Data.SBV.Control.Utils (
      , registerObjectives, getObjectiveValues, getObjectiveInfo, getModel, getModelAtIndex
      ) where
 
-import Data.List  (sortOn, partition, groupBy, tails, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate, mapAccumL)
+import Data.List  (sortOn, partition, groupBy, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate, mapAccumL)
 
 import Data.Char      (chr, ord, isPunctuation, isSpace, isDigit)
 import Data.Function  (on)
@@ -1542,7 +1542,6 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                 collectAcceptable rest sofar
 
                      uiFuns <- reverse <$> collectAcceptable allUiFuns []
-                     _      <- collectAcceptable allUiRegs [] -- only done to get the queryDebug output. Actual result not needed/used
 
                      -- If there are uninterpreted functions, arrange so that z3's pretty-printer flattens things out
                      -- as cex's tend to get larger
@@ -1629,6 +1628,24 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
            | True             = sv `svEqual` val
            where k   = kindOf sv
                  val = SVal k (Left cv)
+
+         -- Solver names for elements of an uninterpreted sort are local to
+         -- one model. Block exactly its equality pattern, independently for
+         -- each sort. Sorting by CV groups by kind first, then by value.
+         partitionChanges :: [(SVal, CV)] -> [SVal]
+         partitionChanges = concatMap changes . groupBy ((==) `on` (kindOf . snd)) . sortOn snd
+           where changes vs = splits ++ merges
+                   where classes = map (map fst) $ groupBy ((==) `on` snd) vs
+
+                         -- A class splits if any member differs from its representative.
+                         splits = [x `svNotEqual` y | x:xs <- classes, y <- xs]
+
+                         -- Two classes merge if their representatives cease to be distinct.
+                         merges = case [x | x:_ <- classes] of
+                                    reps@(_:_:_) -> [svNot $ SVal KBool $ Right $ cache $ \st -> do
+                                                       args <- mapM (svToSV st) reps
+                                                       newExpr st KBool (SBVApp NotEqual args)]
+                                    _            -> []
 
          fastAllSat :: S.Seq NamedSymVar -> S.Seq (SVal, NamedSymVar) -> S.Seq (SVal, NamedSymVar) -> SMTConfig -> AllSatResult -> m AllSatResult
          fastAllSat allInputs extractVars vars cfg start = do
@@ -1797,29 +1814,18 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                             }
                                            m = Satisfiable cfg model
 
-                                           (interpreteds, uninterpreteds) = S.partition (not . isUninterpreted . kindOf . fst) (snd . snd <$> assocs)
+                                           -- Named constants and free variables can belong to the same class.
+                                           (uninterpreteds, interpreteds) = partition (isUninterpreted . kindOf . fst)
+                                                                              (uiRegSVs ++ map (snd . snd) (F.toList assocs))
 
-                                           interpretedRegUis = filter (not . isUninterpreted . kindOf . snd) uiRegVals
-
-                                           interpretedRegUiSVs = [(cvt n (kindOf cv), cv) | (n, cv) <- interpretedRegUis]
+                                           uiRegSVs = [(cvt n (kindOf cv), cv) | (n, cv) <- uiRegVals]
                                              where cvt :: String -> Kind -> SVal
                                                    cvt nm k = SVal k $ Right $ cache r
                                                      where r st = newExpr st k (SBVApp (Uninterpreted (T.pack nm)) [])
 
                                            -- For each interpreted variable, figure out the model equivalence
                                            interpretedEqs :: [SVal]
-                                           interpretedEqs = [modelConstraint True sv cv | (sv, cv) <- interpretedRegUiSVs <> F.toList interpreteds]
-
-                                           -- For each uninterpreted constant, use equivalence class
-                                           uninterpretedEqs :: [SVal]
-                                           uninterpretedEqs = concatMap pwDistinct         -- Assert that they are pairwise distinct
-                                                            . filter (\l -> length l > 1)  -- Only need this class if it has at least two members
-                                                            . map (map fst)                -- throw away values, we only need svals
-                                                            . groupBy ((==) `on` snd)      -- make sure they belong to the same sort and have the same value
-                                                            . sortOn snd                   -- sort them according to their CV (i.e., sort/value)
-                                                            $ F.toList uninterpreteds
-                                             where pwDistinct :: [SVal] -> [SVal]
-                                                   pwDistinct ss = [x `svNotEqual` y | (x:ys) <- tails ss, y <- ys]
+                                           interpretedEqs = [modelConstraint True sv cv | (sv, cv) <- interpreteds]
 
                                            -- For each uninterpreted function, create a disqualifying equation
                                            -- We do this rather brute-force, since we need to create a new function
@@ -1892,7 +1898,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                    , "                     (" <> nm' <> " " <> uparams <> "))))"
                                                                    ]
 
-                                           eqs = interpretedEqs ++ uninterpretedEqs
+                                           eqs = interpretedEqs ++ partitionChanges uninterpreteds
 
                                            disallow = case eqs of
                                                         [] -> Nothing

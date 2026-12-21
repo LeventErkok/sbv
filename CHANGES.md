@@ -149,6 +149,10 @@
     If a positional model fails to parse or leaves values unused,
     `extractModel` returns `Nothing` and `getModelAssignment` returns `Left`.
 
+  * Fix missing `allSat` solutions for variables and named constants of
+    uninterpreted sorts. Three unconstrained variables of the same sort
+    now give all five possible equality patterns.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.

@@ -104,11 +104,12 @@ allSat = Trans.allSat
 -- might have to wait for a long time. To avoid such cases, use the 'Data.SBV.Core.Symbolic.allSatMaxModelCount'
 -- parameter in the configuration.
 --
--- NB. Uninterpreted constant/function values and counterexamples for array values are ignored for
--- the purposes of 'allSat'. That is, only the satisfying assignments modulo uninterpreted functions and
--- array inputs will be returned. This is due to the limitation of not having a robust means of getting a
--- function counterexample back from the SMT solver.
---  Find all satisfying assignments using the given SMT-solver
+-- For variables and named constants of an uninterpreted sort, 'allSat' enumerates
+-- equality patterns. For example, two unconstrained variables of the same
+-- uninterpreted sort give two solutions, one where they are equal and one where
+-- they differ. The solver's names for elements of the sort are local to each model.
+-- Functions whose argument or result types contain uninterpreted sorts are
+-- ignored when distinguishing solutions.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.allSatWith'
 allSatWith :: Satisfiable a => SMTConfig -> a -> IO AllSatResult
