@@ -1137,9 +1137,15 @@ instance (HasKind a, SymVal a) => EqSymbolic (SBV a) where
   distinctExcept es  ignored
     | all isConc (es ++ ignored)
     = distinct (filter (not . ignoreConc) es)
+    -- Array keys distinguish signed zeros and identify all NaNs. Use IEEE
+    -- distinct instead, replacing exceptions with NaN since it compares
+    -- unequal to every value, including itself.
+    | isSomeKindOfFloat elemKind
+    = distinct [ite (x `sElem` ignored) (SBV (svFPNaN elemKind)) x | x <- es]
     | True
     = SBV (SVal KBool (Right (cache r)))
-    where ignoreConc x = case x `sElem` ignored of
+    where elemKind     = kindOf (Proxy @a)
+          ignoreConc x = case x `sElem` ignored of
                            SBV (SVal KBool (Left cv)) -> cvToBool cv
                            _                          -> error $ "distinctExcept: Impossible happened, concrete sElem failed: " ++ show (es, ignored, x)
 

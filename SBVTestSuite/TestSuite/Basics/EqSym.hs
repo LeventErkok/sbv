@@ -9,8 +9,9 @@
 -- Test suite for Examples.Basics.EqSym
 -----------------------------------------------------------------------------
 
-{-# LANGUAGE DeriveAnyClass #-}
-{-# LANGUAGE DeriveGeneric  #-}
+{-# LANGUAGE DeriveAnyClass      #-}
+{-# LANGUAGE DeriveGeneric       #-}
+{-# LANGUAGE ScopedTypeVariables #-}
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
@@ -28,6 +29,7 @@ tests = testGroup "Basics.EqSym"
    [ goldenCapturedIO "check1" $ \rf -> void (isTheoremWith z3{verbose=True, redirectVerbose=Just rf} check1)
    , goldenCapturedIO "check2" $ \rf -> void (isTheoremWith z3{verbose=True, redirectVerbose=Just rf} check2)
    , distinctExceptConcrete
+   , distinctExceptSymbolic
    ]
 
 -- These should fold to literal booleans without a solver.
@@ -41,6 +43,22 @@ distinctExceptConcrete = testGroup "distinctExceptConcrete"
    ]
    where check labelText xs ignored expected = testCase labelText $
            assertEqual "distinctExcept" (Just expected) (unliteral (distinctExcept (xs :: [SInteger]) ignored))
+
+distinctExceptSymbolic :: TestTree
+distinctExceptSymbolic = testGroup "distinctExceptSymbolic"
+   [ testCase "signed zeros" $ assertIsThm $ \(x :: SFloat) y ->
+        (x .=== 0 .&& y .=== -0) .=> sNot (distinctExcept [x, y] [1])
+   , testCase "repeated NaN" $ assertIsThm $ \(x :: SDouble) ->
+        fpIsNaN x .=> distinctExcept [x, x] [1]
+   , testCase "empty exception list" $ assertIsThm $ \(x :: SFPHalf) y ->
+        distinctExcept [x, y] [] .== distinct [x, y]
+   , testCase "ignore either zero" $ assertIsThm $ \(x :: SFloat) ->
+        fpIsZero x .=> distinctExcept [x, x, 0, -0] [-0]
+   , testCase "symbolic exception" $ assertIsThm $ \(x :: SDouble) y ->
+        distinctExcept [x, y, x] [y] .== (fpIsNaN x .|| x .== y)
+   , testCase "integer exception" $ assertIsThm $ \(x :: SInteger) y ->
+        distinctExcept [x, y, x] [y] .== (x .== y)
+   ]
 
 data F = A SWord8 SWord16
        | B SBool

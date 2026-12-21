@@ -116,6 +116,9 @@
   * Fix `distinctExcept` on concrete inputs. It now removes the exceptions
     before checking the remaining values for duplicates.
 
+  * Fix `distinctExcept` on symbolic floating-point values. As with `distinct`,
+    the two signed zeros compare equal and repeated NaNs count as distinct.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.
