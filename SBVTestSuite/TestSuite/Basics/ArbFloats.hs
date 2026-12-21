@@ -33,6 +33,7 @@ tests = testGroup "Basics.ArbFloats"
   , testCase "symbolic integral conversion rounding" symbolicIntegralConversionRounding
   , testCase "native integral conversion rounding" nativeIntegralConversionRounding
   , testCase "native integral conversion solver agreement" nativeIntegralConversionAgreement
+  , sizedToFloat
   , testCase "FP_2_2" (assert $ (== fromIntegral (count 2 2)) <$> numberOfModels (const sTrue :: SFloatingPoint 2 2 -> SBool))
   , testCase "FP_2_3" (assert $ (== fromIntegral (count 2 3)) <$> numberOfModels (const sTrue :: SFloatingPoint 2 3 -> SBool))
   , testCase "FP_2_4" (assert $ (== fromIntegral (count 2 4)) <$> numberOfModels (const sTrue :: SFloatingPoint 2 4 -> SBool))
@@ -47,6 +48,36 @@ tests = testGroup "Basics.ArbFloats"
 
   , goldenVsStringShow "arbFp_opt_1" (optimize Lexicographic $ \x -> do {constrain (fpIsPoint x);  maximize "x" (x::SFPHalf)})
   ]
+
+-- Around 2^24, adjacent Floats are two units apart. The odd integers
+-- below are exact in the source format and halfway between Floats.
+sizedToFloat :: TestTree
+sizedToFloat = testGroup "sizedToFloat"
+  [ check "nearest even"       sRNE 16777217    16777216
+  , check "nearest away"       sRNA 16777217    16777218
+  , check "toward positive"    sRTP 16777217    16777218
+  , check "toward negative"    sRTN (-16777217) (-16777218)
+  , check "toward zero"        sRTZ 16777219    16777218
+  , check "positive overflow"  sRTZ (encodeFloat 1 128)    largest
+  , check "negative overflow"  sRTP (encodeFloat (-1) 128) (-largest)
+  , check "tiny negative"      sRTZ (encodeFloat (-1) (-150)) (-0)
+  , check "subnormal"          sRTP (encodeFloat 1 (-150)) (encodeFloat 1 (-149))
+  , check "NaN"                sRNE nan nan
+  , testCase "above a midpoint in quad precision" $ do
+      -- Double loses the final 1, turning this into a tie that rounds down.
+      let x = 2 ^ (54 :: Int) + 2 ^ (30 :: Int) + 1 :: FPQuad
+      assertEqual "round up to the next Float" (Just (2 ^ (54 :: Int) + 2 ^ (31 :: Int)))
+        (unliteral (toSFloat sRNE (literal x)))
+  , testCase "solver agreement" $ assertIsThm $ \(x :: SFPDouble) mode ->
+      x .=== 16777217 .=> sAnd [mode .== rm .=> toSFloat mode x .=== toSFloat rm (16777217 :: SFPDouble)
+                               | rm <- [sRNE, sRNA, sRTP, sRTN, sRTZ]]
+  ]
+ where largest = encodeFloat (2 ^ (24 :: Int) - 1) 104
+
+       check labelText rm (x :: FPDouble) expected = testCase labelText $ do
+         let actual = toSFloat rm (literal x)
+         assertEqual ("expected " ++ show expected ++ ", got " ++ show (unliteral actual))
+                     (Just True) (unliteral (actual .=== literal expected))
 
 -- | Integer literals must fold in the requested direction, including both
 -- tie parities and overflow. Expectations use exactly representable values.

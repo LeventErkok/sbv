@@ -137,6 +137,9 @@
     input of equal value. Previously they could raise an exception or wrap
     around to a different code point.
 
+  * Fix `toSFloat` on `SFloatingPoint` literals. It now rounds directly to
+    single precision in the requested rounding mode, avoiding double rounding.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.

@@ -172,8 +172,8 @@ class SymVal a => IEEEFloatConvertible a where
   fromSFloat :: SRoundingMode -> SFloat -> SBV a
   fromSFloat = genericFromFloat
 
-  -- | Convert to an IEEE-754 Single-precision float. Integral literals are
-  -- rounded directly to binary32 in the requested rounding mode.
+  -- | Convert to an IEEE-754 single-precision float. Integral and 'FloatingPoint'
+  -- literals are rounded directly to binary32 in the requested rounding mode.
   --
   -- >>> unliteral (toSFloat sRTP (16777217 :: SInteger))
   -- Just 1.6777218e7
@@ -331,13 +331,8 @@ instance IEEEFloatConvertible AlgReal where
 
 -- Arbitrary floats can handle all rounding modes in concrete mode
 instance ValidFloat eb sb => IEEEFloatConvertible (FloatingPoint eb sb) where
-  toSFloat rm i
-    | Just (FloatingPoint (FP _ _ v)) <- unliteral i, Just brm <- rmToRM rm
-    = literal $ fp2fp $ fst (bfToDouble brm (fst (bfRoundFloat (mkBFOpts ei si brm) v)))
-    | True
-    = genericToFloat (\_ _ -> Nothing) rm i
-    where ei = intOfProxy (Proxy @eb)
-          si = intOfProxy (Proxy @sb)
+  -- Round to binary32 first so the Double intermediate in fpToFloat is exact.
+  toSFloat = genericToFloat $ \rm (FloatingPoint fp) -> Just $ fpToFloat rm (fpRoundFloat 8 24 rm fp)
 
   fromSFloat rm i
     | Just f <- unliteral i, Just brm <- rmToRM rm
