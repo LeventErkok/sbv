@@ -1642,11 +1642,12 @@ registerKind :: State -> Kind -> IO ()
 registerKind st k = do
    let env = adtDefinitions k
        preds = validityInstances env k
+   -- Check the declarations before resolving references by name.
+   registerKindIn env st k k
    -- Sorts are registered once per name. Predicates are per concrete
    -- instance, including those first used in a lambda or a later query.
    unless (null env || Map.null preds) $
       R.modifyIORef' (rProgInfo (getRootState st)) $ \p -> p {progValidity = Map.union (progValidity p) preds}
-   registerKindIn env st k k
 
 -- Check each concrete root once, only if registration encounters an array.
 -- rUsedKinds also includes phantom arguments and only keeps one instance
@@ -1676,21 +1677,14 @@ registerKindIn env st root k
 
        existingKinds <- readIORef (rUsedKinds rootState)
 
-       -- For ADTs we need to make sure we haven't added it before
-       let adtNameExists s = any (\case KADT s' _ _ -> s == s'; _ -> False) existingKinds
-
-           adtExists = case k of
-                         KADT s _ _  -> adtNameExists s
-                         _           -> False
-
-       unless adtExists $
+       unless (registeredADT existingKinds k) $
           modifyState rootState rUsedKinds (Set.insert k) $ do
 
               -- Why do we discriminate here? Because the incremental context is sensitive to the
               -- order: In particular, if an uninterpreted kind is already in there, we don't
               -- want to re-add because double-declaration would be wrong. See 'cvtInc' for details.
               let needsAdding = case k of
-                                  KADT s _ _  -> not (adtNameExists s)
+                                  KADT{}      -> True  -- Already checked above.
                                   KList{}     -> k `Set.notMember` existingKinds
                                   KRational   -> k `Set.notMember` existingKinds
                                   KTuple nks  -> not $ any (\case KTuple oks -> length nks == length oks; _ -> False) existingKinds
@@ -1733,6 +1727,40 @@ registerKindIn env st root k
                                mapM_ register [k1, k2]
   where register = registerKindIn env st root
 
+-- One SMT declaration covers all applications of the same type. Compare
+-- the formal parameters and fields, never the actual arguments.
+registeredADT :: KindSet -> Kind -> Bool
+registeredADT kinds k@(KADT s ps cs) = any matches kinds
+  where matches old@(KADT t qs ds)
+          | s /= t                       = False
+          | adtOrigin k == adtOrigin old
+          , map fst ps == map fst qs
+          , cs == ds                     = True
+          | True                         = error $ unlines $
+                 [ ""
+                 , "*** Data.SBV: SMT sort " ++ show s ++ " has conflicting definitions."
+                 ]
+              ++ [ "***   " ++ src | Just src <- [adtOrigin old, adtOrigin k] ]
+              ++ [ "*** Please use distinct type names. SMT sort names omit module qualifiers." ]
+        matches _ = False
+registeredADT _ _                    = False
+
+-- Cache hits bypass newSV. Kind equality ignores registration metadata, so
+-- the same literal or expression can hide a different Haskell declaration.
+reuseSV :: State -> Kind -> SV -> IO SV
+reuseSV st k sv = do
+   when (hasADT k) $ do
+      kinds <- readIORef (rUsedKinds (getRootState st))
+      unless (all (registeredADT kinds) (adtDefinitions k)) $ registerKind st k
+   pure sv
+  where hasADT KADT{}       = True
+        hasADT (KList e)    = hasADT e
+        hasADT (KSet e)     = hasADT e
+        hasADT (KArray i e) = hasADT i || hasADT e
+        hasADT (KTuple ts)  = any hasADT ts
+        hasADT (KApp _ ts)  = any hasADT ts
+        hasADT _            = False
+
 -- | Register a new label with the system, making sure they are unique and have no '|'s in them
 registerLabel :: String -> State -> String -> IO ()
 registerLabel whence st nm
@@ -1760,7 +1788,7 @@ newConst st c = do
     -- NB. Unlike in 'newExpr', we don't have to make sure the returned sv
     -- has the kind we asked for, because the constMap stores the full CV
     -- which already has a kind field in it.
-    Just sv -> pure sv
+    Just sv -> reuseSV st (kindOf c) sv
     Nothing -> do (NamedSymVar sv _) <- newSV st (kindOf c)
                   let ins = Map.insert c sv
                   modifyState st rconstMap ins $ modifyIncState st rNewConsts ins
@@ -1790,7 +1818,7 @@ newExpr st k app = do
      -- at first, but `svSign` and `svUnsign` rely on this as we can
      -- get the same expression but at a different type. See
      -- <http://github.com/GaloisInc/cryptol/issues/566> as an example.
-     Just sv | kindOf sv == k -> pure sv
+     Just sv | kindOf sv == k -> reuseSV st k sv
      _                        -> do (NamedSymVar sv _) <- newSV st k
                                     checkConsistent sv e
                                     let append (SBVPgm xs) = SBVPgm (xs S.|> (sv, e))

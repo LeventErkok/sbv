@@ -47,6 +47,7 @@ import qualified Control.Exception as C
 import Data.Char
 import Data.Word
 import Data.Int
+import Data.Maybe (fromMaybe)
 import Data.Ratio
 
 import qualified "template-haskell" Language.Haskell.TH        as TH
@@ -56,7 +57,7 @@ import Language.Haskell.TH.ExpandSyns as TH
 
 import Data.SBV.Core.Concrete (cvRank)
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (withADTDependencies)
+import Data.SBV.Core.Kind (withADTDependencies, withADTOrigin)
 import Data.SBV.Core.Model
 import Data.SBV.Core.SizedFloats
 
@@ -113,7 +114,8 @@ data ADTKind = ADTUninterpreted -- Completely uninterpreted
              | ADTEnum          -- Enumeration
              | ADTFull          -- A full datatype
 
--- | Create a mutually recursive group of ADTs.
+-- | Create a mutually recursive group of ADTs. SMT sort names omit module
+-- qualifiers, so distinct types with the same name cannot share a solver session.
 mkSymbolic :: [TH.Name] -> TH.Q [TH.Dec]
 mkSymbolic ts = concat <$> mapM mkSymbolicADT ts
 
@@ -274,6 +276,10 @@ mkADT adtKind typeName params cstrs = do
     -- Retain declarations on the kind so literals and symbolic variables take
     -- the same registration path, including beneath containers.
     dependencies <- adtRegistrationTypes typeName
+    -- Resolve names supplied via mkName as well as quoted type names.
+    origin <- case TH.nameModule typeName of
+                Just _  -> pure typeName
+                Nothing -> fromMaybe typeName <$> TH.lookupTypeName (show typeName)
 
     let symVal = TH.InstanceD
                       Nothing
@@ -304,9 +310,11 @@ mkADT adtKind typeName params cstrs = do
                         (TH.AppT (TH.ConT ''HasKind) typeCon)
                         [TH.FunD 'kindOf [TH.Clause [TH.WildP] (TH.NormalB completeKindDef) []]]
 
-        completeKindDef = TH.AppE (TH.AppE (TH.VarE 'withADTDependencies)
-                                          (TH.ListE [TH.AppE (TH.VarE 'kindOf) (TH.AppTypeE (TH.ConE 'Proxy) t) | t <- dependencies]))
-                                 kindDef
+        qualifiedName   = maybe "" (++ ":") (TH.namePackage origin) ++ show origin
+        completeKindDef = foldl1 TH.AppE [ TH.VarE 'withADTDependencies
+                                         , TH.ListE [TH.AppE (TH.VarE 'kindOf) (TH.AppTypeE (TH.ConE 'Proxy) t) | t <- dependencies]
+                                         , foldl1 TH.AppE [TH.VarE 'withADTOrigin, TH.LitE (TH.StringL qualifiedName), kindDef]
+                                         ]
 
     hasArbitrary <- TH.isInstance ''Arbitrary [typeCon]
     arbDecl <- case () of
@@ -552,8 +560,7 @@ mkTesters sType inSymValContext cstrs = do
 
     pure $ concat testerDecls
 
--- We'll just drop the modules to keep this simple
--- If you use multiple expressions named the same (coming from different modules), oh well.
+-- Keep SMT names short. Sort registration checks the qualified type names.
 unmod :: TH.Name -> String
 unmod = reverse . takeWhile (/= '.') . reverse . show
 

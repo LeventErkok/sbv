@@ -37,6 +37,11 @@
         SBV rejects conflicting names for functions, relations, uninterpreted
         values and `some`, and names containing `|`, `\` or control characters.
 
+      - SBV now rejects distinct types declared with `mkSymbolic` that share
+        an unqualified name in one solver session. Previously, using one
+        SMT sort for both types could give a false proof. Multiple instances
+        of the same parameterized type remain supported.
+
       - Equal **rationals** are now interchangeable in containers and function
         arguments. `.%` handles negative denominators.
         For `.%` and `/`, a literal zero divisor is an error, a symbolic zero

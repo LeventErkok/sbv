@@ -21,9 +21,14 @@ module TestSuite.ADT.Registration (tests) where
 
 import Data.Proxy (Proxy(..))
 import Control.DeepSeq (force)
-import Control.Exception (evaluate)
+import Control.Exception (ErrorCall, evaluate, try)
 import Control.Monad (void)
+import Data.List (isInfixOf)
 import Data.SBV.Control
+import qualified Data.SBV.Dynamic as D
+import qualified Documentation.SBV.Examples.Puzzles.Fish as Fish
+import qualified Documentation.SBV.Examples.Puzzles.Garden as Garden
+import qualified Documentation.SBV.Examples.Uninterpreted.Sort as Sort
 import Test.Tasty.HUnit (assertEqual)
 import Utils.SBVTestFramework
 
@@ -71,6 +76,19 @@ data RegistrationParamCycle = RegistrationParamEnd
 -- | A parameter carrying the return edge of a recursive dependency.
 newtype RegistrationParamLink a = RegistrationParamLink a deriving Show
 
+-- Both fields refer to a sort called Color, with different constructors.
+data RegistrationPalette = RegistrationPalette Garden.Color Fish.Color
+
+-- An independent uninterpreted sort, also named Q.
+data Q
+
+data RegistrationPair = RegistrationPair Q Sort.Q
+
+-- Same constructor names as Garden.Color, for the literal cache.
+data Color = Red | Yellow | Blue
+
+mkSymbolic [''RegistrationPalette, ''Q, ''RegistrationPair, ''Color]
+
 -- The recursion belongs to the outer type. Maybe and Either are independent
 -- declarations even when first registered with the outer type as an argument.
 data RegistrationMaybe  = RegistrationMaybe  Integer (Maybe RegistrationMaybe)       deriving Show
@@ -86,7 +104,8 @@ mkSymbolic [''RegistrationLeaf, ''RegistrationTuple, ''RegistrationList, ''Regis
 -- missing schemas.
 tests :: TestTree
 tests = testGroup "ADT.Registration" $
-  [ testCase "literal-only symbolic constraint" $ do
+  [ sortClashes
+  , testCase "literal-only symbolic constraint" $ do
       result <- runSMT $ do
         constrain (uninterpret "observeRegistrationEnd" (literal RegistrationEnd) :: SBool)
         query checkSat
@@ -131,3 +150,70 @@ tests = testGroup "ADT.Registration" $
                          constrain (left ./= right)
                          query checkSat
          assertEqual "Distinct root values must be satisfiable without explicit subfield registration" Sat result
+
+-- Garden's colors form a strict subset of Fish's. Declaring Garden.Color
+-- first used to prove that no house could be green or white.
+sortClashes :: TestTree
+sortClashes = testGroup "sortClashes"
+  [ testCase "smaller sort first" $ reject "Color" $ prove $ \(a :: SBV Garden.Color) b ->
+      a .== a .&& gardenColors b
+  , testCase "larger sort first" $ reject "Color" $ prove $ \b (a :: SBV Garden.Color) ->
+      a .== a .&& gardenColors b
+  , testCase "both fields in one declaration" $ reject "Color" $ runSMT $
+      registerType (Proxy @RegistrationPalette)
+  , testCase "distinct empty sorts in one declaration" $ reject "Q" $ runSMT $
+      registerType (Proxy @RegistrationPair)
+  , testCase "late query variable" $ reject "Color" $ runSMT $ do
+      registerType (Proxy @Garden.Color)
+      query $ void (freshVar_ @Fish.Color)
+  , testCase "uninterpreted sorts can have different cardinalities" $ reject "Q" $ sat $ do
+      constrain $ \(Forall (x :: SQ)) (Forall y) -> x .== y
+      a <- free_ :: Symbolic Sort.SQ
+      b <- free_
+      pure (a ./= b)
+  , testCase "same symbol at two empty sorts" $ reject "Q" $ prove $
+      let p = uninterpret "onQ" :: SQ -> SBool
+          q = uninterpret "onQ" :: Sort.SQ -> SBool
+      in p (uninterpret "qValue") .== q (uninterpret "qValue")
+  , testCase "identical literals under a list" $ reject "Color" $ runSMT $ do
+      void $ output (literal [Garden.Red])
+      void $ output (literal [Red])
+  , testCase "same constructor with different field types" $ reject "Box" $ runSMT $ do
+      let box k = KADT "Box" [] [("Box", [k])]
+      void $ D.svNewVar_ (box KBool)
+      void $ D.svNewVar_ (box KUnbounded)
+  , testCase "larger sort alone has a counterexample" $ do
+      result <- prove gardenColors
+      case result of
+        ThmResult Satisfiable{} -> pure ()
+        _                       -> assertFailure (show result)
+  , testCase "different arguments of the same type" $ do
+      result <- runSMT $ do
+        registerType (Proxy @(RegistrationLeaf Word8))
+        query $ do registerType (Proxy @(RegistrationLeaf Bool))
+                   checkSat
+      assertEqual "one parametric declaration" Sat result
+  , testCase "the same declaration as a dependency and as a root" $ do
+      result <- runSMT $ do
+        registerType (Proxy @RegistrationEven)
+        registerType (Proxy @RegistrationOdd)
+        query checkSat
+      assertEqual "one mutually recursive group" Sat result
+  , testCase "reusing a symbol and literal of the same type" $ do
+      result <- runSMT $ do
+        constrain $ uninterpret "colors" .== literal [Garden.Red]
+        constrain $ uninterpret "colors" .== literal [Garden.Red]
+        query checkSat
+      assertEqual "repeated declarations agree" Sat result
+  ]
+  where reject :: Show a => String -> IO a -> Assertion
+        reject sortName action = do
+          result <- try action
+          case result of
+            Left (e :: ErrorCall) -> all (`isInfixOf` show e) expected @? show e
+            Right r               -> assertFailure $ "Expected a sort conflict, got " ++ show r
+          where expected = ["SMT sort " ++ show sortName, "conflicting definitions"]
+                        ++ [src | sortName == "Q", src <- ["Registration.Q", "Sort.Q"]]
+
+        gardenColors :: SBV Fish.Color -> SBool
+        gardenColors b = b .== literal Fish.Red .|| b .== literal Fish.Yellow .|| b .== literal Fish.Blue
