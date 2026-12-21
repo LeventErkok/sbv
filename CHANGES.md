@@ -108,6 +108,10 @@
     type's range. Previously, a two-bit unsigned index of zero could select
     the fifth list instead of the first.
 
+  * Prevent line breaks in labels, observations and objective names from
+    introducing SMT-LIB commands that could produce false proofs or wrong
+    optima. Model lookup still uses the original names.
+
   * `Data.SBV.List.null` now compares symbolic lists and strings directly
     with `nil`. Generated C uses the full list or string length for this
     check, even with a narrow `cgIntegerSize` or array-valued elements.

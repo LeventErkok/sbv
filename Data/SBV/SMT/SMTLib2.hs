@@ -16,9 +16,10 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions) where
+module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions, trailingComment) where
 
 import Control.Monad (mapAndUnzipM)
+import Data.Char  (isPrint)
 import Data.List  (intercalate, partition, nub, elemIndex)
 import Data.Maybe (listToMaybe, catMaybes, isJust)
 
@@ -570,6 +571,13 @@ declDefs info cfg tableMap scaled consts assignments = concatMap decl assignment
         decl (s, SBVApp (Label m) [e]) = defineFun cfg (s, cvtSV e) (Just $ T.pack m)
         decl (s, e)                    = defineFun cfg (s, M.findWithDefault (convert e) s scaled) Nothing
 
+-- A line break ends an SMT-LIB comment and can turn the rest of a label
+-- or name into commands. Keep the original name for model lookup.
+trailingComment :: Maybe Text -> Text
+trailingComment = maybe "" ((" ; " <>) . T.map printable)
+  where printable c | isPrint c = c
+                    | True      = ' '
+
 defineFun :: SMTConfig -> (SV, Text) -> Maybe Text -> [Text]
 defineFun cfg (s, def) mbComment
    | hasDefFun = ["(define-fun "  <> varT <> " " <> def <> ")" <> cmnt]
@@ -578,7 +586,7 @@ defineFun cfg (s, def) mbComment
                  ]
   where var  = showText s
         varT = var <> " " <> svFunType [] s
-        cmnt = maybe "" (" ; " <>) mbComment
+        cmnt = trailingComment mbComment
 
         hasDefFun = supportsDefineFun $ capabilities (solver cfg)
 
@@ -1200,7 +1208,7 @@ declareFun sv = declareName (showText sv)
 -- Restrict declared values to their SBV domains when necessary.
 declareName :: Text -> SBVType -> Maybe Text -> [Text]
 declareName s t mbCmnt = decl : nameRestrictions s t
-  where decl = "(declare-fun " <> s <> " " <> cvtType t <> ")" <> maybe "" (" ; " <>) mbCmnt
+  where decl = "(declare-fun " <> s <> " " <> cvtType t <> ")" <> trailingComment mbCmnt
 
 -- | The assertions that restrict a declared name to the values of its type, see 'kindRestrictions'.
 nameRestrictions :: Text -> SBVType -> [Text]

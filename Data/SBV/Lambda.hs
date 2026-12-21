@@ -451,8 +451,7 @@ toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgn
                                                                       ++ [mkLocalBind cur]
                                                                       ++ walk rest notReady
                           where (ready, notReady) = partition (\(need, _) -> need < getLLI nd) remaining
-                                mkLocalBind (b, Nothing) = mkLet b
-                                mkLocalBind (b, Just l)  = mkLet b <> " ; " <> T.pack l
+                                mkLocalBind (b, lbl) = mkLet b <> trailingComment (T.pack <$> lbl)
 
                getLLI :: NodeId -> (Int, Int)
                getLLI (NodeId (_, mbl, i)) = (fromMaybe 0 mbl, i)

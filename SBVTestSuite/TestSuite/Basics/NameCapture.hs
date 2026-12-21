@@ -24,10 +24,13 @@ module TestSuite.Basics.NameCapture(tests) where
 import Utils.SBVTestFramework
 
 import Prelude hiding (map)
+import Data.List (isInfixOf)
+import Data.SBV.Control (CheckSatResult(Sat), checkSat, query)
+import Data.SBV.Internals (SBVRunMode(LambdaGen), constraintStr, mkNewState)
 import Data.SBV.List (map)
 import qualified Data.SBV.List as L
 
-import Control.Exception (try, SomeException)
+import Control.Exception (evaluate, try, SomeException)
 
 -- | Run a proof, the gold file should show it being rejected.
 capture :: Provable a => TestName -> a -> TestTree
@@ -44,8 +47,9 @@ c = uninterpret
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.NameCapture"
-   [ -- Every integer equals the constant: The constant has the name of the quantified variable.
-     capture "nameCapture_quantifier"     $ quantifiedBool (\(Forall @"x" x) -> x .== c "l1_s0")
+   [ commentNames
+     -- Every integer equals the constant: The constant has the name of the quantified variable.
+   , capture "nameCapture_quantifier"     $ quantifiedBool (\(Forall @"x" x) -> x .== c "l1_s0")
 
      -- Same, the name coming with its own bars
    , capture "nameCapture_quantifierBars" $ quantifiedBool (\(Forall @"x" x) -> x .== c "|l1_s0|")
@@ -138,3 +142,68 @@ tests = testGroup "Basics.NameCapture"
         one, oneAlias :: SInteger -> SInteger
         one      = smtFunction "nameCaptureOne" (const 1)
         oneAlias = uninterpret "nameCaptureOne @(SBV Integer -> SBV Integer)"
+
+-- Text in a comment must not introduce another SMT command. Model lookup
+-- should still use the original observation and objective names.
+commentNames :: TestTree
+commentNames = testGroup "commentNames"
+  [ testCase "label" $
+      falsifiable $ \(x :: SInteger) -> label badName (x .== x + 1)
+  , testCase "label in smtFunction" $ falsifiable f
+  , testCase "label in quantifier" $
+      falsifiable $ quantifiedBool $ \(Forall (y :: SInteger)) -> label badName (y .== y + 1)
+  , testCase "label in list lambda" $
+      falsifiable $ \(xs :: SList Integer) -> L.all (\v -> label badName (v .== v + 1)) xs
+  , testCase "label in lambdaArray" $
+      falsifiable $ \(i :: SInteger) -> readArray (lambdaArray (\x -> label badName (x .== x + 1))) i
+  , testCase "observe" $
+      falsifiable $ \(x :: SInteger) -> observe badName x .== x + 1
+  , testCase "function name" $
+      rejectName $ prove (smtFunction badName (\(x :: SInteger) -> x .== 0))
+  , testCase "mutually recursive function name" $
+      let evenF, oddF :: SInteger -> SBool
+          evenF = smtFunction "evenF" $ \x -> ite (x .<= 0) sTrue  (oddF  (x-1))
+          oddF  = smtFunction badName $ \x -> ite (x .<= 0) sFalse (evenF (x-1))
+      in rejectName $ prove evenF
+  , testCase "axiom dependency name" $ rejectName $ do
+      st <- mkNewState defaultSMTCfg (LambdaGen (Just 0))
+      smt <- constraintStr st $ \(Forall y) -> y .== c "g\r(assert false)"
+      evaluate (length smt)
+  , testCase "observation lookup" $ do
+      r <- sat $ \(x :: SInteger) -> observe badName x .== 3
+      getModelValue badName r == Just (3 :: Integer) @? show r
+  , testCase "objective" $ do
+      let goal = "g\n(assert (= s0 100))"
+      LexicographicResult r <- optimize Lexicographic $ do
+        x <- sInteger "x"
+        constrain $ x .>= 3
+        minimize goal x
+      getModelValue "x" r == Just (3 :: Integer) @? show (SatResult r)
+      case getModelObjectiveValue goal r of
+        Just (RegularCV v) -> fromCV v == (3 :: Integer) @? show v
+        _                  -> assertFailure (show (SatResult r))
+  , testCase "incremental label" $ do
+      r <- runSMT $ do x <- sInteger "x"
+                       query $ do constrain $ label badName (x .== 3)
+                                  checkSat
+      r == Sat @? show r
+  , testCase "generated SMT" $ do
+      smt <- generateSMTBenchmarkSat $ \(x :: SInteger) -> label "a\rb\nc\r\nd\NULe" (x .== 3)
+      " ; a b c  d e" `isInfixOf` smt @? smt
+  ]
+  where badName = "L\n(assert false)"
+
+        rejectName :: IO a -> Assertion
+        rejectName = expectSBVError ["cannot be used", "control characters"]
+
+        falsifiable :: Provable a => a -> Assertion
+        falsifiable p = do r <- prove p
+                           case r of
+                             ThmResult Satisfiable{} -> pure ()
+                             _                       -> assertFailure (show r)
+
+        -- End f7 with true and move its actual result into a second definition.
+        f :: SInteger -> SBool
+        f = smtFunction "f7" $ \x -> label injected (x .== x + 1)
+        injected = "L\ntrue)))))\n(define-fun junk ((l1_s0 Int)) Bool (let ((l1_s1 1)) "
+                ++ "(let ((l1_s2 (+ l1_s0 l1_s1))) (let ((l1_s3 (= l1_s0 l1_s2))) (let ((l1_s4 l1_s3))"
