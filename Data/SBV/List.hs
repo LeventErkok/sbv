@@ -1430,10 +1430,11 @@ enumFromThenBounded conv x y lo hi = ite (x .== y)
                                          (infiniteWhen "[x, y ..]" (x .== y) (map conv (enumFromThen x x)))
                                          (map conv (enumFromThenToIntegerNZ x (ite (y .>= x) hi lo) (y - x)))
 
--- | 'EnumSymbolic instance for 'Float'. Note that the termination requirement as defined by the Haskell standard for floats state:
---      > For Float and Double, the semantics of the enumFrom family is given by the rules for Int above,
---      > except that the list terminates when the elements become greater than @e3 + i/2@ for positive increment @i@,
---      > or when they become less than @e3 + i/2@ for negative @i@.
+-- | The Haskell 2010 Report (§6.3.4) describes stopping once the value
+-- passes the limit adjusted by half the step. Follow the reference Prelude
+-- (chapter 9) and GHC, which use @takeWhile@ with @<=@ or @>=@ to continue.
+-- If either operand is NaN, these tests end the range. Testing for @>@
+-- or @<@ to stop would loop.
 instance {-# OVERLAPPING #-} EnumSymbolic Float where
    succ x = x + 1
    pred x = x - 1
@@ -1470,9 +1471,9 @@ enumFromThenToFloat x zIn delta = ite (delta .== 0)
         -- it is routed to the infinite-list branch above.
         up, down :: SFloat -> SFloat -> SFloat -> SFloat -> SList Float
         up   = sbvProductiveFunction "enum.Float.enumFromThenTo.up"
-             $ \k n d end -> let c = n + k * d in ite (c .> end) [] (c .: up   (k+1) n d end)
+             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
         down = sbvProductiveFunction "enum.Float.enumFromThenTo.down"
-             $ \k n d end -> let c = n + k * d in ite (c .< end) [] (c .: down (k+1) n d end)
+             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
 
 -- | 'EnumSymbolic instance for 'Double'
 instance {-# OVERLAPPING #-} EnumSymbolic Double where
@@ -1505,9 +1506,9 @@ enumFromThenToDouble x zIn delta = ite (delta .== 0)
         -- definition is well-formed corecursion. The d==0 case is routed to the branch above.
         up, down :: SDouble -> SDouble -> SDouble -> SDouble -> SList Double
         up   = sbvProductiveFunction "enum.Double.enumFromThenTo.up"
-             $ \k n d end -> let c = n + k * d in ite (c .> end) [] (c .: up   (k+1) n d end)
+             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
         down = sbvProductiveFunction "enum.Double.enumFromThenTo.down"
-             $ \k n d end -> let c = n + k * d in ite (c .< end) [] (c .: down (k+1) n d end)
+             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
 
 -- | 'EnumSymbolic instance for arbitrary floats
 instance {-# OVERLAPPING #-} ValidFloat eb sb => EnumSymbolic (FloatingPoint eb sb) where
@@ -1540,9 +1541,9 @@ enumFromThenToFloatingPoint x zIn delta = ite (delta .== 0)
         -- definition is well-formed corecursion. The d==0 case is routed to the branch above.
         up, down :: SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SList (FloatingPoint eb sb)
         up   = sbvProductiveFunction "enum.FloatingPoint.enumFromThenTo.up"
-             $ \k n d end -> let c = n + k * d in ite (c .> end) [] (c .: up   (k+1) n d end)
+             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
         down = sbvProductiveFunction "enum.FloatingPoint.enumFromThenTo.down"
-             $ \k n d end -> let c = n + k * d in ite (c .< end) [] (c .: down (k+1) n d end)
+             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
 
 -- | 'EnumSymbolic instance for arbitrary AlgReal. We don't have to use the multiplicative trick here
 -- since alg-reals are precise. But, following rational in Haskell, we do use the stopping point of @z + delta / 2@.

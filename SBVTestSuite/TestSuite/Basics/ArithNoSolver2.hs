@@ -24,6 +24,8 @@ module TestSuite.Basics.ArithNoSolver2(tests) where
 
 import Data.SBV.Internals
 import Utils.SBVTestFramework
+import Test.Tasty (localOption, mkTimeout)
+import Test.Tasty.HUnit (assertEqual)
 
 import Data.Maybe (isJust)
 
@@ -60,6 +62,7 @@ tests = testGroup "Arith.NoSolver2" $
         ++ genStrings
         ++ genLists
         ++ genEnums
+        ++ [floatEnumBounds]
 
 genIntTest :: Bool -> String -> (forall a. (Num a, Bits a) => (a -> Int -> a)) -> [TestTree]
 genIntTest overSized nm op = map mkTest $
@@ -449,6 +452,24 @@ genEnums =
         -- don't add min/max bounds here. causes too big lists.
         lcs :: [Char]
         lcs = map C.chr [5, 10, 30, 40, 41, 42, 43, 90, 100]
+
+-- An unordered comparison must end the enumeration. Bound each test in
+-- case a regression makes SBV try to construct an infinite concrete list.
+floatEnumBounds :: TestTree
+floatEnumBounds = localOption (mkTimeout 1000000) $ testGroup "enum_floatBounds"
+  [ cases "Float"  (nan :: Float)
+  , cases "Double" (nan :: Double)
+  , cases "FPHalf" (nan :: FPHalf)
+  ]
+ where cases :: (RealFloat a, Enum a, Show a, SymVal a, SL.EnumSymbolic a) => TestName -> a -> TestTree
+       cases nm n = testGroup nm $
+            [ testCase (show (x, z)) $
+                assertEqual "enumFromTo" (Just [x .. z]) (unliteral [sEnum|literal x .. literal z|])
+            | (x, z) <- [(n, 1), (1, n), (1, 3)] ]
+         ++ [ testCase (show (x, y, z)) $
+                assertEqual "enumFromThenTo" (Just [x, y .. z]) (unliteral [sEnum|literal x, literal y .. literal z|])
+            | (x, y, z) <- [(inf, inf, 0), (1, n, 5), (0, inf, inf), (5, 4, n), (5, 4, 1)] ]
+         where inf = infinity `asTypeOf` n
 
 -- Concrete test data
 xsUnsigned :: (Num a, Bounded a) => [a]

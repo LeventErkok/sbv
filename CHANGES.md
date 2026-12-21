@@ -140,6 +140,10 @@
   * Fix `toSFloat` on `SFloatingPoint` literals. It now rounds directly to
     single precision in the requested rounding mode, avoiding double rounding.
 
+  * Fix floating-point ranges such as `[sEnum| sNaN .. 1 |]` that could
+    loop or overflow the stack. As in Haskell, a NaN in the current value
+    or the adjusted bound ends the range.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.
