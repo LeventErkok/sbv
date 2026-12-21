@@ -16,12 +16,14 @@
 
 module TestSuite.Basics.Index(tests) where
 
+import qualified Data.SBV.Dynamic as D
+import Data.SBV.Internals (SBV(..))
 import Utils.SBVTestFramework
 
 tests :: TestTree
 tests =
   testGroup "Basics.Index" $
-    selectBounds : zipWith
+    selectBounds : selectWrap : zipWith
       mkTest
       [f x | f <- [test1, test2, test3], x <- [0..13]]
       [(0::Int)..]
@@ -50,6 +52,35 @@ selectBounds = testGroup "selectBounds"
 
         signed8 :: Int -> SInt8 -> SBool
         signed8 n i = select (table n) 255 i .== ite (i .< 0) 255 (sFromIntegral i)
+
+-- Lists use the default Mergeable.select. Unreachable entries must never
+-- replace an earlier choice or participate in a symbolic merge.
+selectWrap :: TestTree
+selectWrap = testGroup "selectWrap"
+  [ testCase "concrete unsigned" $
+      assert $ map unliteral (select rows [0] (0 :: SWord 2)) == [Just 1]
+  , testCase "concrete signed" $
+      assert $ map unliteral (select rows [0] (0 :: SInt 2)) == [Just 1]
+  , testCase "symbolic unsigned" $
+      assertIsThm $ \(i :: SWord 2) -> select rows [0] i .== [1 + sFromIntegral i]
+  , testCase "symbolic signed" $
+      assertIsThm $ \(i :: SInt 2) -> select rows [0] i .== [ite (i .< 0) 0 (1 + sFromIntegral i)]
+  , testCase "unreachable row has a different size" $
+      assertIsThm $ \(i :: SInt 2) -> select (take 2 rows ++ [[]]) [0] i .== select (take 2 rows) [0] i
+  , testCase "short table" $
+      assertIsThm $ \(i :: SWord 2) -> select (take 3 rows) [0] i .== [ite (i .== 3) 0 (1 + sFromIntegral i)]
+  , testCase "unbounded index" $
+      assertIsThm $ \(i :: SInteger) -> select rows [0] i .== [ite (i .< 0 .|| i .>= 5) 0 (1 + i)]
+  , testCase "typed and dynamic tables" $
+      assertIsThm $ \(i :: SInt 2) ->
+        let xs       = concat rows
+            typed    = select xs 0 i
+            dynamic  = SBV (D.svSelect (map unSBV xs) (unSBV (0 :: SInteger)) (unSBV i))
+            expected = ite (i .< 0) 0 (1 + sFromIntegral i)
+        in typed .== expected .&& dynamic .== expected
+  ]
+  where rows :: [[SInteger]]
+        rows = [[1], [2], [3], [4], [5]]
 
 mkTest :: IO Bool -> Int -> TestTree
 mkTest tst i =

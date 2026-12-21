@@ -93,7 +93,7 @@ import qualified Data.Array as DA (listArray)
 import Data.Bits   (Bits(..))
 import Data.Int    (Int8, Int16, Int32, Int64)
 import Data.Kind   (Type, Constraint)
-import Data.List   (stripPrefix, intersect, nub, genericLength, genericIndex, genericTake, unzip4, unzip5, unzip6, unzip7
+import Data.List   (stripPrefix, intersect, nub, genericLength, genericIndex, unzip4, unzip5, unzip6, unzip7
                    , intercalate, dropWhileEnd, isPrefixOf, partition, nubBy
 #if !MIN_VERSION_base(4,20,0)
                    , foldl'
@@ -3818,13 +3818,15 @@ class Mergeable a where
    -- symbolic as well. So, the binary search only pays off only if the indexed
    -- list is really humongous, which is not very common in general. (Also,
    -- for the case when the list is bit-vectors, we use SMT tables anyhow.)
-   select xs err ind
+   select xsOrig err ind
     | isReal   ind = bad "real"
     | isFloat  ind = bad "float"
     | isDouble ind = bad "double"
     | hasSign  ind = ite (ind .< 0) err (walk xs ind err)
     | True         =                     walk xs ind err
     where bad w = error $ "SBV.select: unsupported " ++ w ++ " valued select/index expression"
+          xs | isBounded ind = selectPrefix (kindOf ind) xsOrig
+             | True          = xsOrig
           walk []     _ acc = acc
           walk (e:es) i acc = walk es (i-1) (ite (i .== 0) e acc)
 
@@ -3893,13 +3895,7 @@ instance SymVal a => Mergeable (SBV a) where
     select xsOrig err ind = xs `seq` SBV (SVal kElt (Right (cache r)))
       where kInd = kindOf ind
             kElt = kindOf err
-            -- Based on the index size, we need to limit the elements. For instance if the index is 8 bits, but there
-            -- are 257 elements, that last element will never be used and we can chop it of..
-            xs   = case kindOf ind of
-                     KBounded False i -> genericTake ((2::Integer) ^ (fromIntegral i     :: Integer)) xsOrig
-                     KBounded True  i -> genericTake ((2::Integer) ^ (fromIntegral (i-1) :: Integer)) xsOrig
-                     KUnbounded       -> xsOrig
-                     _                -> error $ "SBV.select: unsupported " ++ show (kindOf ind) ++ " valued select/index expression"
+            xs   = selectPrefix kInd xsOrig
             r st  = do sws <- mapM (sbvToSV st) xs
                        swe <- sbvToSV st err
                        if all (== swe) sws  -- off-chance that all elts are the same. Note that this also correctly covers the case when list is empty.

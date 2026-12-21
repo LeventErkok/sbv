@@ -104,6 +104,10 @@
     When a table covered all nonnegative indices (for example, 128 entries
     for `SInt8`), SBV returned the default even for valid indices.
 
+  * The default `Mergeable.select` now ignores choices beyond the index
+    type's range. Previously, a two-bit unsigned index of zero could select
+    the fifth list instead of the first.
+
   * `Data.SBV.List.null` now compares symbolic lists and strings directly
     with `nil`. Generated C uses the full list or string length for this
     check, even with a narrow `cgIntegerSize` or array-valued elements.

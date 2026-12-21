@@ -35,7 +35,7 @@ module Data.SBV.Core.Operations
   , svShl, svShr, svRol, svRor
   , svExtract, svJoin, svZeroExtend, svSignExtend
   , svIte, svLazyIte, svSymbolicMerge
-  , svSelect
+  , svSelect, selectPrefix
   , svSign, svUnsign, svSetBit, svWordFromBE, svWordFromLE
   , svExp, svFromIntegral
   , svFPNaN, svFPInf, svFPZero
@@ -1046,6 +1046,14 @@ svSymbolicMerge k force t a b
                                () | swb == falseSV                  -> newExpr st k (SBVApp And [swt, swa])           -- if t then a      else false ==> t AND a
                                ()                                   -> newExpr st k (SBVApp Ite [swt, swa, swb])
 
+-- | Keep only choices reachable by a nonnegative index. In particular,
+-- walking past this prefix can wrap a bounded index back to zero.
+selectPrefix :: Kind -> [a] -> [a]
+selectPrefix (KBounded False n) = genericTake ((2::Integer) ^ n)
+selectPrefix (KBounded True  n) = genericTake ((2::Integer) ^ (n-1))
+selectPrefix KUnbounded         = id
+selectPrefix k                  = error $ "SBV.select: unsupported " ++ show k ++ " valued select/index expression"
+
 -- | Total indexing operation. @svSelect xs default index@ is
 -- intuitively the same as @xs !! index@, except it evaluates to
 -- @default@ if @index@ overflows. Translates to SMT-Lib tables.
@@ -1061,14 +1069,7 @@ svSelect xsOrig err ind = xs `seq` SVal kElt (Right (cache r))
   where
     kInd = kindOf ind
     kElt = kindOf err
-    -- Based on the index size, we need to limit the elements. For
-    -- instance if the index is 8 bits, but there are 257 elements,
-    -- that last element will never be used and we can chop it off.
-    xs = case kInd of
-           KBounded False i -> genericTake ((2::Integer) ^ i) xsOrig
-           KBounded True  i -> genericTake ((2::Integer) ^ (i-1)) xsOrig
-           KUnbounded       -> xsOrig
-           _                -> error $ "SBV.select: unsupported " ++ show kInd ++ " valued select/index expression"
+    xs   = selectPrefix kInd xsOrig
     r st = do sws <- mapM (svToSV st) xs
               swe <- svToSV st err
               if all (== swe) sws  -- off-chance that all elts are the same
