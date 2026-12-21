@@ -20,6 +20,9 @@
         measures, contracts and helpers. Replace self-referential measures with
         contracts (see `TP/Reverse.hs`). Every recursive call must decrease the
         measure at each use. SBV rejects recursion inside `lambdaArray` or quantifiers.
+        To infer structural recursion on an ADT, SBV now checks that every
+        field access on the way to a recursive argument matches its constructor
+        on every path to the call. Use `sCase` to make these guards explicit.
 
       - `MeasureHelper` is now abstract. Use `measureLemma` or `measureLemmaWith`
         from `Data.SBV.TP` to supply a proof for a termination check.

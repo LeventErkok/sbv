@@ -23,6 +23,7 @@ import Control.Monad (void)
 
 import Data.SBV
 import Data.SBV.Control
+import qualified Data.SBV.TP as TP
 import Utils.SBVTestFramework
 
 import Documentation.SBV.Examples.ADT.Expr
@@ -38,7 +39,8 @@ mkSymbolic [''A]
 tests :: TestTree
 tests =
   testGroup "ADT" [
-      goldenCapturedIO "adt_expr00c" $ evalCheck  (eval e00,  3)
+      structuralRecursion
+    , goldenCapturedIO "adt_expr00c" $ evalCheck  (eval e00,  3)
     , goldenCapturedIO "adt_expr00"  $ evalCheckS eval (e00,  3)
 
     , goldenCapturedIO "adt_expr01c" $ evalCheck  (eval e01,  7)
@@ -243,6 +245,73 @@ tests =
           e03 = sLet a e02 (sVar a + e01)        -- 28
           e04 = e03 + sLet a e03 (sVar a + e01)  -- 28 + 28 + 7 = 63
           e05 = sLet b e04 (sVar b * sVar b)     -- 63 * 63 = 3969
+
+-- | Only a C has a first child. On an A or B, getC_1 may even return its input.
+structuralRecursion :: TestTree
+structuralRecursion = testGroup "tpSound_structuralRecursion"
+  [ testCase "selector can return its input" $ do
+      r <- runSMTWith cvc5 $ do a :: SA <- free_
+                                constrain $ getC_1 a .== a
+                                query checkSat
+      r == Sat @? show r
+  , testCase "unguarded" $
+      reject $ proveWith cvc5 $ \a x -> bad a .== x .=> getC_1 a ./= a
+  , testCase "unguarded in TP" $
+      let v = bad (uninterpret "input")
+      in reject $ TP.runTPWith (TP.tpQuiet True z3) $ TP.lemma "bogus" (v .>= 0 .|| v .< 0) []
+  , testCase "one alternative excluded" $ rejectCall partial
+  , testCase "missing guard on the child" $ rejectCall inner
+  , testCase "missing guard on the root" $ rejectCall outer
+  , testCase "shared call on a second path" $ rejectCall shared
+  , testCase "shared call in a table" $ rejectCall inTable
+  , testCase "shared call as a table default" $ rejectCall asDefault
+  , testCase "shared call as a table index" $ rejectCall asIndex
+  , testCase "shared call determines rounding mode" $ rejectCall rounds
+  , testCase "guarded chain" $
+      assertIsThm $ \a -> a .== sC (sC (sA 0) (sB 1)) (sB 2) .=> guarded a .== 1
+  , testCase "both alternatives excluded" $
+      assertIsThm $ \a -> a .== sC (sA 0) (sB 1) .=> byExclusion a .== 1
+  , testCase "exhaustive final branch" $
+      assertIsThm $ \a -> a .== sC (sA 0) (sB 1) .=> t a .== sC (sA 1) (sB 3)
+  , testCase "another parameter decreases" $
+      assertIsThm $ \a -> counted a 2 .== 2
+  ]
+  where reject :: IO a -> Assertion
+        reject = expectSBVError ["Cannot determine a termination measure", "sbv.dt.size.A"]
+
+        rejectCall :: (SA -> SInteger) -> Assertion
+        rejectCall fun = reject $ runSMT $ do
+          a <- free_
+          constrain $ fun a .== 0
+          query $ pure ()
+
+        bad, partial, inner, outer, shared, guarded :: SA -> SInteger
+        bad     = smtFunction "bad"     $ \a -> 1 + bad (getC_1 a)
+        partial = smtFunction "partial" $ \a -> ite (isA a) 0 (1 + partial (getC_1 a))
+        inner   = smtFunction "inner"   $ \a -> ite (isC a) (1 + inner (getC_1 (getC_1 a))) 0
+        outer   = smtFunction "outer"   $ \a -> ite (isC (getC_1 a)) (1 + outer (getC_1 (getC_1 a))) 0
+        shared  = smtFunction "shared"  $ \a -> let r = shared (getC_1 a) in ite (isC a) (r + 1) (r + 2)
+        guarded = smtFunction "guarded" $ \a -> ite (isC a .&& isC (getC_1 a)) (1 + guarded (getC_1 (getC_1 a))) 0
+
+        -- These uses are stored in the operator or the table, outside the ordinary argument list.
+        inTable, asDefault, asIndex, rounds :: SA -> SInteger
+        inTable   = smtFunction "inTable"   $ \a ->
+                      let r = inTable (getC_1 a) in ite (isC a) r (select [1 + r] 0 (getA_1 a))
+        asDefault = smtFunction "asDefault" $ \a ->
+                      let r = asDefault (getC_1 a) in ite (isC a) r (select [0] (1 + r) (getA_1 a))
+        asIndex   = smtFunction "asIndex"   $ \a ->
+                      let r = asIndex (getC_1 a) in ite (isC a) r (select [1] 0 r)
+        -- On A 16777217, rounding to nearest gives 16777216, rounding up gives 16777218.
+        rounds    = smtFunction "rounds"    $ \a ->
+                      let r  = rounds (getC_1 a)
+                          rm = ite (r .== 0) sRNE sRTP
+                      in ite (isC a) r (ite (toSFloat rm (getA_1 a) .== 16777216) 1 0)
+
+        byExclusion :: SA -> SInteger
+        byExclusion = smtFunction "byExclusion" $ \a -> ite (isA a .|| isB a) 0 (1 + byExclusion (getC_1 a))
+
+        counted :: SA -> SInteger -> SInteger
+        counted = smtFunction "counted" $ \a n -> ite (n .<= 0) 0 (1 + counted (getC_1 a) (n-1))
 
 evalCheck :: SymVal a => (SBV a, SBV a) -> FilePath -> IO ()
 evalCheck (sv, v) rf = runSMTWith z3{verbose=True, redirectVerbose = Just rf} $ do

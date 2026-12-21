@@ -119,7 +119,6 @@ import qualified Test.QuickCheck.Monadic as QC (monadicIO, run, assert, pre, mon
 
 import qualified Data.Foldable as F (toList, for_)
 import qualified Data.Map.Strict as Map
-import qualified Data.Sequence as Seq
 import qualified Data.Text as T
 
 import Data.SBV.Core.Concrete (checkedChar, checkedString, canonicalSetElements)
@@ -1585,7 +1584,7 @@ data MeasureCheckResult = MeasureOK                         -- ^ Measure is vali
 -- The @axioms@ list contains additional properties to assert in the verification session
 -- (used for user-provided measures that depend on inductively-proven helper properties).
 checkMeasure :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBool] -> IO MeasureCheckResult
-checkMeasure cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) axioms = do
+checkMeasure cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liConsts} (MeasureEval applyM) axioms = do
    let -- Use a separate transcript for the measure check, so it doesn't clobber the main one
        addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
        cfgChk         = verifyingTermination [funcNm] cfgIn
@@ -1597,7 +1596,7 @@ checkMeasure cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignments, liParams,
    if null recCalls
      then pure MeasureOK
      else do
-       let reachConds = computeReachingConditions liAssignments liOutput
+       let reachConds = computeReachingConditions info
            paramSVs   = map snd liParams
 
            -- Set up the proving environment: create fresh symbolic parameters,
@@ -1808,7 +1807,7 @@ measureFailureReasons _ = []
 -- and assumes the inductive hypothesis (contract on recursive call results) to handle
 -- nested recursion where a call's argument depends on another call's result.
 checkMeasureWithContract :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO MeasureCheckResult
-checkMeasureWithContract cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
+checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
    let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
        cfgChk         = verifyingTermination [funcNm] cfgIn
        cfgNonNeg      = cfgChk{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
@@ -1919,7 +1918,7 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg LambdaInfo{liAssignment
 
               -- Proof obligations:
               -- 1. Measure strictly decreases at each reachable recursive call site
-              let reachConds = computeReachingConditions liAssignments liOutput
+              let reachConds = computeReachingConditions info
                   singleCall = length recCalls == 1
                   mkDecreaseObligation (i, (rcSV, callArgSVs)) = do
                     let mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
@@ -2192,33 +2191,54 @@ adtNameOf :: Kind -> String
 adtNameOf (KADT n _ _) = n
 adtNameOf _            = ""
 
--- | Check if a function is structurally recursive on a given parameter.
--- Returns 'True' if every recursive call passes a strict sub-term of the
--- formal parameter (obtained via one or more 'ADTAccessor' operations) as
--- the argument at that parameter position. Structural recursion on an ADT
--- guarantees termination by the well-foundedness of the datatype, so the
--- measure check can be skipped.
-isStructurallyDecreasing :: String -> LambdaInfo -> Int -> Bool
-isStructurallyDecreasing funcNm LambdaInfo{liAssignments, liParams} paramIdx =
-    not (null recCalls) && all checkCall recCalls
+-- | How to check an automatically inferred ADT size measure.
+data StructuralDecrease = GuardedSubterms | UnguardedAccessor | CheckWithSolver
+                        deriving Eq
+
+-- | A chain of accessors selects a strict subterm only when each accessor
+-- sees its own constructor on every path to the recursive call. Otherwise
+-- it can return anything, including the original argument.
+structuralDecrease :: String -> LambdaInfo -> Int -> StructuralDecrease
+structuralDecrease funcNm info@LambdaInfo{liAssignments, liParams} paramIdx
+  | UnguardedAccessor `elem` calls             = UnguardedAccessor
+  | null calls || CheckWithSolver `elem` calls = CheckWithSolver
+  | True                                       = GuardedSubterms
   where
-    barFuncNm = barify funcNm
     paramSV   = snd (liParams !! paramIdx)
     asgns     = F.toList liAssignments
     defMap    = Map.fromList asgns
+    reach     = computeReachingConditions info
+    calls     = [checkCall sv args | (sv, SBVApp (Uninterpreted nm) args) <- asgns, nm == T.pack (barify funcNm)]
 
-    recCalls = [args | (_, SBVApp (Uninterpreted nm) args) <- asgns, nm == T.pack barFuncNm]
+    checkCall sv args
+      | paramIdx < length args, Just fields <- accessors (args !! paramIdx)
+      = let guarded path = let tests = concatMap facts path in all (matches tests) fields
+        in if all guarded (Map.findWithDefault [[]] sv reach) then GuardedSubterms else UnguardedAccessor
+      | True
+      = CheckWithSolver
 
-    checkCall callArgs
-      | paramIdx < length callArgs = isProperSubTerm (callArgs !! paramIdx)
-      | True                       = False
+    accessors sv = case Map.lookup sv defMap of
+      Just (SBVApp (ADTOp (ADTAccessor field _)) [parent])
+        | parent == paramSV -> Just [(parent, field)]
+        | True              -> ((parent, field) :) <$> accessors parent
+      _ -> Nothing
 
-    -- An SV is a proper sub-term of the parameter if it is obtained by applying
-    -- one or more ADTAccessor operations to the parameter.
-    isProperSubTerm sv = case Map.lookup sv defMap of
-       Just (SBVApp (ADTOp (ADTAccessor _ _)) [parent]) ->
-            parent == paramSV || isProperSubTerm parent
-       _ -> False
+    -- Only split a Boolean guard when both operands are known.
+    facts (sv, pol) = case Map.lookup sv defMap of
+      Just (SBVApp (ADTOp (ADTTester nm _)) [arg]) -> [(arg, nm, pol)]
+      Just (SBVApp Not [arg])                      -> facts (arg, not pol)
+      Just (SBVApp And args) | pol                 -> concatMap (\a -> facts (a, True)) args
+      Just (SBVApp Or  args) | not pol             -> concatMap (\a -> facts (a, False)) args
+      _                                            -> []
+
+    -- The last branch of an exhaustive case may only exclude the other constructors.
+    matches tests (parent, field) = case kindOf parent of
+      KADT _ _ cs -> or [ known c True || all (\(d, _) -> d == c || known d False) cs
+                        | (c, ks) <- cs, i <- [1 .. length ks]
+                        , field == T.pack ("get" ++ c ++ "_" ++ show i)
+                        ]
+      _ -> False
+      where known c pol = (parent, T.pack ("is-" ++ c), pol) `elem` tests
 
 -- | Try to auto-guess a termination measure for a recursive function. Generates candidates
 -- based on parameter kinds and tries each one. Returns the first measure that passes both
@@ -2235,25 +2255,26 @@ autoGuess cfg funcNm info = do
   where
     candidates = guessMeasures (liParams info)
     go []                    = pure Nothing
-    go ((desc, m, mbIdx):ms) = do let skipNonNeg = "sbv.dt.size." `isPrefixOf` desc
-                                  debug cfg ["[MEASURE] " <> T.pack funcNm <> ": trying " <> T.pack desc]
-                                  -- For ADT size measures, try syntactic sub-term check first.
-                                  -- This avoids calling the solver, which can hang on recursive
-                                  -- define-fun-rec definitions.
-                                  result <- case mbIdx of
-                                              Just idx | isStructurallyDecreasing funcNm info idx -> do
-                                                 debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> T.pack desc <> " -> OK (structural recursion)"]
-                                                 pure MeasureOK
-                                              _ -> checkMeasure cfg False funcNm skipNonNeg info m []
-                                  case result of
-                                    MeasureOK              -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> T.pack desc <> " -> OK"]
-                                                                 pure (Just m)
-                                    MeasureNotNonNeg r     -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> T.pack desc <> " failed non-negativity: " <> showText r]
-                                                                 debug cfg ["[MEASURE] " <> T.pack funcNm <> ": trying next candidate.."]
-                                                                 go ms
-                                    MeasureNotDecreasing r -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> T.pack desc <> " failed strict decrease: " <> showText r]
-                                                                 debug cfg ["[MEASURE] " <> T.pack funcNm <> ": trying next candidate.."]
-                                                                 go ms
+    go ((desc, m, mbIdx):ms) = do
+      let logMeasure msg = debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> msg]
+          success        = do logMeasure (T.pack desc <> " -> OK")
+                              pure (Just m)
+          next why       = do logMeasure (T.pack desc <> " failed " <> why)
+                              logMeasure "trying next candidate.."
+                              go ms
+      logMeasure ("trying " <> T.pack desc)
+      -- Unfolding a recursive size function on an unchecked selector can
+      -- diverge. Try another measure if we cannot justify the projection.
+      case maybe CheckWithSolver (structuralDecrease funcNm info) mbIdx of
+        GuardedSubterms   -> do logMeasure (T.pack desc <> " -> OK (structural recursion)")
+                                success
+        UnguardedAccessor -> next "structural recursion: unguarded accessor"
+        CheckWithSolver   -> do let skipNonNeg = "sbv.dt.size." `isPrefixOf` desc
+                                result <- checkMeasure cfg False funcNm skipNonNeg info m []
+                                case result of
+                                  MeasureOK              -> success
+                                  MeasureNotNonNeg r     -> next ("non-negativity: " <> showText r)
+                                  MeasureNotDecreasing r -> next ("strict decrease: " <> showText r)
 
 -- | Auto-guess a termination measure, or fail with a helpful error message.
 autoGuessOrFail :: SMTConfig -> String -> LambdaInfo -> IO ()
@@ -2487,8 +2508,8 @@ checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
     -- Set of barified names of all group members
     groupBarNames = Set.fromList [barify nm | (nm, _) <- members]
 
-    go [] = pure True
-    go ((funcNm, LambdaInfo{liAssignments, liParams, liOutput, liConsts}):rest) = do
+    go []                                                                  = pure True
+    go ((funcNm, info@LambdaInfo{liAssignments, liParams, liConsts}):rest) = do
        -- Find all calls to any member of the mutual group
        let allGroupCalls = [(sv, args)
                            | (sv, SBVApp (Uninterpreted calleeNm) args) <- F.toList liAssignments
@@ -2503,7 +2524,7 @@ checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
                cfgDecrease    = cfgChk{transcript = addSuffix "mutual_decrease" <$> transcript cfgIn}
                cfgNonNeg      = cfgChk{transcript = addSuffix "mutual_nonNeg"   <$> transcript cfgIn}
                paramSVs       = map snd liParams
-               reachConds     = computeReachingConditions liAssignments liOutput
+               reachConds     = computeReachingConditions info
 
                mkProveEnv = do
                   st <- symbolicEnv
@@ -2640,21 +2661,28 @@ mapOpSVs _ op                                 = op
 -- It is essential for soundness that we account for all the uses: Termination checks
 -- require the measure to decrease at a recursive call whenever the call is reached. If we
 -- only looked at one of the uses, a call that is fine there but not elsewhere would go unnoticed.
-computeReachingConditions :: Seq.Seq (SV, SBVExpr) -> SV -> Map.Map SV [[(SV, Bool)]]
-computeReachingConditions asgns outSV = go initMap (reverse $ F.toList asgns)
+computeReachingConditions :: LambdaInfo -> Map.Map SV [[(SV, Bool)]]
+computeReachingConditions LambdaInfo{liAssignments, liOutput, liTables} = go initMap (reverse $ F.toList liAssignments)
   where
     -- The output's reaching condition is True (empty conjunction)
-    initMap = Map.singleton outSV [[]]
+    initMap = Map.singleton liOutput [[]]
+
+    -- Some operands live in the operator itself. Conservatively consider
+    -- every table entry and the default reachable whenever the lookup is.
+    tables = Map.fromList liTables
+    operands (LkUp (i, ki, ke, _) idx def) _  = idx : def : (tables Map.! (i, ki, ke))
+    operands (IEEEFP (FP_Cast _ _ rm)) args   = rm : args
+    operands _                         args   = args
 
     -- We go from the output towards the inputs. Since the assignments are in dependency order, by the time
     -- we get to an SV we have seen all its uses, hence its reaching conditions are complete.
-    go condMap [] = condMap
+    go condMap []                            = condMap
     go condMap ((sv, SBVApp op args) : rest) =
       case Map.lookup sv condMap of
         Nothing  -> go condMap rest  -- This SV doesn't contribute to the output
         Just rcs ->
           let under lit = map (lit :) rcs
-              condMap' = case (op, args) of
+              condMap'  = case (op, args) of
                 -- The test is needed whenever the ite is, each branch only if the test goes its way
                 (Ite, [c, t, e]) -> addReach e (under (c, False))
                                   $ addReach t (under (c, True))
@@ -2665,7 +2693,7 @@ computeReachingConditions asgns outSV = go initMap (reverse $ F.toList asgns)
                 -- For OR: each arg is only relevant when the other is False
                 (Or, [a, b])     -> addReach b (under (a, False))
                                   $ addReach a (under (b, False)) condMap
-                _                -> foldl' (\m a -> addReach a rcs m) condMap args
+                _                -> foldl' (\m a -> addReach a rcs m) condMap (operands op args)
           in go condMap' rest
 
     -- Add reaching conditions to an SV, keeping what we already have.
@@ -2678,7 +2706,7 @@ computeReachingConditions asgns outSV = go initMap (reverse $ F.toList asgns)
       | any null uniq      = [[]]
       | length uniq > 64   = [foldr1 intersect uniq]
       | True               = uniq
-      where uniq = nub [alt | alt <- map nub alts, not (contradictory alt)]
+      where uniq              = nub [alt | alt <- map nub alts, not (contradictory alt)]
             contradictory alt = any (\(c, pol) -> (c, not pol) `elem` alt) alt
 
 -- | Turn the reaching conditions of an SV to a boolean, in a session where the SVs are mapped as given.
@@ -4359,7 +4387,7 @@ class SMTDefinable a where
                             Productive -> do
                               -- Productivity is not something we can vouch for: Note the function down, along with
                               -- the functions it calls regardless of its input. See 'uncheckedFunctions'.
-                              let reach      = computeReachingConditions (liAssignments info) (liOutput info)
+                              let reach       = computeReachingConditions info
                                   uncondCalls = [T.unpack n | (sv, SBVApp (Uninterpreted n) _) <- F.toList (liAssignments info)
                                                             , Just alts <- [sv `Map.lookup` reach]
                                                             , any null alts
@@ -4380,6 +4408,10 @@ class SMTDefinable a where
 -- | Define an SMT function. If the function is recursive, SBV will automatically try to
 -- prove termination by guessing a measure based on argument types. If the guess fails,
 -- use 'smtFunctionWithMeasure' to provide an explicit measure.
+--
+-- For structural recursion on an ADT, use 'Data.SBV.sCase' or constructor tests to
+-- guard each field access leading to the recursive argument. On the wrong
+-- constructor an accessor can return the original argument.
 --
 -- Recursive calls must be made in the body of the function itself, possibly through other functions
 -- or the higher-order list functions. A recursive call from inside a 'lambdaArray' or a quantified
