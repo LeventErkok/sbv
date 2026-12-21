@@ -153,6 +153,10 @@
     uninterpreted sorts. Three unconstrained variables of the same sort
     now give all five possible equality patterns.
 
+  * `allSat` now uses reserved internal names when blocking uninterpreted
+    function models. This fixes solver errors for quoted names such as
+    `f'` and collisions with user-defined names such as `f_model1`.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.

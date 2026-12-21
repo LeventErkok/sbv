@@ -94,7 +94,7 @@ import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqua
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
 import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions)
-import Data.SBV.SMT.SMTLibNames (sbvName)
+import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, addAnnotations, alignPlain, debug
                             , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
                             )
@@ -1827,6 +1827,10 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                            interpretedEqs :: [SVal]
                                            interpretedEqs = [modelConstraint True sv cv | (sv, cv) <- interpreteds]
 
+                                           -- User names may already be quoted. Give each model and function
+                                           -- its own internal names, keeping the user's name only for calls.
+                                           modelName = sbvHiddenName ("allSat." ++ show cnt)
+
                                            -- For each uninterpreted function, create a disqualifying equation
                                            -- We do this rather brute-force, since we need to create a new function
                                            -- and do an existential assertion.
@@ -1837,10 +1841,11 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                   []  -> Nothing
                                                                   xs  -> Just xs
 
-                                                     (rejects, defs) = unzip [mkNotEq ui | ui@(nm, _) <- uiFunVals, nm `elem` uiFunsToReject]
+                                                     tracked         = [ui | ui@(nm, _) <- uiFunVals, nm `elem` uiFunsToReject]
+                                                     (rejects, defs) = unzip $ zipWith mkNotEq [(0::Int)..] tracked
 
                                                      -- Otherwise, we have things to refute, go for it if we have a good interpretation for it
-                                                     mkNotEq (nm, (_, typ, Left def)) =
+                                                     mkNotEq _ (nm, (_, typ, Left def)) =
                                                         error $ unlines [
                                                             ""
                                                           , "*** allSat: Unsupported: Building a rejecting instance for:"
@@ -1862,21 +1867,18 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                           , "***"
                                                           , "*** NB. If this is a use case you'd like SBV to support, please get in touch!"
                                                           ]
-                                                     mkNotEq (nm, (_, SBVType ts, Right vs)) = (reject, def ++ dif)
-                                                       where nm' = T.pack nm <> "_model" <> showText cnt
-
-                                                             reject = nm' <> "_reject"
+                                                     mkNotEq idx (nm, (_, SBVType ts, Right vs)) = (reject, def ++ dif)
+                                                       where nm'    = T.pack modelName <> ".fun." <> showText idx
+                                                             reject = nm' <> ".reject"
 
                                                              -- convert a constant
                                                              scv = cvToSMTLib
 
                                                              (ats, rt) = (init ts, last ts)
 
-                                                             args = T.unwords ["(x!" <> showText i <> " " <> smtType t <> ")" | (t, i) <- zip ats [(0::Int)..]]
-                                                             res  = smtType rt
-
-                                                             params = ["x!" <> showText i | (_, i) <- zip ats [(0::Int)..]]
-
+                                                             args    = T.unwords ["(" <> p <> " " <> smtType t <> ")" | (p, t) <- zip params ats]
+                                                             res     = smtType rt
+                                                             params  = [T.pack (sbvHiddenName "allSat.arg.") <> showText i | i <- [0 .. length ats - 1]]
                                                              uparams = T.unwords params
 
                                                              chain (vals, fallThru) = walk vals
@@ -1890,11 +1892,9 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                    :  chain vs
                                                                    ++ [")"]
 
-                                                             pad = T.replicate (1 + T.length nm' - length nm) " "
-
                                                              dif = [ "(define-fun " <>  reject <> " () Bool"
                                                                    , "   (exists (" <> args <> ")"
-                                                                   , "           (distinct (" <> T.pack nm  <> pad <> uparams <> ")"
+                                                                   , "           (distinct (" <> T.pack nm <> " " <> uparams <> ")"
                                                                    , "                     (" <> nm' <> " " <> uparams <> "))))"
                                                                    ]
 
@@ -1918,7 +1918,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                        -- Send function disequalities, if any:
                                        if not needMoreIterations
                                           then go (cnt+1) resultsSoFar
-                                          else do let uiFunRejector   = "uiFunRejector_model_" ++ show cnt
+                                          else do let uiFunRejector   = modelName ++ ".reject"
                                                       header          = "define-fun " ++ uiFunRejector ++ " () Bool "
 
                                                       defineRejector []     = pure ()

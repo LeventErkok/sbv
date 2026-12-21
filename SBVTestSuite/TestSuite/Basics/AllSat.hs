@@ -79,10 +79,33 @@ sortPartitions = testGroup "sortPartitions"
           not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
           assertEqual "equality patterns" (sort expected) (sort actual)
 
+-- Each unary Boolean function is fixed at False and free at True, so
+-- there must be two choices per function, irrespective of its name.
+functionNames :: TestTree
+functionNames = testGroup "allSatFunctionNames"
+  [ testCase "apostrophe"          $ check ["f'"] []
+  , testCase "long quoted name"    $ check ["a function name with spaces longer than the generated identifier"] []
+  , testCase "model function"      $ check ["f", "f_model1"] []
+  , testCase "function rejector"   $ check ["f"] ["f_model1_reject"]
+  , testCase "combined rejector"   $ check ["f"] ["uiFunRejector_model_1"]
+  , testCase "quantified argument" $ check ["x!0"] []
+  ]
+  where check :: [String] -> [String] -> IO ()
+        check names constants = do
+          let expected = 2 ^ length names
+              problem :: ConstraintSet
+              problem = do setLogic Logic_ALL
+                           mapM_ (\n -> constrain $ (uninterpret n :: SBool -> SBool) sFalse) names
+                           mapM_ (\n -> constrain (sym n :: SBool)) constants
+          r <- allSatWith z3{allSatMaxModelCount = Just (expected + 1)} problem
+          not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
+          assertEqual "function interpretations" expected (length (allSatResults r))
+
 tests :: TestTree
 tests =
   testGroup "Basics.AllSat"
     [ sortPartitions
+    , functionNames
     , testCase "unknown before the first solution" $ do
         -- Exercise both enumeration algorithms without relying on a timeout.
         let cfg = z3{solverSetOptions = [], satCmd = "(echo \"unknown\")"}
