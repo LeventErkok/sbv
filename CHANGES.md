@@ -8,7 +8,8 @@
 
       - In **TP**, give distinct functions distinct names within `runTP`. `recall`
         now checks types. Dry-run proofs and induction hypotheses cannot escape
-        their scope. Proofs using axioms are marked `[Modulo: Axioms ...]` and
+        their scope, even when instantiated with `at`.
+        Proofs using axioms are marked `[Modulo: Axioms ...]` and
         `rootOfTrust` lists the axioms. Induction now checks the base case
         independently of the assumptions introduced for the inductive step.
 

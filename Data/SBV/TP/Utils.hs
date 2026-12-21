@@ -23,7 +23,7 @@
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.TP.Utils (
-         TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), ProofObj(..), assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
+         TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), ProofObj(..), getObjProof, assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
        , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, rejectDryRunProofs, TPState(..), TPStats(..), RootOfTrust(..)
        , TPProofContext(..), message, updStats, rootOfTrust, concludeModulo, printLemmaResult
        , ProofTree(..), TPUnique(..), showProofTree, showProofTreeHTML
@@ -490,10 +490,15 @@ newtype Proof a = Proof { proofOf :: ProofObj -- ^ Get the underlying proof obje
 assumptionFromProof :: Proof a -> SBool
 assumptionFromProof = getObjProof . proofOf
 
+-- | Instantiation replaces the formula, but the scope of the proof stays the same.
+getObjProof :: ProofObj -> SBool
+getObjProof ProofObj{proofScope, proofBody} = proofScope proofBody
+
 -- | The actual proof container
 data ProofObj = ProofObj { dependencies :: [ProofObj]     -- ^ Immediate dependencies of this proof. (Not transitive)
                          , isUserAxiom  :: Bool           -- ^ Was this an axiom given by the user?
-                         , getObjProof  :: SBool          -- ^ Get the underlying boolean
+                         , proofScope   :: SBool -> SBool -- ^ Tie an induction hypothesis to its step; identity for other proofs
+                         , proofBody    :: SBool          -- ^ Formula before applying the scope check
                          , getProp      :: Dynamic        -- ^ The actual proposition
                          , proofName    :: String         -- ^ User given name
                          , uniqId       :: TPUnique       -- ^ Unique identifier
@@ -568,13 +573,8 @@ instance Monoid RootOfTrust where
 
 -- | NFData ignores the getProp field
 instance NFData ProofObj where
-  rnf (ProofObj dependencies isUserAxiom getObjProof _getProp proofName uniqId aliases wasCached) =     rnf dependencies
-                                                                                                 `seq` rnf isUserAxiom
-                                                                                                 `seq` rnf getObjProof
-                                                                                                 `seq` rnf proofName
-                                                                                                 `seq` rnf uniqId
-                                                                                                 `seq` rnf aliases
-                                                                                                 `seq` rnf wasCached
+  rnf p@ProofObj{dependencies, isUserAxiom, proofName, uniqId, aliases, wasCached} =
+    rnf (dependencies, isUserAxiom, getObjProof p, proofName, uniqId, aliases, wasCached)
 
 -- | Dependencies of a proof, in a tree format.
 data ProofTree = ProofTree ProofObj [ProofTree]
@@ -704,7 +704,8 @@ instance Typeable a => Show (Proof a) where
 sorry :: ProofObj
 sorry = ProofObj { dependencies = []
                  , isUserAxiom  = False
-                 , getObjProof  = label "sorry" (quantifiedBool p)
+                 , proofScope   = id
+                 , proofBody    = label "sorry" (quantifiedBool p)
                  , getProp      = toDyn p
                  , proofName    = "sorry"
                  , uniqId       = TPSorry
@@ -723,7 +724,8 @@ sorry = ProofObj { dependencies = []
 quickCheckProof :: ProofObj
 quickCheckProof = ProofObj { dependencies = []
                            , isUserAxiom  = False
-                           , getObjProof  = label "quickCheck" (quantifiedBool p)
+                           , proofScope   = id
+                           , proofBody    = label "quickCheck" (quantifiedBool p)
                            , getProp      = toDyn p
                            , proofName    = "quickCheck"
                            , uniqId       = TPQC
@@ -746,7 +748,8 @@ quickCheckProof = ProofObj { dependencies = []
 noTermCheckProof :: (String, Bool) -> ProofObj
 noTermCheckProof (nm, infinite) = ProofObj { dependencies = []
                                              , isUserAxiom  = False
-                                             , getObjProof  = sTrue
+                                             , proofScope   = id
+                                             , proofBody    = sTrue
                                              , getProp      = toDyn True
                                              , proofName    = what
                                              , uniqId       = TPNoTermCheck what

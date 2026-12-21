@@ -80,6 +80,17 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_inductBasePair"      inductBasePair
    , exploit "tpSound_inductBaseScope"     inductBaseScope
    , exploit "tpSound_hypothesisLeak"      hypothesisLeak
+   , testCase "tpSound_hypothesisAtLeak"   hypothesisAtLeak
+   , testCase "tpSound_hypothesisAtLocal" $ do
+        p <- runTPWith (tpQuiet True z3)
+           $ induct "lengthBound" (\(Forall @"xs" (xs :: SList Integer)) (Forall @"a" (a :: SInteger)) -> a .<= a + length xs) $
+             \ih (_, xs) a -> [] |- sTrue
+                                 ?? ih `at` Inst @"a" a
+                                 =: a .<= a + length xs
+                                 =: qed
+        case rootOfTrust p of
+          RootOfTrust Nothing -> pure ()
+          other               -> error $ "Unexpected dependency: " ++ show other
    , exploit "tpSound_hypothesisInMeasure" hypothesisInMeasure
    , exploit "tpSound_appendNotGuarded"    appendNotGuarded
    , exploit "tpSound_quantifiedRational"  quantifiedRational
@@ -458,6 +469,31 @@ hypothesisLeak using = do
    case res of
      Left (Leak oops) -> horses oops
      Right _          -> error "hypothesisLeak: The induction hypothesis did not leak."
+
+-- | Instantiation produces a 'Proof Bool', even when the hypothesis ignores
+-- both arguments and the resulting proposition is simply false.
+newtype LeakAt = LeakAt (Proof Bool) deriving Show
+
+instance Exception LeakAt
+
+-- | Like 'hypothesisLeak', but instantiate the hypothesis before it escapes.
+hypothesisAtLeak :: IO ()
+hypothesisAtLeak = do
+   let cfg = tpQuiet True z3
+   res <- try $ runTPWith cfg
+              $ induct "bogus"
+                       (\(Forall @"xs" (_ :: SList Integer)) (Forall @"a" (_ :: SInteger)) -> sFalse) $
+                       \ih _ a -> [] |- (throw (LeakAt (ih `at` Inst @"a" a)) :: SBool)
+                                     =: sTrue
+                                     =: qed
+
+   case res of
+     Left (LeakAt oops) -> do
+       result <- try $ runTPWith cfg $ horses oops
+       case result of
+         Left (ErrorCall msg) -> "An induction hypothesis is used outside of its induction" `isInfixOf` msg @? msg
+         Right p              -> error $ "Escaped induction hypothesis accepted: " ++ show p
+     Right _            -> error "hypothesisAtLeak: The induction hypothesis did not leak."
 
 -- | A leaked induction hypothesis cannot be used, as 'hypothesisLeak' shows. But it used to be displayed as
 -- @[Proven]@, with nothing to trust: Here, as a proof of falsehood.

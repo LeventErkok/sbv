@@ -185,12 +185,13 @@ axiom nm p = do cfg <- getTPConfig
 -- context than the one the variable belongs to, i.e., outside of the induction it was created for, we reject it. Note
 -- that a hypothesis that mentions the variable is already unusable elsewhere. But it need not mention it.
 inductionHypothesis :: (SymVal v, Proposition a) => SBV v -> a -> Proof a
-inductionHypothesis v p = Proof $ ih { uniqId = TPHypothesis, getObjProof = SBV $ SVal KBool $ Right $ cache tied }
+inductionHypothesis v p = Proof $ ih { uniqId = TPHypothesis, proofScope = tie }
   where Proof ih = internalAxiom "IH" p
 
-        tied st = do SV _ (NodeId (ctx, _, _)) <- sbvToSV st v
+        tie body = SBV $ SVal KBool $ Right $ cache $ \st -> do
+                     SV _ (NodeId (ctx, _, _)) <- sbvToSV st v
                      if ctx == sbvContext st || ctx == sbvContext (getRootState st)
-                        then sbvToSV st (getObjProof ih)
+                        then sbvToSV st body
                         else error $ unlines [ ""
                                              , "*** Data.SBV.TP: An induction hypothesis is used outside of its induction."
                                              , "***"
@@ -201,7 +202,8 @@ inductionHypothesis v p = Proof $ ih { uniqId = TPHypothesis, getObjProof = SBV 
 internalAxiom :: Proposition a => String -> a -> Proof a
 internalAxiom nm p = Proof $ ProofObj { dependencies = []
                                       , isUserAxiom  = False
-                                      , getObjProof  = label nm (quantifiedBool p)
+                                      , proofScope   = id
+                                      , proofBody    = label nm (quantifiedBool p)
                                       , getProp      = toDyn p
                                       , proofName    = nm
                                       , uniqId       = TPInternal
@@ -256,7 +258,8 @@ lemmaWith cfgIn nm inputProp by = do
                                        liftIO $ finishTP cfg ("Q.E.D." ++ concludeModulo allBy) d $ catMaybes [mbElapsed]
                                        pure $ Proof $ ProofObj { dependencies = allBy
                                                                , isUserAxiom  = False
-                                                               , getObjProof  = label nm (quantifiedBool inputProp)
+                                                               , proofScope   = id
+                                                               , proofBody    = label nm (quantifiedBool inputProp)
                                                                , getProp      = toDyn inputProp
                                                                , proofName    = nm
                                                                , uniqId       = u
@@ -391,7 +394,7 @@ smtProofStep cfg@SMTConfig{verbose, tpOptions = TPOptions{printStats}} tpState t
                      -- Remember that we first have to negate, and then skolemize!
                      do SatResult res <- liftIO $ satWith cfg $ do
                                            qSaturateSavingObservables prop
-                                           mapM_ constrain [getObjProof | ProofObj{isUserAxiom, getObjProof} <- by, isUserAxiom] :: Symbolic ()
+                                           mapM_ (constrain . getObjProof) (filter isUserAxiom by) :: Symbolic ()
                                            mapM_ (uncurry sObserve) disps
                                            pure $ skolemize (qNot prop)
                         pure res

@@ -260,7 +260,8 @@ proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses calcProofTree 
 
                       pure $ Proof $ ProofObj { dependencies = allDeps
                                               , isUserAxiom  = False
-                                              , getObjProof  = label nm (quantifiedBool result)
+                                              , proofScope   = id
+                                              , proofBody    = label nm (quantifiedBool result)
                                               , getProp      = toDyn result
                                               , proofName    = nm
                                               , uniqId       = uniq
@@ -1203,7 +1204,7 @@ instantiate ap (Proof p@ProofObj{getProp, proofName}) a = case fromDynamic getPr
                                                             Nothing -> cantInstantiate
                                                             Just f  -> let result = f `ap` a
                                                                            nm     = proofName ++ " @ " ++ paren sha
-                                                                       in Proof $ p { getObjProof = label nm result
+                                                                       in Proof $ p { proofBody   = label nm result
                                                                                     , getProp     = toDyn result
                                                                                     , proofName   = nm
                                                                                     }
