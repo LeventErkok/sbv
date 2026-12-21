@@ -57,7 +57,7 @@ import Language.Haskell.TH.ExpandSyns as TH
 
 import Data.SBV.Core.Concrete (cvRank)
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (withADTDependencies, withADTOrigin)
+import Data.SBV.Core.Kind (sameModelKind, withADTDependencies, withADTOrigin)
 import Data.SBV.Core.Model
 import Data.SBV.Core.SizedFloats
 
@@ -437,8 +437,9 @@ mkADT adtKind typeName params cstrs = do
                   let universe  = TH.listE [TH.conE                          con   | (con, _) <- cstrs]
                       universeS = TH.listE [TH.litE (TH.stringL (TH.nameBase con)) | (con, _) <- cstrs]
                   in [d| instance SatModel $(TH.conT typeName) where
-                           parseCVs (CV _ (CADT (s, [])) : r)
+                           parseCVs (CV k (CADT (s, [])) : r)
                              | Just v <- s `lookup` zip $universeS $universe
+                             , sameModelKind k (kindOf v)
                              = Just (v, r)
                            parseCVs _ = Nothing
 

@@ -31,7 +31,7 @@
 module Data.SBV.Core.Kind (
           Kind(KBool, KBounded, KUnbounded, KReal, KFloat, KDouble, KFP, KRational, KChar, KString, KVar, KApp, KADT, KList, KSet, KTuple, KArray)
         , HasKind(..), smtType, hasUninterpretedSorts
-        , withADTDependencies, withADTOrigin, adtOrigin, adtKindDependencies, adtDefinitions, resolveADT
+        , withADTDependencies, withADTOrigin, adtOrigin, adtKindDependencies, adtDefinitions, resolveADT, sameModelKind
         , BVIsNonZero, ValidFloat, intOfProxy
         , showBaseKind, needsFlattening
         , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
@@ -188,6 +188,12 @@ adtKindDependencies _ = []
 -- | Definitions in scope for a kind. The dependency lists are already transitive.
 adtDefinitions :: Kind -> [Kind]
 adtDefinitions k = concat [a : adtKindDependencies a | a@KADT{} <- G.universe k]
+
+-- | A type requested after solving need never have been registered. Check the
+-- qualified names of its ADTs as well, since 'Kind' equality ignores them.
+sameModelKind :: Kind -> Kind -> Bool
+sameModelKind a b = a == b && origins a == origins b
+  where origins = map adtOrigin . adtDefinitions
 
 -- | Instantiate a reference using its actual arguments. Registration may have
 -- seen a different instance of the same type, so only use its parameter names.

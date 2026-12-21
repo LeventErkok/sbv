@@ -49,7 +49,7 @@ import Control.Concurrent (newEmptyMVar, takeMVar, putMVar, forkIO)
 import Control.DeepSeq    (NFData(..))
 import Control.Monad      (zipWithM, mplus)
 import Data.Char          (isSpace)
-import Data.Maybe         (isJust)
+import Data.Maybe         (isJust, mapMaybe)
 import Data.Int           (Int8, Int16, Int32, Int64)
 import Data.List          (intercalate, isPrefixOf, transpose, isInfixOf, unsnoc)
 import Data.Word          (Word8, Word16, Word32, Word64)
@@ -58,8 +58,6 @@ import GHC.TypeLits
 import Data.Proxy
 
 import Data.IORef (readIORef, writeIORef)
-
-import Data.Either (rights)
 
 import System.Directory   (findExecutable)
 import System.Environment (getEnv, lookupEnv)
@@ -76,7 +74,7 @@ import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data
 import Data.SBV.Core.Symbolic (SMTEngine, State(..), mustIgnoreVar, ProgInfo(..))
 import Data.SBV.Core.Concrete (showCV)
-import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero)
+import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero, sameModelKind)
 
 import Data.SBV.Core.SizedFloats(FloatingPoint(..))
 
@@ -419,17 +417,23 @@ class Modelable a where
 
   -- | Extract assignments of a model, the result is a tuple where the first argument (if True)
   -- indicates whether the model was "probable". (i.e., if the solver returned unknown.)
+  -- Returns 'Left' if the requested 'SatModel' cannot consume the entire assignment.
   getModelAssignment :: SatModel b => a -> Either String (Bool, b)
 
   -- | Extract a model dictionary. Extract a dictionary mapping the variables to
   -- their respective values as returned by the SMT solver. Also see `getModelDictionaries`.
   getModelDictionary :: a -> M.Map String CV
 
-  -- | Extract a model value for a given element. Also see `getModelValues`.
-  getModelValue :: SymVal b => String -> a -> Maybe b
-  getModelValue v r = fromCV <$> (v `M.lookup` getModelDictionary r)
+  -- | Look up a model value by name. Returns 'Nothing' if the name is absent
+  -- or the stored kind differs from the requested kind. Also see `getModelValues`.
+  getModelValue :: forall b. SymVal b => String -> a -> Maybe b
+  getModelValue v r = do cv <- v `M.lookup` getModelDictionary r
+                         if sameModelKind (kindOf cv) (kindOf (Proxy @b))
+                            then Just (fromCV cv)
+                            else Nothing
 
-  -- | A simpler variant of 'getModelAssignment' to get a model out without the fuss.
+  -- | Like 'getModelAssignment', returning 'Nothing' if there is no model
+  -- or the requested type cannot decode the entire assignment.
   extractModel :: SatModel b => a -> Maybe b
   extractModel a = case getModelAssignment a of
                      Right (_, b) -> Just b
@@ -451,10 +455,21 @@ class Modelable a where
   getModelUIFunValue :: String -> a -> Maybe (Bool, SBVType, Either String ([([CV], CV)], CV))
   getModelUIFunValue v r = v `M.lookup` getModelUIFuns r
 
--- | Return all the models from an 'Data.SBV.allSat' call, similar to 'extractModel' but
--- is suitable for the case of multiple results.
+-- | Return all the models from an 'Data.SBV.allSat' call. A type mismatch
+-- raises an error so that a failed extraction cannot hide a solution.
 extractModels :: SatModel a => AllSatResult -> [a]
-extractModels AllSatResult{allSatResults = xs} = [ms | Right (_, ms) <- map getModelAssignment xs]
+extractModels = map snd . allSatAssignments
+
+-- Skip results without models. Unlike 'extractModel', the bulk APIs have
+-- no way to report a decoding failure for an individual solution.
+allSatAssignments :: SatModel a => AllSatResult -> [(Bool, a)]
+allSatAssignments = mapMaybe assignment . allSatResults
+  where assignment r = case getModelAssignment r of
+                         Right a  -> Just a
+                         Left msg -> case r of
+                                       Satisfiable{} -> error msg
+                                       DeltaSat{}    -> error msg
+                                       _             -> Nothing
 
 -- | Get dictionaries from an all-sat call. Similar to `getModelDictionary`.
 getModelDictionaries :: AllSatResult -> [M.Map String CV]
@@ -483,8 +498,8 @@ instance Modelable SatResult where
 -- | 'SMTResult' as a generic model provider
 instance Modelable SMTResult where
   getModelAssignment (Unsatisfiable _ _  ) = Left "SBV.getModelAssignment: Unsatisfiable result"
-  getModelAssignment (Satisfiable   _   m) = Right (False, parseModelOut m)
-  getModelAssignment (DeltaSat      _ _ m) = Right (False, parseModelOut m)
+  getModelAssignment (Satisfiable   _   m) = (,) False <$> parseModelOut m
+  getModelAssignment (DeltaSat      _ _ m) = (,) False <$> parseModelOut m
   getModelAssignment (SatExtField   _ _  ) = Left "SBV.getModelAssignment: The model is in an extension field"
   getModelAssignment (Unknown       _ m  ) = Left $ "SBV.getModelAssignment: Solver state is unknown: " ++ show m
   getModelAssignment (ProofError    _ s _) = error $ unlines $ "SBV.getModelAssignment: Failed to produce a model: " : s
@@ -514,22 +529,22 @@ instance Modelable SMTResult where
   getModelUIFuns Unknown{}           = M.empty
   getModelUIFuns ProofError{}        = M.empty
 
--- | Extract a model out, will throw error if parsing is unsuccessful
-parseModelOut :: SatModel a => SMTModel -> a
+-- | Decode the complete assignment, including a check for leftover values.
+parseModelOut :: SatModel a => SMTModel -> Either String a
 parseModelOut m = case parseCVs [c | (_, c) <- modelAssocs m] of
-                   Just (x, []) -> x
-                   Just (_, ys) -> error $ "SBV.parseModelOut: Partially constructed model; remaining elements: " ++ show ys
-                   Nothing      -> error $ "SBV.parseModelOut: Cannot construct a model from: " ++ show m
+                   Just (x, []) -> Right x
+                   Just (_, ys) -> Left $ "SBV.parseModelOut: Partially constructed model; remaining elements: " ++ show ys
+                   Nothing      -> Left $ "SBV.parseModelOut: Cannot construct a model from: " ++ show m
 
 -- | Given an 'Data.SBV.allSat' call, we typically want to iterate over it and print the results in sequence. The
 -- 'displayModels' function automates this task by calling @disp@ on each result, consecutively. The first
 -- 'Int' argument to @disp@ 'is the current model number. The second argument is a tuple, where the first
 -- element indicates whether the model is alleged (i.e., if the solver is not sure, returning Unknown).
 -- The arrange argument can sort the results in any way you like, if necessary.
+-- As with 'extractModels', a type mismatch raises an error.
 displayModels :: SatModel a => ([(Bool, a)] -> [(Bool, a)]) -> (Int -> (Bool, a) -> IO ()) -> AllSatResult -> IO Int
-displayModels arrange disp AllSatResult{allSatResults = ms} = do
-    let models = rights (map (getModelAssignment . SatResult) ms)
-    inds <- zipWithM display (arrange models) [(1::Int)..]
+displayModels arrange disp result = do
+    inds <- zipWithM display (arrange (allSatAssignments result)) [(1::Int)..]
     pure $ last (0:inds)
   where display r i = disp i r >> pure i
 

@@ -105,6 +105,33 @@ mkSymbolic [''RegistrationLeaf, ''RegistrationTuple, ''RegistrationList, ''Regis
 tests :: TestTree
 tests = testGroup "ADT.Registration" $
   [ sortClashes
+  , testGroup "modelType"
+      [ testCase "qualified enum lookup" $ do
+          r <- gardenRed
+          case getModelValue "color" r of
+            Just Garden.Red -> pure ()
+            _               -> assertFailure (show r)
+          case getModelValue "color" r :: Maybe Color of
+            Nothing -> pure ()
+            Just _  -> assertFailure "Accepted a different Color type"
+      , testCase "qualified enum inside a list" $ do
+          r <- sat $ do cs <- sList "colors"
+                        pure $ cs .== literal [Garden.Red]
+          case getModelValue "colors" r of
+            Just [Garden.Red] -> pure ()
+            _                 -> assertFailure (show r)
+          case getModelValue "colors" r :: Maybe [Color] of
+            Nothing -> pure ()
+            Just _  -> assertFailure "Accepted a different Color type"
+      , testCase "qualified enum extraction" $ do
+          r <- gardenRed
+          case extractModel r of
+            Just Garden.Red -> pure ()
+            _               -> assertFailure (show r)
+          case extractModel r :: Maybe Color of
+            Nothing -> pure ()
+            Just _  -> assertFailure "Accepted a different Color type"
+      ]
   , testCase "literal-only symbolic constraint" $ do
       result <- runSMT $ do
         constrain (uninterpret "observeRegistrationEnd" (literal RegistrationEnd) :: SBool)
@@ -138,7 +165,10 @@ tests = testGroup "ADT.Registration" $
            ]
        | (phase, interactive) <- [("symbolic", Nothing), ("query named", Just False), ("query unnamed", Just True)]
        ]
- where check :: forall a. SymVal a => Maybe Bool -> String -> Proxy a -> TestTree
+ where gardenRed = sat $ do c <- free "color"
+                            pure $ c .== literal Garden.Red
+
+       check :: forall a. SymVal a => Maybe Bool -> String -> Proxy a -> TestTree
        check interactive testName _ = testCase testName $ do
          result <- runSMT $ case interactive of
            Just anonymous -> query $ do left  <- if anonymous then freshVar_ @a else freshVar @a "left"

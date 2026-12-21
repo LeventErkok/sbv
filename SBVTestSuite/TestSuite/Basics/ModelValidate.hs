@@ -21,6 +21,7 @@
 module TestSuite.Basics.ModelValidate (testsABC, tests)  where
 
 import qualified Control.Exception as C
+import Data.Either (isLeft)
 import Data.List (isPrefixOf, isInfixOf)
 
 import qualified Data.Set as Set
@@ -33,7 +34,7 @@ import Data.SBV.Tools.Overflow
 
 import qualified Data.SBV.Internals as I
 
-import Test.Tasty.HUnit (assertBool)
+import Test.Tasty.HUnit (assertBool, assertEqual)
 
 import Utils.SBVTestFramework
 
@@ -61,9 +62,66 @@ testsABC = testGroup "Basics.ModelValidate.ABC" [
     where testABC goldFile = do r <- satWith abc{verbose=True, redirectVerbose = Just goldFile, validateModel = True} (free "x" >>= \x -> pure $ x .< (10::SWord8))
                                 appendFile goldFile ("\nFINAL OUTPUT:\n" ++ show r ++ "\n")
 
+modelTypeTests :: TestTree
+modelTypeTests = testGroup "modelType"
+  [ testCase "signedness" $ do
+      r <- signed
+      assertEqual "signed lookup" (Just (-3 :: Int8)) (getModelValue "x" r)
+      assertEqual "same signed kind" (Just (-3 :: IntN 8)) (getModelValue "x" r)
+      assertEqual "unsigned lookup" (Nothing :: Maybe Word8) (getModelValue "x" r)
+  , testCase "width" $ do
+      r <- signed
+      assertEqual "missing variable" (Nothing :: Maybe Int8) (getModelValue "missing" r)
+      assertEqual "wider integer" (Nothing :: Maybe Int16) (getModelValue "x" r)
+  , testCase "integer as Bool" $ do
+      r <- sat $ do x <- sInteger "x"
+                    pure $ x .== 3
+      assertEqual "integer" (Just (3 :: Integer)) (getModelValue "x" r)
+      assertEqual "Bool" (Nothing :: Maybe Bool) (getModelValue "x" r)
+  , testCase "Double as Float" $ do
+      r <- sat $ do x <- sDouble "x"
+                    pure $ x .== 1.5
+      assertEqual "Double" (Just (1.5 :: Double)) (getModelValue "x" r)
+      assertEqual "Float" (Nothing :: Maybe Float) (getModelValue "x" r)
+  , testCase "list element type" $ do
+      r <- sat $ do xs <- sList "xs"
+                    pure $ xs .== literal ([-3] :: [Int8])
+      assertEqual "signed" (Just [-3 :: Int8]) (getModelValue "xs" r)
+      assertEqual "unsigned" (Nothing :: Maybe [Word8]) (getModelValue "xs" r)
+  , testCase "positional mismatch" $ do
+      r <- signed
+      assertEqual "signed" (Just (-3 :: Int8)) (extractModel r)
+      assertEqual "unsigned" (Nothing :: Maybe Word8) (extractModel r)
+  , testCase "assignment reports mismatch" $ do
+      r <- signed
+      assertBool "expected Left" (isLeft (getModelAssignment r :: Either String (Bool, Word8)))
+  , testCase "partial positional match" $ do
+      r <- sat $ do x <- sInt8 "x"
+                    y <- sBool "y"
+                    pure $ x .== -3 .&& y
+      assertEqual "pair" (Just (-3 :: Int8, True)) (extractModel r)
+      assertEqual "unconsumed Bool" (Nothing :: Maybe Int8) (extractModel r)
+  , testCase "allSat preserves named lookup failures" $ do
+      r <- allSat $ do x <- sInt8 "x"
+                       pure $ x .== -3
+      assertEqual "signed" [Just (-3 :: Int8)] (getModelValues "x" r)
+      assertEqual "unsigned" [Nothing :: Maybe Word8] (getModelValues "x" r)
+  , testCase "allSat positional mismatch cannot hide a solution" $ do
+      r <- allSat $ do x <- sInt8 "x"
+                       pure $ x .== -3
+      assertEqual "signed" [-3 :: Int8] (extractModels r)
+      result <- C.try @C.ErrorCall $ C.evaluate $ sum (extractModels r :: [Word8])
+      case result of
+        Left e  -> assertBool (show e) ("Cannot construct a model" `isInfixOf` show e)
+        Right v -> assertFailure $ "Unexpected sum of unsigned values: " ++ show v
+  ]
+ where signed = sat $ do x <- sInt8 "x"
+                         pure $ x .== -3
+
 tests :: TestTree
 tests = testGroup "Basics.ModelValidate" $ [
-             goldenCapturedIO "validate_1" $ t  satWith    t1
+             modelTypeTests
+           , goldenCapturedIO "validate_1" $ t  satWith    t1
            , goldenCapturedIO "validate_2" $ t  satWith    t2
            , goldenCapturedIO "validate_3" $ t  satWith    t3
            , goldenCapturedIO "validate_4" $ t  proveWith  t3

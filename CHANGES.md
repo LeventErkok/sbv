@@ -144,6 +144,11 @@
     loop or overflow the stack. As in Haskell, a NaN in the current value
     or the adjusted bound ends the range.
 
+  * `getModelValue` now returns `Nothing` for a mismatched kind. Previously,
+    looking up an `Int8` value of -3 as a `Word8` could give `Just 253`.
+    If a positional model fails to parse or leaves values unused,
+    `extractModel` returns `Nothing` and `getModelAssignment` returns `Left`.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.
