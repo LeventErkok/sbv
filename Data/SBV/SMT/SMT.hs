@@ -73,7 +73,7 @@ import Text.Read (readMaybe)
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data
 import Data.SBV.Core.Symbolic (SMTEngine, State(..), mustIgnoreVar, ProgInfo(..))
-import Data.SBV.Core.Concrete (showCV)
+import Data.SBV.Core.Concrete (showCV, showCVArg)
 import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero, sameModelKind, hasUninterpretedSorts)
 
 import Data.SBV.Core.SizedFloats(FloatingPoint(..))
@@ -699,12 +699,9 @@ showModelUI cfg (nm, (isCurried, SBVType ts, interp))
         -- we might want to do this properly later somehow. (Perhaps
         -- using some sort of a view pattern.)
         line :: ([CV], CV) -> ([String], String)
-        line (args, r) = (map (paren isCurried . scv) args, scv r)
-          where -- If negative and if we're curried, parenthesize. I think this is the only case
-                -- we need to worry about. Hopefully!
-                paren :: Bool -> String -> String
-                paren True x@('-':_) = '(' : x ++ ")"
-                paren _    x         = x
+        line (args, r) = (map arg args, scv r)
+          where arg | isCurried = showCVArg scv
+                    | True      = scv
 
 -- | Show a constant value, in the user-specified base
 shCV :: SMTConfig -> String -> CV -> String

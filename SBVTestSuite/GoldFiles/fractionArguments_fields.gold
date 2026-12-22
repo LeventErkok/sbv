@@ -1,0 +1,4 @@
+Satisfiable. Model:
+  q =    Just ((-1) % 2) :: Maybe Rational
+  r =    Just ((-8) % 7) :: Maybe Real
+  t = Just (-3,(-1) % 2) :: Maybe (Integer, Rational)

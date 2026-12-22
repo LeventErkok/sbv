@@ -26,7 +26,7 @@ import Control.DeepSeq (NFData)
 import Data.Bits
 import System.Random (randomIO, randomRIO)
 
-import Data.Char (chr, ord, isSpace)
+import Data.Char (chr, ord)
 import Data.List (intercalate)
 import qualified Data.Text as T
 
@@ -435,15 +435,23 @@ showCV shk w = sh (cvVal w) ++ kInfo
           | KArray k1 k2 <- wk = "([" ++ intercalate "," [showCV False (CV (KTuple [k1, k2]) (CTuple [a, b])) | (a, b) <- assocs] ++ "], " ++ showCV False (CV k2 def) ++ ")"
           | True               = error $ "Data.SBV.showCV: Impossible happened, expected array, got: " ++ show wk
 
-        shADT (c, kvs)
-          | null @[] flds = c
-          | True          = unwords (c : map wrap flds)
-          where wrap v
-                 | take 1 v `elem` ["(", "[", "{"]  = v
-                 | any isSpace v || take 1 v == "-" = '(' : v ++ ")"
-                 | True                             = v
+        shADT (c, kvs) = unwords (c : [showCVArg (showCV False) (CV k v) | (k, v) <- kvs])
 
-                flds = map (\(k, v) -> showCV False (CV k v)) kvs
+-- | Render one argument of a constructor or curried function. In a fraction
+-- like @(-1) % 2@ the parentheses enclose only the numerator. An exact real
+-- can also print as a decimal, which needs no grouping unless negative.
+showCVArg :: (CV -> String) -> CV -> String
+showCVArg render cv
+  | '-':_ <- s = grouped
+  | True       = case cvVal cv of
+                   CRational{}                                 -> grouped
+                   CAlgReal AlgRational{} | '%' `elem` s       -> grouped
+                   CAlgReal AlgPolyRoot{}                      -> grouped
+                   CADT (_, _:_)                               -> grouped
+                   CSet (ComplementSet xs) | not (Set.null xs) -> grouped
+                   _                                           -> s
+  where s       = render cv
+        grouped = '(' : s ++ ")"
 
 -- | Create a constant word from an integral.
 mkConstCV :: Integral a => Kind -> a -> CV

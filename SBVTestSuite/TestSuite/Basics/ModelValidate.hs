@@ -185,10 +185,34 @@ duplicateModelNames = testGroup "duplicateModelNames"
                              [m] -> check "f" order (SatResult m)
                              _   -> assertFailure (show r)
 
+-- A negative numerator already has parentheses of its own. The whole
+-- fraction still needs parentheses in constructor and function applications.
+fractionArguments :: TestTree
+fractionArguments = testGroup "fractionArguments"
+  [ goldenVsStringShow "fractionArguments_fields" $ sat $ do
+      q <- free "q" :: Symbolic (SMaybe Rational)
+      r <- free "r" :: Symbolic (SMaybe AlgReal)
+      t <- free "t" :: Symbolic (SMaybe (Integer, Rational))
+      pure $ q .== literal (Just (-(1/2))) .&& r .== literal (Just (-(8/7))) .&& t .== literal (Just (-3, -(1/2)))
+
+    -- Fix the rows and default so both forms show exactly the same arguments,
+    -- independent of the solver's choice of a default value.
+  , goldenString "fractionArguments_functions" $ pure $ I.showModel z3 model
+  ]
+  where real n  = I.CV I.KReal (I.CAlgReal n)
+        rat  n  = I.CV I.KRational (I.CRational n)
+        rows    = [ ([real (8/7),     rat (-(1/2))], rat (1/3))
+                  , ([real (-(8/7)),  rat (1/2)],    rat (-(1/3)))
+                  , ([real 0.5,       rat (2/3)],    rat 1)
+                  ]
+        table b = (b, I.SBVType [I.KReal, I.KRational, I.KRational], Right (rows, rat 0))
+        model   = I.SMTModel [] Nothing [] [("f", table True), ("g", table False)] Nothing
+
 tests :: TestTree
 tests = testGroup "Basics.ModelValidate" $ [
              modelTypeTests
            , duplicateModelNames
+           , fractionArguments
            , goldenCapturedIO "validate_1" $ t  satWith    t1
            , goldenCapturedIO "validate_2" $ t  satWith    t2
            , goldenCapturedIO "validate_3" $ t  satWith    t3
