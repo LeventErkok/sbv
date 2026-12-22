@@ -163,6 +163,33 @@ sortPartitions = testGroup "sortPartitions"
           not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
           assertEqual "equality patterns" (sort expected) (sort actual)
 
+modelNames :: TestTree
+modelNames = testGroup "allSatModelNames"
+  [ testCase "constant display" $ do
+      r <- allSatWith cfg (sym "c'" :: SBool)
+      "c' = True" `isInfixOf` show r @? show r
+  , testCase "constant lookup" $ do
+      r <- allSatWith cfg $ registerFunction (sym "a constant" :: SBool)
+      assertEqual "constant values" [Just False, Just True] (sort (getModelValues "a constant" r))
+  , testCase "constant and function" $ do
+      let f = uninterpret "f'" :: SBool -> SBool
+      r <- allSatWith cfg $ f (sym "c'" :: SBool)
+      assertEqual "constant values" [Just False, Just False, Just True, Just True] (sort (getModelValues "c'" r))
+      all (Map.member "f'" . getModelUIFuns) (allSatResults r) @? show r
+      not ("|f'|" `isInfixOf` show r || "|c'|" `isInfixOf` show r) @? show r
+  , testCase "ignore constant by its original name" $ do
+      r <- allSatWith cfg{isNonModelVar = (== "c'")} $ registerFunction (sym "c'" :: SBool)
+      assertEqual "no visible variables" [Map.empty] (getModelDictionaries r)
+  , testCase "ignore function by its original name" $ do
+      r <- allSatWith cfg{isNonModelVar = (== "f'")} $ registerFunction (uninterpret "f'" :: SBool -> SBool)
+      assertEqual "one model" 1 (length (allSatResults r))
+      all (Map.null . getModelUIFuns) (allSatResults r) @? show r
+  , testCase "observable keeps literal bars" $ do
+      r <- allSatWith cfg $ observe "|label|" (sym "plain" :: SBool)
+      assertEqual "observable" [Just True] (getModelValues "|label|" r)
+  ]
+  where cfg = z3{allSatMaxModelCount = Just 5}
+
 -- Each unary Boolean function is fixed at False and free at True, so
 -- there must be two choices per function, irrespective of its name.
 functionNames :: TestTree
@@ -235,6 +262,7 @@ tests =
     [ sortPartitions
     , compoundSorts
     , ignoredFunctions
+    , modelNames
     , functionNames
     , functionLogic
     , testCase "unknown before the first solution" $ do

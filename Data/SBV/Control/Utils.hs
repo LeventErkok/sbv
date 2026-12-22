@@ -1518,15 +1518,11 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                      allUninterpreteds <- getUIs
                      partitionVars     <- liftIO $ readIORef rPartitionVars
 
-                      -- Functions have at least two kinds in their type and all components must be "interpreted"
-                     let allUiFuns = [u | allSatTrackUFs cfg                                              -- config says consider UIFs
-                                        , u@(nm, (_, _, SBVType as)) <- allUninterpreteds, length as > 1  -- get the function ones
-                                        , not (mustIgnoreVar cfg (T.pack nm))                              -- make sure they aren't explicitly ignored
-                                     ]
-
-                         allUiRegs = [u | u@(nm, (_, _, SBVType as)) <- allUninterpreteds, length as == 1 -- non-function ones
-                                        , not (mustIgnoreVar cfg (T.pack nm))                              -- make sure they aren't explicitly ignored
-                                     ]
+                     -- Keep the SMT spelling for queries and blocking clauses. Only
+                     -- the model filter and the returned model use the original names.
+                     let visibleUIs = [u | u@(nm, _) <- allUninterpreteds, not (mustIgnoreVar cfg (T.pack (unBar nm)))]
+                         allUiFuns  = [u | allSatTrackUFs cfg, u@(_, (_, _, SBVType as)) <- visibleUIs, length as > 1]
+                         allUiRegs  = [u | u@(_, (_, _, SBVType [_])) <- visibleUIs]
 
                          -- We can only "allSat" if all component types themselves are interpreted. (Otherwise
                          -- there is no way to reflect back the values to the solver.)
@@ -1604,7 +1600,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                         then do let mkVar :: (String, (Bool, Maybe [String], SBVType)) -> IO (SVal, NamedSymVar)
                                     mkVar (nm, (_, _, SBVType [k])) = do sv <- newExpr topState k (SBVApp (Uninterpreted (T.pack nm)) [])
                                                                          let sval = SVal k $ Right $ cache $ \_ -> pure sv
-                                                                             nsv  = NamedSymVar sv (T.pack nm)
+                                                                             nsv  = NamedSymVar sv (T.pack (unBar nm))
                                                                          pure (sval, nsv)
                                     mkVar nmt = error $ "Data.SBV: Impossible happened; allSat.mkVar. Unexpected: " ++ show nmt
                                 uiVars <- io $ S.fromList <$> mapM mkVar allUiRegs
@@ -1842,10 +1838,10 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
                                        let model = SMTModel { modelObjectives = []
                                                             , modelBindings   = F.toList <$> bindings
-                                                            , modelAssocs     =    uiRegVals
+                                                            , modelAssocs     =    (first unBar <$> uiRegVals)
                                                                                 <> (first T.unpack <$> sortOn fst obsvs)
                                                                                 <> [(T.unpack n, cv) | (_, (n, (_, cv))) <- F.toList assocs]
-                                                            , modelUIFuns     = uiFunVals
+                                                            , modelUIFuns     = first unBar <$> uiFunVals
                                                             , modelUIBindings = uiBindings
                                                             }
                                            m = Satisfiable cfg model
@@ -1897,7 +1893,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                           , "***"
                                                           , "*** You can ignore specific functions via the 'isNonModelVar' filter:"
                                                           , "***"
-                                                          , "***    allSatWith z3{isNonModelVar = (`elem` [" ++ show nm ++ "])} ..."
+                                                          , "***    allSatWith z3{isNonModelVar = (`elem` [" ++ show (unBar nm) ++ "])} ..."
                                                           , "***"
                                                           , "*** Or you can ignore all uninterpreted functions for all-sat purposes using the 'allSatTrackUFs' parameter:"
                                                           , "***"

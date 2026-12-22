@@ -75,6 +75,7 @@
     sorts. The summary names excluded functions and reports `Unknown`.
 
   * `allSat` handles quoted function names and quantifier-free logics such as `QF_UFBV`.
+    Use the original names without SMT quoting for model lookups and `isNonModelVar`.
     `getFunction` decodes large Z3 tables with nested `let` bindings.
 
   * Model extraction rejects mismatched types and incomplete parses. Fixed decoding of

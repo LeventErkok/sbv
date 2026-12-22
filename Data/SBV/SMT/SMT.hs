@@ -83,7 +83,7 @@ import Data.SBV.SMT.Utils     ( showTimeoutValue, alignPlain, debug, mergeSExpr,
                               )
 
 import Data.SBV.Utils.PrettyNum
-import Data.SBV.Utils.Lib       (joinArgs, splitArgs, needsBars, showText, unQuote, unBar)
+import Data.SBV.Utils.Lib       (joinArgs, splitArgs, needsBars, showText, unQuote)
 import Data.SBV.Utils.SExpr     (parenDeficit, nameSupply)
 
 import qualified System.Timeout as Timeout (timeout)
@@ -176,7 +176,7 @@ allSatTracksFunction (SBVType ks) = not (any hasUninterpretedSorts ks)
 -- signatures are the same in every solution, so inspecting one suffices.
 allSatFunctionNotes :: AllSatResult -> [String]
 allSatFunctionNotes AllSatResult{allSatResults = Satisfiable _ m : _} =
-  [ "Differences in " ++ show (unBar nm) ++ " do not count as separate solutions because its type contains an uninterpreted sort."
+  [ "Differences in " ++ show nm ++ " do not count as separate solutions because its type contains an uninterpreted sort."
   | (nm, (_, t, _)) <- modelUIFuns m, not (allSatTracksFunction t)
   ]
 allSatFunctionNotes _ = []
