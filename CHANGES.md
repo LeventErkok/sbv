@@ -105,6 +105,8 @@
   * Added `Data.SBV.List.delete`. Fixed list difference, floating-point comparisons and
     extrema, folds with captured variables, and `null` in generated C.
 
+  * Fixed `complement` on `SWord 1` in both C backends.
+
   * Fixed `toSFloat` rounding, NaN ranges, rotations and signed `IntN` arithmetic. Dynamic
     `svQuot` and `svDivide` follow SMT-LIB for bit-vector division by zero.
 

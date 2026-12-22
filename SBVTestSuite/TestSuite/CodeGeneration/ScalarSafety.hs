@@ -10,6 +10,8 @@
 -- incremental C builds.
 -----------------------------------------------------------------------------
 
+{-# LANGUAGE DataKinds #-}
+
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module TestSuite.CodeGeneration.ScalarSafety (tests, testsWith) where
@@ -49,7 +51,12 @@ tests = testGroup "CodeGeneration.ScalarSafety"
 testsWith :: String -> Generator -> TestTree
 testsWith groupName generate = testGroup groupName $
   [ testGroup (form ++ "/" ++ optimization)
-      [ testGroup "floor"
+      [ testCase "one-bit complement" $ withSystemTempDirectory "sbv-c-complement" $ \dir -> do
+          executablePath <- compileCaller generate dir library optimization oneBitCaller $ do
+            value <- cgInput "value" :: SBVCodeGen (SWord 1)
+            cgReturn (complement value)
+          runSuccessfully executablePath
+      , testGroup "floor"
           [ testCase (show realType ++ "/" ++ show width) $ withSystemTempDirectory "sbv-c-real-floor" $ \dir -> do
               executablePath <- compileCaller generate dir library optimization (floorCaller realType width) $ do
                 cgSRealType realType
@@ -145,6 +152,12 @@ checkNonFinite executablePath sample = do
   assertBool "Non-finite real flooring must terminate the caller" (runExit /= ExitSuccess)
   assertBool runError ("Cannot floor a non-finite mapped SReal" `isInfixOf` runError)
   assertBool runError (not ("runtime error:" `isInfixOf` runError))
+
+-- | Exercise both inputs of the generated one-bit function.
+oneBitCaller :: String
+oneBitCaller = unlines [ "#include <assert.h>"
+                       , "int main(void) { assert(scalarChecks(0) == 1); assert(scalarChecks(1) == 0); return 0; }"
+                       ]
 
 -- | A successful label is observationally identical to its scalar argument.
 labelCaller :: String

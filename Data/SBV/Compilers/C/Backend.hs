@@ -451,10 +451,8 @@ showSV env sv
 pprCWord :: HasKind a => Bool -> a -> Doc
 pprCWord cnst v = (if cnst then text "const" else empty) <+> text (showCType v)
 
--- | Almost a "show", but map "SWord1" to "SBool"
--- which is used for extracting one-bit words. This is OK since C's bool type
--- handles arithmetic fine, and maps nicely to our `SWord 1`. (Same isn't true for `SInt 1`, which
--- doesn't have an easy counter-part on the C side.
+-- | Use C's Boolean representation for unsigned one-bit words, including
+-- the result of extracting a single bit.
 showCType :: HasKind a => a -> String
 showCType i = case kindOf i of
                 KBounded False 1 -> "SBool"
@@ -2715,9 +2713,10 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
         p Shl{}           _      = die "Left shift escaped the exact bit-vector lowering pipeline"
         p Shr{}           _      = die "Right shift escaped the exact bit-vector lowering pipeline"
         p Not          [a]       = case kindOf (hd "Not" opArgs) of
-                                   -- be careful about booleans, bitwise complement is not correct for them!
-                                   KBool -> text "!" P.<> a
-                                   _     -> text "~" P.<> a
+                                   -- C promotes bool to int, so both ~0 and ~1 convert back to true.
+                                   KBool            -> text "!" P.<> a
+                                   KBounded False 1 -> text "!" P.<> a
+                                   _                -> text "~" P.<> a
         p Ite [a, b, c] = a <+> text "?" <+> b <+> text ":" <+> c
         p (LkUp (t, k, _, len) ind def) []
           | not rtc                    = lkUp -- ignore run-time-checks per user request
