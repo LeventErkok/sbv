@@ -326,17 +326,17 @@ queryDebug msgs = do QueryState{queryConfig} <- getQueryState
                      io $ do debug queryConfig msgs
                              recordTranscript (transcript queryConfig) (DebugMsg (T.unlines msgs))
 
--- | We need to track sent asserts/check-sat calls so we can issue an extra check-sat call if needed
+-- | Track assertions sent by both user constraints and SBV's own definitions.
 trackAsserts :: (MonadIO m, MonadQuery m) => T.Text -> m ()
 trackAsserts s
    | isCheckSat || isAssert
    = do State{rModelState} <- queryState
-        liftIO $ if isCheckSat then writeIORef rModelState NoPendingAsserts
+        liftIO $ if isCheckSat then writeIORef rModelState Checked
                                else modifyIORef' rModelState asserted
    | True
    = pure ()
   where asserted AfterOptimize = AfterOptimize
-        asserted _             = PendingAsserts
+        asserted _             = NeedsCheck
 
         trimmedS   = T.dropWhile isSpace s
         isCheckSat = "(check-sat" `T.isPrefixOf` trimmedS
@@ -434,21 +434,18 @@ getValue s = do
 
       sv <- inNewContext (`sbvToSV` s)
 
-      -- If we're issuing get-value, we gotta make sure there are no outstanding asserts
-      -- This can happen if we sent some ourselves. See https://github.com/LeventErkok/sbv/issues/682
+      -- Check after translating the term: SBV itself can emit assertions
+      -- (e.g., a table initializer, see #682). Rechecking here could switch
+      -- models between reads and would lose any check-sat-assuming assumptions.
       State{rModelState} <- queryState
       liftIO (readIORef rModelState) >>= \case
-        NoPendingAsserts -> pure ()
-        AfterOptimize    -> error "Data.SBV.getValue: Call checkSat after getOptimizeResult or inspect the returned models directly."
-        PendingAsserts   -> do
-          queryDebug ["[NOTE] getValue: There are outstanding asserts. Ensuring we're still sat."]
-          r <- checkSat
-          let bad = unexpected "checkSat" "check-sat" "one of sat/unsat/unknown" Nothing (show r) Nothing
-          case r of
-            Sat    -> pure ()
-            DSat{} -> pure ()
-            Unk    -> bad
-            Unsat  -> bad
+        Checked       -> pure ()
+        AfterOptimize -> error "Data.SBV.getValue: Call checkSat after getOptimizeResult or inspect the returned models directly."
+        NeedsCheck    -> error $ unlines
+          [ "Data.SBV.getValue: Check satisfiability after adding assertions."
+          , "Call checkSat or checkSatAssuming and read all values from the same model."
+          , "If a term needs assertions, use registerFunction on it before entering the query."
+          ]
 
       -- Are we in an optimization context? If so, we must ensure that the model is not in an extended field
       QueryState{queryObjectives = objs} <- getQueryState

@@ -830,8 +830,9 @@ objectiveName (Minimize          s _)   = s
 objectiveName (Maximize          s _)   = s
 objectiveName (AssertWithPenalty s _ _) = s
 
--- | Whether getValue should issue a check, or require the user to do so.
-data ModelState = NoPendingAsserts | PendingAsserts | AfterOptimize
+-- | Whether the caller has checked the current assertions. The caller must
+-- still inspect the result of the check before reading a model.
+data ModelState = NeedsCheck | Checked | AfterOptimize
 
 -- | The state we keep track of as we interact with the solver
 data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> IO String
@@ -2106,7 +2107,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      smtOpts            <- newIORef []
      optGoals           <- newIORef []
      asserts            <- newIORef []
-     modelState         <- newIORef NoPendingAsserts
+     modelState         <- newIORef NeedsCheck
      istate             <- newIORef =<< newIncState
      qstate             <- newIORef Nothing
      ctx                <- genSBVContext

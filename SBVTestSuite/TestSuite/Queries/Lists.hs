@@ -78,6 +78,7 @@ queryLists2 = query $ do x <- freshVar @Integer "x"
                          y <- freshVar @[Integer] "y"
                          constrain $ y .== literal [1 .. 20]
                          constrain $ x .== L.head (L.filter (.== literal 3) y)
+                         ensureSat
                          getValue x
 
 -- | Exercise dependency ordering between SMT functions first encountered in query mode.
@@ -86,6 +87,7 @@ queryFunctionDependency = query $ do n <- freshVar @Integer "n"
                                      x <- freshVar @Integer "x"
                                      constrain $ n .== 5
                                      constrain $ x .== outer n
+                                     ensureSat
                                      getValue x
   where inner :: SInteger -> SInteger
         inner = smtFunction "query.inner" (* 2)
@@ -101,6 +103,7 @@ queryFunctionReuse = query $ do n <- freshVar @Integer "n"
                                 constrain $ n .== 5
                                 constrain $ x .== increment n
                                 constrain $ y .== increment x
+                                ensureSat
                                 (,) <$> getValue x <*> getValue y
   where increment :: SInteger -> SInteger
         increment = smtFunction "query.increment" (+ 1)
@@ -111,6 +114,7 @@ queryFunctionBodyKind = query $ do n <- freshVar @Integer "n"
                                    x <- freshVar @Integer "x"
                                    constrain $ n .== 5
                                    constrain $ x .== pairSum n
+                                   ensureSat
                                    getValue x
   where pairSum :: SInteger -> SInteger
         pairSum = smtFunction "query.pairSum" $ \n -> let p :: STuple Integer Integer
@@ -124,6 +128,7 @@ queryFunctionUI = query $ do n <- freshVar @Integer "n"
                              constrain $ n .== 5
                              constrain $ x .== applyHelper n
                              constrain $ helper n .== 10
+                             ensureSat
                              getValue x
   where helper :: SInteger -> SInteger
         helper = uninterpret "query.helper"
@@ -137,6 +142,7 @@ queryMutualFunctions = query $ do n <- freshVar @Bool "n"
                                   x <- freshVar @Bool "x"
                                   constrain n
                                   constrain $ x .== isEven n
+                                  ensureSat
                                   getValue x
   where isEven :: SBool -> SBool
         isEven = smtFunctionNoTermination "query.even" $ \b -> ite b (isOdd sFalse) sFalse
@@ -150,6 +156,7 @@ queryBadTermination = query $ do n <- freshVar @Integer "n"
                                  x <- freshVar @Integer "x"
                                  constrain $ n .== 5
                                  constrain $ x .== diverges n
+                                 ensureSat
                                  getValue x
   where diverges :: SInteger -> SInteger
         diverges = smtFunctionWithMeasure "query.diverges" (abs, []) $ \n -> ite (n .<= 0) 0 (diverges (n + 1))

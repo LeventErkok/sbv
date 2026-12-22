@@ -5,6 +5,10 @@
 
   * [BACKWARDS COMPATIBILITY]
 
+      - `getValue` no longer runs `checkSat` implicitly, which could switch models or
+        drop assumptions. Check satisfiability after adding constraints. For terms that
+        need assertions, such as `select` tables, use `registerFunction` before `query`.
+
       - `SChar` now uses Z3's native `Unicode` sort, fixing equality of character-indexed
         arrays. Use Z3 for character terms. String indexing with `(!!)` or `elemAt`
         produces them, as can `reverse`, `map`, `filter`, folds, `elem`, `all` and `any`.

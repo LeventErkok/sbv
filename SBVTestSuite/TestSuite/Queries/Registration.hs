@@ -54,6 +54,7 @@ tests = testGroup "Queries.Registration"
       result <- runSMT $ query $ do
         n <- freshVar @Integer "n"
         constrain $ n .== 1
+        ensureSat
         getValue (half n)
       result == 1 % 2 @? "Expected a rational result from a query-mode definition"
   , testCase "nested rational types first used in query" $ do
@@ -61,6 +62,7 @@ tests = testGroup "Queries.Registration"
         x <- freshVar @(RationalBox, [Rational]) "x"
         let expected = (RationalBox (1 % 2), [2 % 3])
         constrain $ x .== literal expected
+        ensureSat
         getValue x
       result == (RationalBox (1 % 2), [2 % 3]) @? "Expected nested rational values"
   , testCase "explicit nested type registration inside query" $ do
@@ -70,6 +72,7 @@ tests = testGroup "Queries.Registration"
         ensureSat
         x <- freshVar @(RationalBox, [Rational]) "x"
         constrain $ x .== literal (RationalBox (1 % 2), [2 % 3])
+        ensureSat
         getValue x
       result == (RationalBox (1 % 2), [2 % 3]) @? "Explicit registration must reach the solver"
   , testCase "explicit uninterpreted sort registration inside query" $ do
@@ -89,9 +92,79 @@ tests = testGroup "Queries.Registration"
         checkSat
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
+  , queryModelReads
   , tableTests
   , fallbackTests
   ]
+
+-- Initializing a table requires an assertion. A hidden check-sat here used
+-- to switch (x, y) from (10, 0) to (0, 10) in the middle of reading a model.
+queryModelReads :: TestTree
+queryModelReads = testGroup "queryModelReads"
+  [ goldenString "queryModelReads_table" $ do
+      result <- C.try $ runSMT $ do
+        x <- sInteger "x"
+        y <- sInteger "y"
+        constrain $ x + y .== 10
+        query $ do
+          ensureSat
+          before <- (,) <$> getValue x <*> getValue y
+          _ <- getValue (table (x * y - 7))
+          after <- (,) <$> getValue x <*> getValue y
+          pure (before, after)
+      pure $ case result of
+               Left (C.ErrorCall msg) -> msg
+               Right values           -> show values
+  , testCase "before the first check" $ expectSBVError ["Data.SBV.getValue", "checkSat"] $ runSMT $ do
+      x <- sInteger "x"
+      query $ do
+        constrain $ x .== 7
+        getValue x
+  , testCase "new assertion" $ expectSBVError ["Data.SBV.getValue", "checkSat"] $ runSMT $ do
+      x <- sInteger "x"
+      query $ do
+        ensureSat
+        constrain $ x .== 7
+        getValue x
+  , testCase "late array read needs only definitions" $ do
+      result <- runSMT $ do
+        a <- sArray "a" :: Symbolic (SArray Integer Integer)
+        query $ do
+          ensureSat
+          getValue (readArray (writeArray a 1 2) 1)
+      result == 2 @? show result
+  , testGroup "assumptions" $ map assuming [("z3", z3), ("cvc5", cvc5)]
+  ]
+  where table :: SInteger -> SInteger
+        table = select [10, 20, 30] 0
+
+        assuming (nm, cfg) = testGroup nm
+          [ testCase "late table requires a new check" $ withSystemTempDirectory "sbv-model" $ \dir -> do
+              let logFile = dir </> "solver.smt2"
+              result <- runSMTWith cfg{transcript = Just logFile} $ do
+                x <- sInteger "x"
+                query $ do
+                  let check = do cs <- checkSatAssuming [x .== 1]
+                                 io $ cs == Sat @? show cs
+                  check
+                  expectQueryError "checkSatAssuming" $ getValue (table x)
+                  expectQueryError "checkSatAssuming" $ getValue x
+                  check
+                  (,) <$> getValue x <*> getValue (table x)
+              result == (1, 20) @? show result
+              commands <- lines <$> readFile logFile
+              let checks = filter (isPrefixOf "(check-sat") commands
+              length checks == 2 && all (isPrefixOf "(check-sat-assuming") checks @? show checks
+          , testCase "pre-registered table" $ do
+              result <- runSMTWith cfg $ do
+                x <- sInteger "x"
+                registerFunction (table x)
+                query $ do
+                  cs <- checkSatAssuming [x .== 2]
+                  io $ cs == Sat @? show cs
+                  (,,) <$> getValue x <*> getValue (table x) <*> getValue x
+              result == (2, 30, 2) @? show result
+          ]
 
 -- Z3 can share parts of a large table with nested let bindings. Check
 -- the actual interpretation, including any key covered by the default.
@@ -332,11 +405,13 @@ rationalTest testName before inside = testCase testName $ do
       push 1
       x <- freshVar @Rational "x"
       constrain $ x .== 1/2
+      ensureSat
       first <- getValue x
       pop 1
       y <- freshVar_ @Rational
       constrain $ y .== 1/3
       constrain $ y ./= 0
+      ensureSat
       later <- getValue y
       pure (first, later)
   result == (1 % 2, 1 % 3) @? "Expected rational values across incremental contexts, received: " ++ show result

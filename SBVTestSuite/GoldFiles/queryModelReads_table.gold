@@ -1,0 +1,3 @@
+Data.SBV.getValue: Check satisfiability after adding assertions.
+Call checkSat or checkSatAssuming and read all values from the same model.
+If a term needs assertions, use registerFunction on it before entering the query.

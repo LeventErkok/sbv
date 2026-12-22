@@ -438,7 +438,13 @@ send = Trans.send
 retrieveResponse :: String -> Maybe Int -> Query [String]
 retrieveResponse = Trans.retrieveResponse
 
--- | Get the value of a term.
+-- | Get the value of a term in the current model. Check satisfiability first
+-- and again after adding constraints. A new check can change the model, so
+-- read all related values after the same check.
+--
+-- Some terms, such as a 'Data.SBV.select' table, need assertions when first
+-- translated. Use @registerFunction term@ before entering the query or bind
+-- the term to a fresh variable with a constraint before checking satisfiability.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getValue'
 getValue :: SymVal a => SBV a -> Query a
