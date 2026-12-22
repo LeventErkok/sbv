@@ -1,0 +1,5 @@
+Satisfiable. Model:
+  x   = 1 :: Integer
+  x_0 = 2 :: Integer
+  x_2 = 3 :: Integer
+  x_1 = 4 :: Integer

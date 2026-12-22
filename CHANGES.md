@@ -79,7 +79,8 @@
     `getFunction` decodes large Z3 tables with nested `let` bindings.
 
   * Model extraction rejects mismatched types and incomplete parses. Fixed decoding of
-    character sets and rationals read after reals.
+    character sets and rationals read after reals. Duplicate model names now get suffixes
+    such as `_0` and `_1` so dictionary lookups retain every value.
 
   * `getOptimizeResult` supports all optimization styles in queries. Pareto searches
     retain completed fronts on `Unknown`. `getSMTResult` and `caseSplit` report extension

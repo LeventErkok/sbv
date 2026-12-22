@@ -1,0 +1,8 @@
+Solution #1:
+  x_1 = False :: Bool
+  x_0 =  True :: Bool
+  x   = False :: Bool
+Solution #2:
+  x_1 = True :: Bool
+  x   = True :: Bool
+Found 2 different solutions.

@@ -1,0 +1,8 @@
+Solution #1:
+  f_0 = 2 :: Integer
+  f_1 = 3 :: Integer
+  f   = 1 :: Integer
+
+  g :: Bool -> Bool
+  g _ = True
+This is the only solution.

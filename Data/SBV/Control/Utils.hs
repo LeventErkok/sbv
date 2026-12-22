@@ -1467,10 +1467,13 @@ getTopLevelInputs = do
 
 -- | Get observables, i.e., those explicitly labeled by the user with a call to 'Data.SBV.observe'.
 getObservables :: (MonadIO m, MonadQuery m) => m [(Name, CV)]
-getObservables = getObservablesAtIndex Nothing
+getObservables = do os <- getObservablesAtIndex Nothing
+                    pure [(n, v) | (n, Just v) <- os]
 
 -- Independent objectives can have different models, including their observables.
-getObservablesAtIndex :: (MonadIO m, MonadQuery m) => Maybe Int -> m [(Name, CV)]
+-- Keep hidden labels until model names have been assigned, so observeIf cannot
+-- change another value's name between models.
+getObservablesAtIndex :: (MonadIO m, MonadQuery m) => Maybe Int -> m [(Name, Maybe CV)]
 getObservablesAtIndex mbi = do
   State{rObservables} <- queryState
 
@@ -1479,11 +1482,26 @@ getObservablesAtIndex mbi = do
   -- This intentionally reverses the result; since 'rObs' stores in reversed order
   let walk []             !sofar = pure sofar
       walk ((n, f, s):os) !sofar = do cv <- getValueCV mbi s
-                                      if f cv
-                                        then walk os ((n, cv) : sofar)
-                                        else walk os            sofar
+                                      let !v = if f cv then Just cv else Nothing
+                                      walk os ((n, v) : sofar)
 
   walk (F.toList rObs) []
+
+-- Assign names in priority order, independently of the order required by
+-- positional model extraction. Reserve all explicit names before generating
+-- suffixes, including those on conditional observations.
+modelValues :: [(String, CV)] -> [(String, CV)] -> [(String, Maybe CV)]
+            -> ([(String, CV)], [(String, CV)], [(String, CV)])
+modelValues inputs constants observations = (ins, cs, [(n, v) | (n, Just v) <- os])
+  where reserved           = Set.fromList (map fst inputs ++ map fst constants ++ map fst observations)
+        (afterInputs, ins) = mapAccumL assign Map.empty inputs
+        (afterConsts, cs)  = mapAccumL assign afterInputs constants
+        (_, os)            = mapAccumL assign afterConsts observations
+
+        assign next pair@(n, v) = maybe (Map.insert n (0 :: Int) next, pair) fresh (Map.lookup n next)
+          where fresh i | candidate `Set.member` reserved = fresh (i+1)
+                        | True                            = (Map.insert n (i+1) next, (candidate, v))
+                  where candidate = n ++ "_" ++ show i
 
 -- | Get UIs, both constants and functions. This call returns both the before and after query ones.
 -- Generalization of 'Data.SBV.Control.getUIs'.
@@ -1604,7 +1622,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                          pure (sval, nsv)
                                     mkVar nmt = error $ "Data.SBV: Impossible happened; allSat.mkVar. Unexpected: " ++ show nmt
                                 uiVars <- io $ S.fromList <$> mapM mkVar allUiRegs
-                                fastAllSat                                        allModelInputs (uiVars S.>< extractVars) (uiVars S.>< vars) cfg start
+                                fastAllSat (S.length uiVars) allModelInputs (uiVars S.>< extractVars) (uiVars S.>< vars) cfg start
                         else    loop topState (allUiFuns, uiFuns) allUiRegs allModelInputs vars (not (null usorts)) cfg start
 
    where finalize cnt cfg sofar extra
@@ -1677,8 +1695,8 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                        newExpr st KBool (SBVApp NotEqual args)]
                                     _            -> []
 
-         fastAllSat :: S.Seq NamedSymVar -> S.Seq (SVal, NamedSymVar) -> S.Seq (SVal, NamedSymVar) -> SMTConfig -> AllSatResult -> m AllSatResult
-         fastAllSat allInputs extractVars vars cfg start = do
+         fastAllSat :: Int -> S.Seq NamedSymVar -> S.Seq (SVal, NamedSymVar) -> S.Seq (SVal, NamedSymVar) -> SMTConfig -> AllSatResult -> m AllSatResult
+         fastAllSat numConstants allInputs extractVars vars cfg start = do
                 result <- io $ newIORef (0, start, False, Nothing)
                 go result vars
                 (found, sofar, _, extra) <- io $ readIORef result
@@ -1738,18 +1756,22 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                   then Just <$> mapM grab allInputs
                                                                   else pure Nothing
 
-                                                   obsvs <- getObservables
+                                                   obsvs <- getObservablesAtIndex Nothing
 
                                                    uiBindings <- getUIBindings Nothing
 
-                                                   let lassocs = F.toList assocs
-                                                       model   = SMTModel { modelObjectives = []
-                                                                          , modelBindings   = F.toList <$> bindings
-                                                                          , modelAssocs     =    (first T.unpack <$> sortOn fst obsvs)
-                                                                                              <> [(T.unpack n, cv) | (_, (n, (_, cv))) <- lassocs]
-                                                                          , modelUIFuns     = []
-                                                                          , modelUIBindings = uiBindings
-                                                                          }
+                                                   let values = [(T.unpack n, cv) | (_, (n, (_, cv))) <- F.toList assocs]
+                                                       named | numConstants == 0 && null obsvs = values
+                                                             | True                            = obs ++ consts ++ inps
+                                                         where (us, xs)             = splitAt numConstants values
+                                                               (inps, consts, obs) = modelValues xs us (first T.unpack <$> sortOn fst obsvs)
+
+                                                       model = SMTModel { modelObjectives = []
+                                                                        , modelBindings   = F.toList <$> bindings
+                                                                        , modelAssocs     = named
+                                                                        , modelUIFuns     = []
+                                                                        , modelUIBindings = uiBindings
+                                                                        }
                                                        currentResult = Satisfiable cfg model
 
                                                    io $ modifyIORef' finalResult $ \(h, s, e, m) -> let h' = h+1 in h' `seq` (h', s{allSatResults = currentResult : allSatResults s}, e, m)
@@ -1824,7 +1846,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
                                        uiRegVals <- mapM (\ui@(nm, _) -> (nm,) <$> getUICVal Nothing ui) allUiRegs
 
-                                       obsvs <- getObservables
+                                       obsvs <- getObservablesAtIndex Nothing
 
                                        bindings <- let grab i@(getSV -> sv) = case lookupInput fst sv assocs of
                                                                                 Just (_, (_, (_, cv))) -> pure (i, cv)
@@ -1836,11 +1858,12 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
                                        uiBindings <- getUIBindings Nothing
 
-                                       let model = SMTModel { modelObjectives = []
+                                       let values              = [(T.unpack n, cv) | (_, (n, (_, cv))) <- F.toList assocs]
+                                           (inps, consts, obs) = modelValues values (first unBar <$> uiRegVals) (first T.unpack <$> sortOn fst obsvs)
+
+                                           model = SMTModel { modelObjectives = []
                                                             , modelBindings   = F.toList <$> bindings
-                                                            , modelAssocs     =    (first unBar <$> uiRegVals)
-                                                                                <> (first T.unpack <$> sortOn fst obsvs)
-                                                                                <> [(T.unpack n, cv) | (_, (n, (_, cv))) <- F.toList assocs]
+                                                            , modelAssocs     = consts ++ obs ++ inps
                                                             , modelUIFuns     = first unBar <$> uiFunVals
                                                             , modelUIBindings = uiBindings
                                                             }
@@ -2376,7 +2399,7 @@ getModelAtIndex mbi = do
           let name     = fst . snd
               removeSV = snd
               prepare  = S.unstableSort . S.filter (not . mustIgnoreVar cfg . name)
-              assocs   = (removeSV <$> prepare inputAssocs) <> S.fromList (sortOn fst obsvs)
+              assocs   = removeSV <$> prepare inputAssocs
 
           -- collect UIs, and UI functions if requested
           let uiFuns = [ui | ui@(nm, (_, _, SBVType as)) <- uis, length as >  1, allSatTrackUFs cfg, not (mustIgnoreVar cfg (T.pack nm))] -- functions have at least two things in their type!
@@ -2403,9 +2426,12 @@ getModelAtIndex mbi = do
 
           uiBindings <- getUIBindings mbi
 
+          let unpack              = first (unBar . T.unpack)
+              (inps, consts, obs) = modelValues (unpack <$> F.toList assocs) (first unBar <$> uiVals) (unpack <$> sortOn fst obsvs)
+
           pure $ unBarModel $ SMTModel { modelObjectives = []
                                        , modelBindings   = F.toList <$> bindings
-                                       , modelAssocs     = uiVals ++ F.toList (first T.unpack <$> assocs)
+                                       , modelAssocs     = consts ++ inps ++ obs
                                        , modelUIFuns     = uiFunVals
                                        , modelUIBindings = uiBindings
                                        }
@@ -2429,7 +2455,7 @@ unBarModel :: SMTModel -> SMTModel
 unBarModel SMTModel {modelObjectives, modelBindings, modelAssocs, modelUIFuns, modelUIBindings}
    = SMTModel { modelObjectives = ubf       <$> modelObjectives
               , modelBindings   = (ubn <$>) <$> modelBindings
-              , modelAssocs     = ubf       <$> modelAssocs
+              , modelAssocs     = modelAssocs  -- Already unquoted before resolving name collisions.
               , modelUIFuns     = ubf       <$> modelUIFuns
               , modelUIBindings = (ubf <$>) <$> modelUIBindings
               }

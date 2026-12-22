@@ -440,6 +440,9 @@ class Modelable a where
 
   -- | Extract a model dictionary. Extract a dictionary mapping the variables to
   -- their respective values as returned by the SMT solver. Also see `getModelDictionaries`.
+  -- When names collide, inputs take precedence over uninterpreted constants,
+  -- then observations. Other occurrences get the first available suffix
+  -- @_0@, @_1@, etc. Explicit names are reserved even for hidden observations.
   getModelDictionary :: a -> M.Map String CV
 
   -- | Look up a model value by name. Returns 'Nothing' if the name is absent

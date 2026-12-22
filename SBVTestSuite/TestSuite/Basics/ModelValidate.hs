@@ -22,7 +22,7 @@ module TestSuite.Basics.ModelValidate (testsABC, tests)  where
 
 import qualified Control.Exception as C
 import Data.Either (isLeft)
-import Data.List (isPrefixOf, isInfixOf)
+import Data.List (isPrefixOf, isInfixOf, sort, sortOn)
 
 import qualified Data.Set as Set
 
@@ -118,9 +118,77 @@ modelTypeTests = testGroup "modelType"
  where signed = sat $ do x <- sInt8 "x"
                          pure $ x .== -3
 
+duplicateModelNames :: TestTree
+duplicateModelNames = testGroup "duplicateModelNames"
+  [ testCase "input, constant and observation" $ do
+      r <- sat (problem "f")
+      check "f" (2, 1, 3) r
+  , testCase "validation and SMT quoting" $ do
+      r <- satWith z3{validateModel = True} (problem "f'")
+      check "f'" (2, 1, 3) r
+  , testCase "fast allSat" $ do
+      r <- allSatWith cfg (problem "f")
+      checkAll (3, 2, 1) r
+  , testCase "allSat with a function" $ do
+      r <- allSatWith cfg withFunction
+      checkAll (2, 3, 1) r
+  , testCase "reserve explicit suffixes" $ do
+      r <- sat explicitSuffixes
+      assertEqual (show r) [Just 1, Just 2, Just 4, Just (3 :: Integer)]
+                           [getModelValue n r | n <- ["x", "x_0", "x_1", "x_2"]]
+  , testCase "repeated observations" $ do
+      r <- sat $ do x <- sInteger "x"
+                    pure $ observe "seen" x .== 1 .&& observe "seen" (x + 1) .== 2
+      assertEqual (show r) [Just 1, Just (2 :: Integer)] (sort [getModelValue n r | n <- ["seen", "seen_0"]])
+  , testCase "conditional observation reserves its name across models" $ do
+      r <- conditional
+      assertEqual (show r) [Just False, Just True] (sort (getModelValues "x_1" r))
+      assertEqual (show r) [Nothing, Just True] (sort (getModelValues "x_0" r))
+  , testCase "existing input suffix" $ do
+      r <- sat $ do x <- sInteger "f"
+                    y <- sInteger "f"
+                    pure $ x .== 1 .&& y .== 2 .&& (uninterpret "f" :: SInteger) .== 3
+      assertEqual (show r) [Just 1, Just 2, Just (3 :: Integer)] [getModelValue n r | n <- ["f", "f_0", "f_1"]]
+  , goldenVsStringShow "modelNames_sat"         $ sat (problem "f")
+  , goldenVsStringShow "modelNames_function"    $ allSatWith cfg withFunction
+  , goldenVsStringShow "modelNames_suffixes"    $ sat explicitSuffixes
+  , goldenVsStringShow "modelNames_conditional" $ do
+      r <- conditional
+      pure r{allSatResults = sortOn (getModelValue @SMTResult @Bool "x") (allSatResults r)}
+  ]
+  where cfg = z3{allSatMaxModelCount = Just 2}
+        problem :: String -> Predicate
+        problem n = do x <- sInteger n
+                       let y = uninterpret n :: SInteger
+                       pure $ x .== 1 .&& y .== 2 .&& observe n (x + y) .== 3
+
+        withFunction :: Predicate
+        withFunction = do let g = uninterpret "g" :: SBool -> SBool
+                          constrain $ g sTrue .&& g sFalse
+                          problem "f"
+
+        explicitSuffixes :: Predicate
+        explicitSuffixes = do x <- sInteger "x"
+                              y <- sInteger "x_0"
+                              pure $ x .== 1 .&& y .== 2 .&& observe "x" (x + y) .== 3 .&& observe "x_1" (y + y) .== 4
+
+        conditional = allSatWith z3{allSatMaxModelCount = Just 3} $ do
+                        x <- sBool "x"
+                        pure $ observe "x" x ./= observeIf id "x_0" (sNot x)
+
+        check :: String -> (Integer, Integer, Integer) -> SatResult -> IO ()
+        check n order r = do
+          assertEqual (show r) [Just 1, Just 2, Just (3 :: Integer)] [getModelValue k r | k <- [n, n ++ "_0", n ++ "_1"]]
+          assertEqual "positional order" (Just order) (extractModel r)
+
+        checkAll order r = case allSatResults r of
+                             [m] -> check "f" order (SatResult m)
+                             _   -> assertFailure (show r)
+
 tests :: TestTree
 tests = testGroup "Basics.ModelValidate" $ [
              modelTypeTests
+           , duplicateModelNames
            , goldenCapturedIO "validate_1" $ t  satWith    t1
            , goldenCapturedIO "validate_2" $ t  satWith    t2
            , goldenCapturedIO "validate_3" $ t  satWith    t3

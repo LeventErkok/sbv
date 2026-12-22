@@ -1,0 +1,4 @@
+Satisfiable. Model:
+  f_0 = 2 :: Integer
+  f   = 1 :: Integer
+  f_1 = 3 :: Integer
