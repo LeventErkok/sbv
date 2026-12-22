@@ -80,6 +80,7 @@ classify = uninterpret "classify"
 --   classify L_1 = 1
 --   classify _   = 0
 -- Found 3 different solutions.
+-- Differences in "classify" do not count as separate solutions because its type contains an uninterpreted sort.
 genLs :: Predicate
 genLs = do [l, l0, l1, l2] <- symbolics ["l", "l0", "l1", "l2"]
            constrain $ classify l0 .== 0

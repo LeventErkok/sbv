@@ -35,3 +35,4 @@ Solution #4:
   len L_1 = 1
   len _   = 0
 Found 4 different solutions.
+Differences in "len" do not count as separate solutions because its type contains an uninterpreted sort.

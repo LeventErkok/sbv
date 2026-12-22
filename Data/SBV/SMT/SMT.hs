@@ -37,7 +37,7 @@ module Data.SBV.SMT.SMT (
        -- * Results of various tasks
        , ThmResult(..)
        , SatResult(..)
-       , AllSatResult(..)
+       , AllSatResult(..), allSatTracksFunction, allSatFunctionNotes
        , SafeResult(..)
        , OptimizeResult(..)
        )
@@ -74,7 +74,7 @@ import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data
 import Data.SBV.Core.Symbolic (SMTEngine, State(..), mustIgnoreVar, ProgInfo(..))
 import Data.SBV.Core.Concrete (showCV)
-import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero, sameModelKind)
+import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero, sameModelKind, hasUninterpretedSorts)
 
 import Data.SBV.Core.SizedFloats(FloatingPoint(..))
 
@@ -83,7 +83,7 @@ import Data.SBV.SMT.Utils     ( showTimeoutValue, alignPlain, debug, mergeSExpr,
                               )
 
 import Data.SBV.Utils.PrettyNum
-import Data.SBV.Utils.Lib       (joinArgs, splitArgs, needsBars, showText, unQuote)
+import Data.SBV.Utils.Lib       (joinArgs, splitArgs, needsBars, showText, unQuote, unBar)
 import Data.SBV.Utils.SExpr     (parenDeficit, nameSupply)
 
 import qualified System.Timeout as Timeout (timeout)
@@ -167,24 +167,42 @@ instance Show SafeResult where
         where loc   = maybe "" (++ ": ") mbLoc
               tag s = loc ++ msg ++ ": " ++ s
 
+-- | A function table can refer to elements whose names are local to one model.
+-- We cannot use such a table to block that interpretation in the next model.
+allSatTracksFunction :: SBVType -> Bool
+allSatTracksFunction (SBVType ks) = not (any hasUninterpretedSorts ks)
+
+-- | Explain which displayed functions were excluded from the count. The
+-- signatures are the same in every solution, so inspecting one suffices.
+allSatFunctionNotes :: AllSatResult -> [String]
+allSatFunctionNotes AllSatResult{allSatResults = Satisfiable _ m : _} =
+  [ "Differences in " ++ show (unBar nm) ++ " do not count as separate solutions because its type contains an uninterpreted sort."
+  | (nm, (_, t, _)) <- modelUIFuns m, not (allSatTracksFunction t)
+  ]
+allSatFunctionNotes _ = []
+
 -- The Show instance of AllSatResults.
 instance Show AllSatResult where
-  show AllSatResult { allSatMaxModelCountReached  = l
-                    , allSatSolverReturnedUnknown = u
-                    , allSatSolverReturnedDSat    = d
-                    , allSatResults               = xs
-                    } = go (0::Int) xs
+  show r@AllSatResult { allSatMaxModelCountReached  = l
+                      , allSatSolverReturnedUnknown = u
+                      , allSatSolverReturnedDSat    = d
+                      , allSatResults               = xs
+                      } = go (0::Int) xs
     where
+          notes = allSatFunctionNotes r
+
           go c (s:ss) = let c'      = c+1
                             (ok, o) = sh c' s
                         in c' `seq` if ok then o ++ "\n" ++ go c' ss else o
-          go c [] | l         = "Search stopped since model count request was reached."
-                  | d         = "Search stopped since the result was delta-satisfiable."
-                  | u         = found ++ "Search stopped because the solver returned unknown."
-                  | c == 0    = "No solutions found."
-                  | c == 1    = "This is the only solution."
-                  | otherwise = many
-            where found | c == 0    = ""
+          go c [] = intercalate "\n" (summary : notes)
+            where summary | l                    = "Search stopped since model count request was reached."
+                          | d                    = "Search stopped since the result was delta-satisfiable."
+                          | u                    = found ++ "Search stopped because the solver returned unknown."
+                          | c == 0               = "No solutions found."
+                          | c == 1 && null notes = "This is the only solution."
+                          | c == 1               = "Found one solution."
+                          | otherwise            = many
+                  found | c == 0    = ""
                         | c == 1    = "Found one solution. "
                         | otherwise = many ++ " "
                   many = "Found " ++ show c ++ " different solutions."

@@ -74,7 +74,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , GeneralizedCV(..), ExtCV(..)
                               )
 
-import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV, symbolicEnv, SymbolicT
+import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV, symbolicEnv, SymbolicT, ADTOp(..), SeqOp(..)
                               , MonadQuery(..), QueryContext(..), VarContext(..), ModelState(..)
                               , registerLabel, svMkSymVar, validationRequested, checkMeasureContext
                               , isSafetyCheckingIStage, isSetupIStage, isRunIStage, IStage(..), QueryT(..)
@@ -87,11 +87,11 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV
 
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
-import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, containsRationalIn, substituteADTVars)
+import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, containsRationalIn, substituteADTVars, adtDefinitions, modelFieldKind)
 import Data.SBV.Core.Concrete    (maxSMTChar, setNonElements)
-import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqual)
+import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqual, svInteger)
 
-import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), OptimizeResult(..))
+import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), allSatTracksFunction, allSatFunctionNotes, OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
 import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions)
 import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
@@ -1206,7 +1206,7 @@ recoverKindedValue si k e =
         interpretADT :: Kind -> SExpr -> (String, [(Kind, CVal)])
         interpretADT adtK@(KADT _ _ cks) expr
            | isUninterpreted adtK
-           = case expr of
+           = case removeAS expr of
                ECon s -> (simplifyECon s, [])
                _      -> bad ["Unexpected expression value for uninterpreted kind."]
            | Just ks <- cstr `lookup` cks
@@ -1530,9 +1530,9 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
                          -- We can only "allSat" if all component types themselves are interpreted. (Otherwise
                          -- there is no way to reflect back the values to the solver.)
-                         collectAcceptable []                                sofar = pure sofar
-                         collectAcceptable ((nm, (_, _, t@(SBVType ats))):rest) sofar
-                           | not (any hasUninterpretedSorts ats)
+                         collectAcceptable []                     sofar = pure sofar
+                         collectAcceptable ((nm, (_, _, t)):rest) sofar
+                           | allSatTracksFunction t
                            = collectAcceptable rest (nm : sofar)
                            | True
                            = do queryDebug [ "*** SBV.allSat: Uninterpreted function: " <> T.pack nm <> " :: " <> showText t
@@ -1609,15 +1609,17 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                     mkVar nmt = error $ "Data.SBV: Impossible happened; allSat.mkVar. Unexpected: " ++ show nmt
                                 uiVars <- io $ S.fromList <$> mapM mkVar allUiRegs
                                 fastAllSat                                        allModelInputs (uiVars S.>< extractVars) (uiVars S.>< vars) cfg start
-                        else    loop       topState (allUiFuns, uiFuns) allUiRegs allModelInputs                                        vars  cfg start
+                        else    loop topState (allUiFuns, uiFuns) allUiRegs allModelInputs vars (not (null usorts)) cfg start
 
    where finalize cnt cfg sofar extra
                 = when (allSatPrintAlong cfg) $ do
+                    let notes = allSatFunctionNotes sofar
                     unless (null (allSatResults sofar)) $ io $ putStrLn $ case cnt - 1 of
-                      1 | isNothing extra && not (allSatMaxModelCountReached sofar) -> "This is the only solution."
+                      1 | null notes && isNothing extra && not (allSatMaxModelCountReached sofar) -> "This is the only solution."
                         | True -> "Found one solution."
                       n -> "Found " ++ show n ++ " different solutions."
                     mapM_ (io . putStrLn) extra
+                    mapM_ (io . putStrLn) notes
 
          -- Both enumeration algorithms must block a model by object equality,
          -- even when the floats distinguishing two models are inside another ADT.
@@ -1628,6 +1630,38 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
            | True             = sv `svEqual` val
            where k   = kindOf sv
                  val = SVal k (Left cv)
+
+         -- Expose uninterpreted elements so they share a partition with all
+         -- other occurrences of the same sort. A changed constructor or length
+         -- already satisfies the blocking disjunction, so the values of selectors
+         -- on a different constructor or past the end of a list do not matter.
+         modelFields :: (SVal, CV) -> [(SVal, CV)]
+         modelFields (root, value) = walk root value
+           where defs = adtDefinitions (kindOf root)
+
+                 walk sv cv@(CV k v)
+                   | isUninterpreted k || not (hasUninterpretedSorts k) = [(sv, cv)]
+                   | True = case (k, v) of
+                       (KTuple ks, CTuple xs) ->
+                         concat [walk (project fk (TupleAccess i (length ks)) []) (CV fk x)
+                                | (i, (fk, x)) <- zip [1..] (zip ks xs)]
+                       (KADT{}, CADT (c, fs)) ->
+                         (project KBool (ADTOp (ADTTester ("is-" <> T.pack c) KBool)) [], trueCV)
+                         : concat [walk (project fk (ADTOp (ADTAccessor field fk)) []) (CV fk x)
+                                  | (i, (t, x)) <- zip [(1::Int)..] fs
+                                  , let fk    = modelFieldKind defs t
+                                        field = "get" <> T.pack c <> "_" <> showText i]
+                       (KList ek, CList xs) ->
+                         (project KUnbounded (SeqOp (SeqLen ek)) [], mkConstCV KUnbounded (length xs))
+                         : concat [walk (project ek (SeqOp (SeqNth ek)) [svInteger KUnbounded i]) (CV ek x)
+                                  | (i, x) <- zip [0..] xs]
+                       (KSet{},   _) -> unsupported
+                       (KArray{}, _) -> unsupported
+                       _ -> error $ "Data.SBV.allSat: Unexpected model value: " ++ show cv
+                   where project fk op args = SVal fk $ Right $ cache $ \st -> do
+                                 vs <- mapM (svToSV st) (sv : args)
+                                 newExpr st fk (SBVApp op vs)
+                         unsupported = error $ "Data.SBV.allSat: Cannot block a model with an uninterpreted sort inside an array or set: " ++ show k
 
          -- Solver names for elements of an uninterpreted sort are local to
          -- one model. Block exactly its equality pattern, independently for
@@ -1757,12 +1791,14 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
          -- All sat loop. This is slower, as it implements the reject-the-previous model and loop around logic. But
          -- it can handle uninterpreted sorts; so we keep it here as a fall-back.
-         loop topState (allUiFuns, uiFunsToReject) allUiRegs allInputs vars cfg = go (1::Int)
+         loop topState (allUiFuns, uiFunsToReject) allUiRegs allInputs vars hasUSorts cfg = go (1::Int)
            where go :: Int -> AllSatResult -> m AllSatResult
                  go !cnt !sofar
                    | Just maxModels <- allSatMaxModelCount cfg, cnt > maxModels
                    = do queryDebug ["*** Maximum model count request of " <> showText maxModels <> " reached, stopping the search."]
-                        when (allSatPrintAlong cfg) $ io $ putStrLn "Search stopped since model count request was reached."
+                        when (allSatPrintAlong cfg) $ io $ do
+                          putStrLn "Search stopped since model count request was reached."
+                          mapM_ putStrLn (allSatFunctionNotes sofar)
                         pure $! sofar { allSatMaxModelCountReached = True }
                    | True
                    = do queryDebug ["Looking for solution " <> showText cnt]
@@ -1814,9 +1850,11 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                             }
                                            m = Satisfiable cfg model
 
-                                           -- Named constants and free variables can belong to the same class.
-                                           (uninterpreteds, interpreteds) = partition (isUninterpreted . kindOf . fst)
-                                                                              (uiRegSVs ++ map (snd . snd) (F.toList assocs))
+                                           -- Named constants, free variables and their fields can share a class.
+                                           inputs = uiRegSVs ++ map (snd . snd) (F.toList assocs)
+                                           (uninterpreteds, interpreteds)
+                                             | hasUSorts = partition (isUninterpreted . kindOf . fst) (concatMap modelFields inputs)
+                                             | True      = ([], inputs)
 
                                            uiRegSVs = [(cvt n (kindOf cv), cv) | (n, cv) <- uiRegVals]
                                              where cvt :: String -> Kind -> SVal
@@ -1929,7 +1967,8 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
                                                   -- send the disallow clause and the uninterpreted rejector:
                                                   case (disallow, rejectFuncs) of
-                                                     (Nothing, Nothing) -> pure resultsSoFar
+                                                     (Nothing, Nothing) -> do finalize (cnt+1) cfg resultsSoFar Nothing
+                                                                              pure resultsSoFar
                                                      (Just d,  Nothing) -> do constrain d
                                                                               go (cnt+1) resultsSoFar
                                                      (Nothing, Just f)  -> do send True $ "(assert " <> T.pack f <> ")"

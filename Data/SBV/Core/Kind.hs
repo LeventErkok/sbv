@@ -31,7 +31,7 @@
 module Data.SBV.Core.Kind (
           Kind(KBool, KBounded, KUnbounded, KReal, KFloat, KDouble, KFP, KRational, KChar, KString, KVar, KApp, KADT, KList, KSet, KTuple, KArray)
         , HasKind(..), smtType, hasUninterpretedSorts
-        , withADTDependencies, withADTOrigin, adtOrigin, adtKindDependencies, adtDefinitions, resolveADT, sameModelKind
+        , withADTDependencies, withADTOrigin, adtOrigin, adtKindDependencies, adtDefinitions, resolveADT, sameModelKind, modelFieldKind
         , BVIsNonZero, ValidFloat, intOfProxy
         , showBaseKind, needsFlattening
         , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
@@ -202,6 +202,19 @@ resolveADT defs n args = case [(ps, cs) | KADT m ps cs <- defs, n == m] of
    (ps, cs) : _ | length ps == length args -> KADT n (zip (map fst ps) args) cs
                 | True -> error $ "Data.SBV: Wrong number of type arguments for " ++ n
    [] -> error $ "Data.SBV: Missing ADT definition for " ++ n
+
+-- | A field decoded from a model can refer to declarations in its parent.
+-- Before using it as a standalone symbolic expression, restore those
+-- declarations and their Haskell origins. Expand only the type application
+-- and its arguments, leaving recursive references in the schema alone.
+modelFieldKind :: [Kind] -> Kind -> Kind
+modelFieldKind defs = G.transform expand . byName
+  where expand (KApp n args) = withADTDependencies defs $ case lookup n origins of
+                                 Just origin -> withADTOrigin origin k
+                                 Nothing     -> k
+          where k = resolveADT defs n args
+        expand k = k
+        origins = [(n, origin) | d@(KADT n _ _) <- defs, Just origin <- [adtOrigin d]]
 
 -- | Built in kind for rounding mode
 kRoundingMode :: Kind
@@ -685,7 +698,7 @@ isSomeKindOfFloat k = isFloat k || isDouble k || isFP k
 
 -- | Do we have a completely uninterpreted sort lying around anywhere?
 hasUninterpretedSorts :: Kind -> Bool
-hasUninterpretedSorts = any isUninterpreted . expandKinds
+hasUninterpretedSorts = anyStored KeysAndValues [] isUninterpreted
 
 instance (Typeable a, HasKind a) => HasKind [a] where
    kindOf x | isKString @[a] x = KString

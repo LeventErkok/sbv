@@ -3,231 +3,102 @@
 
 ### Version 14.10, Not yet released
 
-  * [BACKWARDS COMPATIBILITY] A variety of fixes to TP interface, fixing corner-case bugs
-    and strengthening the checks:
+  * [BACKWARDS COMPATIBILITY]
 
-      - In **TP**, give distinct functions distinct names within `runTP`. `recall`
-        now checks types. Dry-run proofs and induction hypotheses cannot escape
-        their scope, even when instantiated with `at`.
-        Proofs using axioms are marked `[Modulo: Axioms ...]` and
-        `rootOfTrust` lists the axioms. Induction now checks the base case
-        independently of the assumptions introduced for the inductive step.
-        Strong induction reports assumptions used to justify its measure
-        in `rootOfTrust`. Termination helpers supplied via `measureLemma` or
-        `measureLemmaWith` must be proved without user axioms.
+      - `SChar` now uses Z3's native `Unicode` sort, fixing equality of character-indexed
+        arrays. Use Z3 for character terms. String indexing with `(!!)` or `elemAt`
+        produces them, as can `reverse`, `map`, `filter`, folds, `elem`, `all` and `any`.
+        On cvc5, use `listToListAt` for a one-character substring. Whole-string operations
+        still work. Set `supportsChars` in custom `SolverCapabilities` records.
 
-      - **Termination checks** reject circular and unchecked dependencies in
-        measures, contracts and helpers. Replace self-referential measures with
-        contracts (see `TP/Reverse.hs`). Every recursive call must decrease the
-        measure at each use. SBV rejects recursion inside `lambdaArray` or quantifiers.
-        To infer structural recursion on an ADT, SBV now checks that every
-        field access on the way to a recursive argument matches its constructor
-        on every path to the call. Use `sCase` to make these guards explicit.
+      - SMT array indices can no longer contain rationals or sets of floats. Their SMT
+        encodings used to admit invalid indices where two arrays can differ even if they
+        agree at every valid index. Rational elements, `SSet Rational`, concrete
+        evaluation and C generation are unaffected.
 
-      - `MeasureHelper` is now abstract. Use `measureLemma` or `measureLemmaWith`
-        from `Data.SBV.TP` to supply a proof for a termination check.
+      - `EqSymbolic` derives `.===` field by field, independently of `.==`. Instances
+        without `Generic` must define `.===`. Use `(.===) = (.==)` to keep the old
+        default.
 
-      - Use TP for **infinite lists**, productive functions and floating-point
-        enumerations. Each recursive call in a productive function must
-        occur under a result constructor. TP marks proofs that depend on these
-        functions `[Modulo: f is infinite]`. Outside TP, use `constrain $ n ./= m`
-        to rule out a zero symbolic step in `[n, m .. k]` or bounded `[n, m ..]`.
+      - `safe` and `safeWith` now check assertions in returned values. Results must
+        support `output`. For custom types, output the symbolic fields and return `()`.
 
-      - **Reserved names** include the `sbv.` prefix, `sN`, `lN_sN` and `argsN`.
-        SBV rejects conflicting names for functions, relations, uninterpreted
-        values and `some`, and names containing `|`, `\` or control characters.
+      - Replace `maxBVWith` and `minBVWith` with `maxBV` and `minBV` inside `runSMTWith`.
 
-      - SBV now rejects distinct types declared with `mkSymbolic` that share
-        an unqualified name in one solver session. Previously, using one
-        SMT sort for both types could give a false proof. Multiple instances
-        of the same parameterized type remain supported.
+      - SBV reserves `Unicode` as a sort name and `sbv.`, `sN`, `lN_sN` and `argsN` for
+        internal names. SBV rejects names containing `|`, `\` or control characters,
+        conflicting declarations and distinct `mkSymbolic` types sharing an unqualified
+        name.
 
-      - Equal **rationals** are now interchangeable in containers and function
-        arguments. `.%` handles negative denominators.
-        For `.%` and `/`, a literal zero divisor is an error, a symbolic zero
-        gives an unspecified rational, and generated C aborts on division by zero.
-        `sRealToSRational` is unspecified for irrational inputs. To require
-        `x` to be rational, use `constrain $ sRationalToSReal (sRealToSRational x) .== x`.
+      - If overriding `SBV_CVC5_OPTIONS`, include `--arrays-exp` for constant arrays.
 
-      - In **nested and recursive ADTs**, SBV checks rationals and sets of
-        floats. Recursive checks can be slow. SBV rejects growing types
-        that need infinitely many checks when registering the type.
-        Equality and list operations now reject unsupported comparisons of
-        ADTs containing floats. Use `.===` for object equality.
+      - Diagnostics now spell `Counterexample` without a hyphen.
 
-      - **Sets of floats** treat both zeros as one element and exclude `NaN`.
-        Proofs reject composite elements containing floats. For elements
-        containing rationals, `full` and `complement` work only when SBV can
-        evaluate them without the solver. Both now work on `SSet Char` in Z3.
+      - TP checks proof scope, `recall` types and induction base cases more strictly. Give
+        distinct functions distinct names within `runTP`. `rootOfTrust` now lists user
+        axioms and the assumptions behind strong induction measures.
 
-      - **Array equality** could distinguish arrays that agreed at every
-        valid index. SBV now uses Z3's native `Unicode` sort for characters,
-        so every index of an `SArray Char a` is a character. SBV rejects SMT
-        arrays whose indices contain rationals or sets of floats, even for
-        reads. Rational elements and `SSet Rational` remain supported.
-        This restriction applies only to SMT, leaving concrete evaluation
-        and C generation unchanged.
+      - `MeasureHelper` is abstract. Use `measureLemma` or `measureLemmaWith` with
+        axiom-free proofs. Termination checks reject circular or unchecked dependencies,
+        unguarded recursive field accesses and recursion under quantifiers or
+        `lambdaArray`. Use contracts for self-referential measures and `sCase` for
+        constructor guards.
 
-      - Dropping cvc5 support for `SChar` is a **breaking change**.
-        Use Z3 when a query produces character terms. This includes
-        string indexing with `(!!)` or
-        `elemAt`, and can include `reverse`, `map`, `filter`, `foldl`, `foldr`,
-        `elem`, `all` and `any` on strings. On cvc5, use `listToListAt s i`
-        for a one-character substring at a valid index. Whole-string
-        operations still work, including `concat` on `SList String`, which
-        folds over strings. Custom solver records must set `supportsChars`
-        in `SolverCapabilities`. Only Z3 currently enables this extension.
-        The sort name `Unicode` is reserved.
+      - Use TP for infinite lists, productive functions and floating-point enumerations.
+        Outside TP, use `constrain $ n ./= m` to exclude zero steps in `[n, m .. k]`.
 
-      - SBV rejects **characters** above `'\x2FFFF'` in character and string
-        literals. Symbolic `chr` needs a logic with uninterpreted functions.
+      - `Lists.CountOutAndTransfer` moved to `TP.CountOutAndTransfer`. Replace `coatCheck
+        n` with `runTP coatCheck`. New TP examples cover list deletion, the horses
+        induction fallacy and the AES-128 round trip.
 
-  * [BACKWARDS COMPATIBILITY] `EqSymbolic` now derives strong equality
-    (`.===`) independently of ordinary equality (`.==`). The generic default
-    uses `.===` on each field, so two NaNs compare equal and signed zeros
-    compare unequal. This also affects `./==`.
+      - Equal rationals are interchangeable in containers and function arguments. Improved
+        linear rational solving and fixed negative denominators. Rational division by zero
+        is an error for literal zero, unspecified for symbolic zero and fatal in C.
+        `sRealToSRational` is unspecified for irrational inputs.
 
-    Hand-written instances without `Generic` must now define `.===`. With
-    `Generic`, a custom `.==` that ignores a field can still compile while
-    `.===` starts comparing that field. In either case, add `(.===) = (.==)`
-    to your instance to keep the previous default.
+      - Tightened validity checks in nested and recursive ADTs. Use `.===` for object
+        equality on ADTs containing floats. Float sets merge signed zeros and exclude NaN.
+        Proofs reject sets of composite elements containing floats. `full` and
+        `complement` work on character sets in Z3 but require concrete evaluation for
+        rationals.
 
-  * [BACKWARDS COMPATIBILITY] Replace `maxBVWith` and `minBVWith` with `maxBV`
-    and `minBV`. Select the solver with `runSMTWith`. Both functions now report
-    the solver used.
+      - Character and string literals reject code points above `0x2FFFF`. Out-of-range
+        `chr` is unspecified. Symbolic `chr` requires uninterpreted functions. Fixed
+        backslash escaping. SBV now uses SMT-LIB's `str.to_int` and `str.from_int` in
+        place of `str.to.int` and `int.to.str`.
 
-  * [BACKWARDS COMPATIBILITY] Diagnostics now print `Counterexample` instead
-    of `Counter-example`.
+  * `wpProve` checks every measure component and nested loop termination. `traceExecution`
+    checks invariants after the final iteration.
 
-  * [BACKWARDS COMPATIBILITY] Moved `Documentation.SBV.Examples.Lists.CountOutAndTransfer`
-    to `Documentation.SBV.Examples.TP.CountOutAndTransfer`. Replace `coatCheck n`
-    with `runTP coatCheck` to prove the card trick for all finite deck sizes.
+  * `allSat` tracks equality of uninterpreted values across variables, named constants,
+    tuples, ADTs and lists. It rejects blocking arrays or sets containing uninterpreted
+    sorts. The summary names excluded functions and reports `Unknown`.
 
-  * cvc5 now uses `--arrays-exp` for constant arrays. Include this flag if you
-    override `SBV_CVC5_OPTIONS`.
+  * `allSat` handles quoted function names and quantifier-free logics such as `QF_UFBV`.
+    `getFunction` decodes large Z3 tables with nested `let` bindings.
 
-  * SBV now uses the standard SMT-LIB 2 names `str.to_int` (instead of
-    `str.to.int`) and `str.from_int` (instead of `int.to.str`).
+  * Model extraction rejects mismatched types and incomplete parses. Fixed decoding of
+    character sets and rationals read after reals.
 
-  * Infer termination measures from string lengths in tuples, including
-    the arguments of `foldl`, `foldr`, `all` and `any` on symbolic strings.
+  * `getOptimizeResult` supports all optimization styles in queries. Pareto searches
+    retain completed fronts on `Unknown`. `getSMTResult` and `caseSplit` report extension
+    fields.
 
-  * Fix conflicting definitions when `foldl` or `foldr` uses the same
-    function with different closure environments.
+  * Fixed nested timeouts and lost definitions, tables and restrictions across `pop` and
+    `resetAssertions`. The latter also preserves objectives.
 
-  * Fix false proofs involving `select` with a symbolic signed index.
-    When a table covered all nonnegative indices (for example, 128 entries
-    for `SInt8`), SBV returned the default even for valid indices.
+  * Fixed unsafe quoting in labels, observations, objectives and soft assertion groups,
+    and accidental reuse of conflicting `smtFunction` definitions.
 
-  * The default `Mergeable.select` now ignores choices beyond the index
-    type's range. Previously, a two-bit unsigned index of zero could select
-    the fifth list instead of the first.
+  * Fixed false proofs from `select` with signed indices and wraparound in
+    `Mergeable.select`. Fixed `distinctExcept` on literals and floats, and strong equality
+    for `Maybe`.
 
-  * Fix `distinctExcept` on concrete inputs. It now removes the exceptions
-    before checking the remaining values for duplicates.
+  * Added `Data.SBV.List.delete`. Fixed list difference, floating-point comparisons and
+    extrema, folds with captured variables, and `null` in generated C.
 
-  * Fix `distinctExcept` on symbolic floating-point values. As with `distinct`,
-    the two signed zeros compare equal and repeated NaNs count as distinct.
-
-  * Fix strong equality (`.===`) and inequality (`./==`) for Haskell's
-    `Maybe`. Comparing two `Just` values now uses strong equality on their contents.
-
-  * Fix `Data.SBV.Char.chr` on literal integers outside the range 0 through
-    0x2FFFF. These now give the same unspecified character as a symbolic
-    input of equal value. Previously they could raise an exception or wrap
-    around to a different code point.
-
-  * Fix `toSFloat` on `SFloatingPoint` literals. It now rounds directly to
-    single precision in the requested rounding mode, avoiding double rounding.
-
-  * Fix floating-point ranges such as `[sEnum| sNaN .. 1 |]` that could
-    loop or overflow the stack. As in Haskell, a NaN in the current value
-    or the adjusted bound ends the range.
-
-  * `getModelValue` now returns `Nothing` for a mismatched kind. Previously,
-    looking up an `Int8` value of -3 as a `Word8` could give `Just 253`.
-    If a positional model fails to parse or leaves values unused,
-    `extractModel` returns `Nothing` and `getModelAssignment` returns `Left`.
-
-  * Fix missing `allSat` solutions for variables and named constants of
-    uninterpreted sorts. Three unconstrained variables of the same sort
-    now give all five possible equality patterns.
-
-  * `allSat` now uses reserved internal names when blocking uninterpreted
-    function models. This fixes solver errors for quoted names such as
-    `f'` and collisions with user-defined names such as `f_model1`.
-
-  * `allSat` can now enumerate uninterpreted functions under quantifier-free
-    logics such as `QF_UFBV`. It uses fresh constants to identify inputs
-    where a function differs from a previous model.
-
-  * Prevent line breaks in labels, observations and objective names from
-    introducing SMT-LIB commands that could produce false proofs or wrong
-    optima. Model lookup still uses the original names.
-
-  * `assertWithPenalty` now uses internal SMT-LIB identifiers for named
-    groups. Group names can contain spaces and punctuation without changing
-    the solver commands or colliding with numeric objectives.
-
-  * Fix a bug where `smtFunction` could silently reuse an earlier definition
-    after garbage collection. SBV now rejects conflicting definitions under
-    the same name even when their stable names have the same hash.
-
-  * In `Data.SBV.Dynamic`, `svQuot` and `svDivide` now follow SMT-LIB for
-    bit-vector division by zero, including in generated C. The quotient
-    has all bits set unless the dividend is negative, when it is 1.
-    For unbounded integers, `svDivide` now leaves division by zero
-    unspecified, just like `svQuot`. The typed `sQuot` still returns zero.
-
-  * [BACKWARDS COMPATIBILITY] `safe` and `safeWith` now check assertions in
-    values returned by symbolic actions. Previously, a violated assertion
-    could go unreported. The result must now be accepted by `output`.
-    For a custom result type, call `output` on its symbolic fields and
-    return `()`.
-
-  * `Data.SBV.List.null` now compares symbolic lists and strings directly
-    with `nil`. Generated C uses the full list or string length for this
-    check, even with a narrow `cgIntegerSize` or array-valued elements.
-
-  * `getFunction` and model extraction now decode large function tables
-    that Z3 splits across nested `let` bindings.
-
-  * `allSat` now reports when the solver returns `unknown` before finding
-    any solutions. If it found one solution first, it no longer claims
-    that the solution is unique.
-
-  * Z3 and cvc5 solve more linear `SRational` problems in `sat` and `prove`.
-    Z3 also handles rounding better. SBV uses the rational root theorem for
-    equalities such as `x*x .== 2`. Nonlinear inequalities can still time out.
-
-  * Add `Data.SBV.List.delete`. Like Haskell's `delete`, it removes the first
-    occurrence. Fix list difference (`\\`), `minimum`, `maximum` and comparisons
-    involving floating-point elements.
-
-  * Fix backslash escaping in strings and regular expressions. Fix invalid
-    characters from quantifiers and `chr`, and invalid characters or rationals
-    from out-of-bounds indexing and partial ADT accessors.
-
-  * Preserve definitions, symbolic tables and type restrictions across `pop` and `resetAssertions`.
-    Fix nested and interrupted query timeouts, and model reading for sets
-    containing characters and for rationals read after reals.
-
-  * Use `getOptimizeResult` in queries for lexicographic, independent or Pareto
-    optimization. `resetAssertions` preserves objectives. Pareto searches keep
-    completed fronts if the solver returns `Unknown`. `getSMTResult` and `caseSplit`
-    report extension fields. Each `Independent` result carries only its own optimum.
-
-  * Fix rotations with negative or narrow counts. For concrete `IntN`, fix
-    `popCount` on negative values and `quotRem`/`divMod` of `minBound` by `-1`.
-
-  * `wpProve` now requires every loop measure component to be nonnegative,
-    checks termination of nested loops correctly and allows unreachable
-    `Abort` in loops. `traceExecution` checks invariants after the last iteration.
-
-  * New proofs in `Documentation/SBV/Examples/TP` cover `delete` and `\\`
-    (`Lists.hs`), the two-horse counterexample to a flawed induction
-    (`AllHorsesAreNotTheSameColor.hs`) and the AES-128 round trip for every
-    plaintext and key (`AES.hs`).
+  * Fixed `toSFloat` rounding, NaN ranges, rotations and signed `IntN` arithmetic. Dynamic
+    `svQuot` and `svDivide` follow SMT-LIB for bit-vector division by zero.
 
 ### Version 14.9, 2026-10-28
 

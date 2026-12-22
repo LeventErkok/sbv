@@ -9,8 +9,12 @@
 -- Test suite for basic allsat calls
 -----------------------------------------------------------------------------
 
+{-# LANGUAGE EmptyDataDeriving   #-}
+{-# LANGUAGE FlexibleContexts    #-}
+{-# LANGUAGE FlexibleInstances   #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TemplateHaskell     #-}
+{-# LANGUAGE TypeApplications    #-}
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
@@ -19,16 +23,95 @@ module TestSuite.Basics.AllSat(tests) where
 import Utils.SBVTestFramework
 
 import Control.Monad(void)
-import Data.List (isSuffixOf, sort, sortOn)
+import Data.List (isInfixOf, isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
 import Data.Maybe (fromMaybe)
 import Test.Tasty.HUnit (assertEqual)
 
 import qualified Control.Exception as C
+import qualified Data.SBV.Dynamic as D
+import qualified Data.SBV.List as L
+import qualified Data.SBV.Maybe as M
+import qualified Data.SBV.Tuple as T
 
-data Q
+data Q deriving (Eq, Ord)
 data R
 mkSymbolic [''Q, ''R]
+
+data Bundle = EmptyBundle | Bundle Q (Maybe Q)
+mkSymbolic [''Bundle]
+
+compoundSorts :: TestTree
+compoundSorts = testGroup "compoundSorts"
+  [ testCase "Maybe" $ count 2 $ \(_ :: SMaybe Q) -> sTrue
+  , testCase "cvc5 optional values" $ do
+      r <- allSatWith cvc5{allSatMaxModelCount = Just 6} $ \(_ :: SMaybe Q) (_ :: SMaybe Q) -> sTrue
+      complete 5 r
+  , testCase "tuple" $ count 2 $ \(_ :: STuple Q Bool) -> sTrue
+  , testCase "both signed zeros" $ count 2 $ \(t :: STuple Q Float) -> T.snd t .== 0
+  , testCase "nested constructors" $ count 4 $ \(_ :: SBundle) -> sTrue
+  , testCase "two optional values" $ count 5 $ \(_ :: SMaybe Q) (_ :: SMaybe Q) -> sTrue
+  , testCase "named constant" $ count 3 $ do
+      _ <- free "x" :: Symbolic SQ
+      registerFunction (sym "y" :: SMaybe Q)
+  , testCase "shared partition across tuple and input" $ do
+      r <- allSatWith cfg $ do
+             _ <- free "p" :: Symbolic (STuple Q Q)
+             _ <- free "z" :: Symbolic SQ
+             pure sTrue
+      let patterns = [(x == y, x == z, y == z) | m <- getModelDictionaries r
+                                              , let z = D.cvVal (m Map.! "z")
+                                              , D.CV _ (D.CTuple [x, y]) <- [m Map.! "p"]]
+      complete 5 r
+      assertEqual "equality patterns" [(False,False,False), (False,False,True), (False,True,False), (True,False,False), (True,True,True)] (sort patterns)
+  , testCase "list lengths and elements" $ count 4 $ \(xs :: SList Q) -> L.length xs .<= 2
+  , testCase "set" $ unsupported $ \(_ :: SSet Q) -> sTrue
+  , testCase "array index" $ unsupported $ \(_ :: SArray Q Bool) -> sTrue
+  , testCase "array element" $ unsupported $ \(_ :: SArray Bool Q) -> sTrue
+  , testCase "absent array" $ count 1 $ \(m :: SMaybe (ArrayModel Q Bool)) -> M.isNothing m
+  , testCase "single model needs no blocking clause" $ do
+      r <- allSatWith cfg{allSatMaxModelCount = Just 1} $ \(_ :: SArray Bool Q) -> sTrue
+      allSatMaxModelCountReached r @? show r
+      assertEqual "models" 1 (length (allSatResults r))
+  ]
+  where cfg = z3{allSatMaxModelCount = Just 6}
+
+        count n p = allSatWith cfg p >>= complete n
+        complete n r = do
+          not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
+          assertEqual "models" n (length (allSatResults r))
+
+        unsupported p = expectSBVError ["allSat", "uninterpreted sort", "array or set"] (allSatWith cfg p)
+
+ignoredFunctions :: TestTree
+ignoredFunctions = testGroup "allSatIgnoredFunctions"
+  [ testCase "function alone" $ do
+      r <- allSatWith cfg $ registerFunction f
+      assertEqual "models" 1 (length (allSatResults r))
+      "f :: Maybe Q -> Bool" `isInfixOf` show r @? show r
+      ("Found one solution.\n" ++ note "f") `isSuffixOf` show r @? show r
+  , testCase "uninterpreted field in a user datatype" $ do
+      r <- allSatWith cfg $ registerFunction (uninterpret "on bundle" :: SBundle -> SBool)
+      note "on bundle" `isSuffixOf` show r @? show r
+  , testCase "count both values at a given input" $ do
+      r <- allSatWith cfg $ do y <- sBool "y"
+                               pure $ y .== f M.sNothing
+      assertEqual "f Nothing" [Just False, Just True] (sort (getModelValues "y" r))
+      assertEqual "one notice" [note "f"] (filter (isInfixOf "uninterpreted sort") (lines (show r)))
+  , testCase "model limit" $ do
+      r <- allSatWith cfg{allSatMaxModelCount = Just 1} $ registerFunction f
+      ("Search stopped since model count request was reached.\n" ++ note "f") `isSuffixOf` show r @? show r
+  , testCase "tracking disabled" $ do
+      r <- allSatWith cfg{allSatTrackUFs = False} $ registerFunction f
+      "This is the only solution." `isSuffixOf` show r @? show r
+  , testCase "ordinary function" $ do
+      let g = uninterpret "g" :: SBool -> SBool
+      r <- allSatWith cfg $ g sFalse .&& g sTrue
+      "This is the only solution." `isSuffixOf` show r @? show r
+  ]
+  where cfg    = z3{allSatMaxModelCount = Just 5}
+        f      = uninterpret "f" :: SMaybe Q -> SBool
+        note n = "Differences in " ++ show n ++ " do not count as separate solutions because its type contains an uninterpreted sort."
 
 -- Compare equality patterns within each model. Names chosen by the solver
 -- for elements of an uninterpreted sort have no meaning across models.
@@ -150,6 +233,8 @@ tests :: TestTree
 tests =
   testGroup "Basics.AllSat"
     [ sortPartitions
+    , compoundSorts
+    , ignoredFunctions
     , functionNames
     , functionLogic
     , testCase "unknown before the first solution" $ do

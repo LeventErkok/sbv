@@ -108,8 +108,22 @@ allSat = Trans.allSat
 -- equality patterns. For example, two unconstrained variables of the same
 -- uninterpreted sort give two solutions, one where they are equal and one where
 -- they differ. The solver's names for elements of the sort are local to each model.
--- Functions whose argument or result types contain uninterpreted sorts are
--- ignored when distinguishing solutions.
+-- The same pattern includes elements found inside tuples, algebraic data types
+-- and lists. For example, @SMaybe Q@ with an uninterpreted sort @Q@ has two
+-- shapes, @Nothing@ and @Just@. A separate variable of sort @Q@ gives a third
+-- possibility, since the @Just@ field can equal that variable or differ from it.
+-- Blocking an array or set containing an uninterpreted sort is unsupported.
+--
+-- 'allSat' displays functions whose argument or result types contain
+-- uninterpreted sorts and names them in the summary. Differences in their
+-- tables do not count as separate solutions. To count distinct results at
+-- a particular input, equate the application to a fresh variable. For example,
+-- given @f :: SMaybe Q -> SBool@, this counts both possible values at @Nothing@.
+--
+-- @
+-- allSat $ do y <- sBool "y"
+--             pure $ y .== f Data.SBV.Maybe.sNothing
+-- @
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.allSatWith'
 allSatWith :: Satisfiable a => SMTConfig -> a -> IO AllSatResult
