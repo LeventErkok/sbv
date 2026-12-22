@@ -38,7 +38,7 @@ import Data.Maybe (catMaybes)
 
 import Data.SBV.Core.Data     hiding (None)
 import Data.SBV.Trans.Control hiding (getProof)
-import Data.SBV.Core.Symbolic (MonadSymbolic(..), State(sbvContext), getRootState, rSkipMeasureChecks, rMeasureChecks, checkMeasureContext)
+import Data.SBV.Core.Symbolic (MonadSymbolic(..), State(sbvContext), getRootState, variableContext, rSkipMeasureChecks, rMeasureChecks, checkMeasureContext)
 
 import Data.SBV.SMT.SMT
 import Data.SBV.Core.Model
@@ -189,7 +189,7 @@ inductionHypothesis v p = Proof $ ih { uniqId = TPHypothesis, proofScope = tie }
   where Proof ih = internalAxiom "IH" p
 
         tie body = SBV $ SVal KBool $ Right $ cache $ \st -> do
-                     SV _ (NodeId (ctx, _, _)) <- sbvToSV st v
+                     ctx <- variableContext st (unSBV v)
                      if ctx == sbvContext st || ctx == sbvContext (getRootState st)
                         then sbvToSV st body
                         else error $ unlines [ ""

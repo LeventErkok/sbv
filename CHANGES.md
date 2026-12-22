@@ -86,6 +86,8 @@
     retain completed fronts on `Unknown`. `getSMTResult` and `caseSplit` report extension
     fields.
 
+  * Queries now reject symbolic variables from a different solver run.
+
   * Fixed nested timeouts and lost definitions, tables and restrictions across `pop` and
     `resetAssertions`. The latter also preserves objectives.
 

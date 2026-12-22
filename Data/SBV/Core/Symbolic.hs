@@ -42,7 +42,7 @@ module Data.SBV.Core.Symbolic
   , SBVType(..), svUninterpreted, svUninterpretedNamedArgs, newUninterpreted
   , SVal(..)
   , svMkSymVar, sWordN, sWordN_, sIntN, sIntN_
-  , svToSV, svToSymSV, forceSVArg
+  , svToSV, svToSymSV, forceSVArg, variableContext
   , SBVExpr(..), newExpr, isCodeGenMode, isSafetyCheckingIStage, isRunIStage, isSetupIStage
   , Cached, cache, uncache, modifyState, modifyIncState
   , NamedSymVar(..), Name, UserInputs, Inputs(..), getSV, swNodeId
@@ -1827,17 +1827,16 @@ newExpr st k app = do
                                     pure sv
 {-# INLINE newExpr #-}
 
--- | In rare cases, we can get a context mismatch; so make sure the expression is well-formed.
--- This isn't a full solution, but handles the common case (hopefully!)
+-- | Also check expressions assembled directly from internal nodes.
 checkConsistent :: SV -> SBVExpr -> IO ()
-checkConsistent lhs (SBVApp _ args) = mapM_ check args
-   where SV _ (NodeId (lhsContext, _, _)) = lhs
-         check (SV _ (NodeId (rhsContext, _, _)))
-           | lhsContext `compatibleContext` rhsContext
-           = pure ()
-           | True
-           = contextMismatchError lhsContext rhsContext
+checkConsistent (SV _ (NodeId (ctx, _, _))) (SBVApp _ args) = mapM_ (checkContext ctx) args
 {-# INLINE checkConsistent #-}
+
+-- | Node numbers are local to a run. Only global values can be shared across runs.
+checkContext :: SBVContext -> SV -> IO ()
+checkContext ctx (SV _ (NodeId (other, _, _))) =
+   unless (ctx `compatibleContext` other) $ contextMismatchError ctx other
+{-# INLINE checkContext #-}
 
 -- | Are these compatible contexts? Either the same, or one of them is global
 compatibleContext :: SBVContext -> SBVContext -> Bool
@@ -2379,21 +2378,27 @@ newtype Cached a = Cached (State -> IO a)
 cache :: (State -> IO a) -> Cached a
 cache = Cached
 
--- | Uncache a previously cached computation
-uncache :: Cached SV -> State -> IO SV
-uncache = uncacheGen rSVCache
+-- | Inspect the scope of a free variable without importing it into the current
+-- cache. TP needs to diagnose an escaped induction hypothesis itself.
+variableContext :: State -> SVal -> IO SBVContext
+variableContext st (SVal _ (Right (Cached f))) = do SV _ (NodeId (ctx, _, _)) <- f st
+                                                    pure ctx
+variableContext _  (SVal _ (Left _))           = pure globalSBVContext
 
--- | Generic uncaching. Note that this is entirely safe, since we do it in the IO monad.
-uncacheGen :: (State -> IORef (Cache a)) -> Cached a -> State -> IO a
-uncacheGen getCache (Cached f) st = do
-        let rCache = getCache st
+-- | Check ownership before caching a node. A query can send it straight to
+-- the solver without building an expression or waiting for the final context
+-- check in 'runSymbolicInState'. Cache hits have already passed this check.
+uncache :: Cached SV -> State -> IO SV
+uncache (Cached f) st = do
+        let rCache = rSVCache st
         stored <- readIORef rCache
         sn <- f `seq` makeStableName f
         let h = hashStableName sn
         case (h `IMap.lookup` stored) >>= (sn `lookup`) of
           Just r  -> pure r
           Nothing -> do r <- f st
-                        r `seq` R.modifyIORef' rCache (IMap.insertWith (\_ old -> (sn, r) : old) h [(sn, r)])
+                        checkContext (sbvContext st) r
+                        R.modifyIORef' rCache (IMap.insertWith (\_ old -> (sn, r) : old) h [(sn, r)])
                         pure r
 
 -- | Representation of SMTLib Program versions. As of June 2015, we're dropping support

@@ -15,6 +15,8 @@
 
 module TestSuite.Queries.BasicQuery (tests)  where
 
+import qualified Control.Exception as C
+
 import Data.SBV.Control
 
 import Utils.SBVTestFramework
@@ -24,7 +26,62 @@ tests :: TestTree
 tests =
   testGroup "Basics.Query"
     [ goldenCapturedIO "query1" testQuery
+    , queryContexts
     ]
+
+-- Both runs name their first input s0. Sending the other run's s0 to the
+-- solver would constrain or read the local input instead.
+queryContexts :: TestTree
+queryContexts = testGroup "queryContexts"
+  [ goldenString "queryContexts_constrain" $ do
+      r <- C.try $ withInputs $ \b y -> do constrain b
+                                           constrain (sNot y)
+                                           checkSat
+      pure $ case r of
+               Left (C.ErrorCall msg) -> msg
+               Right result           -> show result
+  , rejects "getValue"       $ \b _ -> checkSat >> getValue b
+  , rejects "assumption"     $ \b y -> checkSatAssuming [sNot y, b]
+  , rejects "assumption set" $ \b y -> checkSatAssumingWithUnsatisfiableSet [sNot y, b]
+  , rejects "assignment"     $ \b _ -> mkSMTResult [b |-> True]
+  , rejects "interpolant"    $ \b y -> getInterpolantZ3 [y, b]
+  , rejects "abduct"         $ \b _ -> getAbduct Nothing "a" b
+  , testCase "fresh variable from another query" $ mismatch $ do
+      b :: SBool <- runSMT $ query $ freshVar "b"
+      runSMT $ do _ <- sBool "y"
+                  query $ namedConstraint "foreign" b
+  , testCase "table element" $ mismatch $ do
+      x <- runSMT $ sInteger "x"
+      runSMT $ do i <- sInteger "i"
+                  query $ do constrain $ select [x, 10] 0 i .== (1 :: SInteger)
+                             io $ assertFailure "Accepted a table with a foreign entry"
+  , testCase "table index" $ mismatch $ do
+      i <- runSMT $ sInteger "i"
+      runSMT $ do _ <- sInteger "x"
+                  query $ do constrain $ select [1, 10] 0 i .== (1 :: SInteger)
+                             io $ assertFailure "Accepted a foreign table index"
+  , testCase "before query" $ mismatch $ do
+      b <- runSMT $ sBool "b"
+      runSMT $ do _ <- sBool "y"
+                  constrain b
+                  query $ io $ assertFailure "Reached the query with a foreign constraint"
+  , testCase "local inputs and literals" $ do
+      r <- runSMT $ do y <- sBool "y"
+                       query $ do b <- freshVar "b"
+                                  constrain b
+                                  cs <- checkSatAssuming [sTrue, sNot y]
+                                  (,,,) cs <$> getValue b <*> getValue y <*> getValue sFalse
+      r == (Sat, True, False, False) @? show r
+  ]
+  where mismatch :: IO a -> Assertion
+        mismatch = expectSBVError ["Data.SBV: Mismatched contexts detected."]
+
+        rejects nm action = testCase nm $ mismatch $ withInputs action
+
+        withInputs action = do b <- runSMT $ sBool "b"
+                               runSMT $ do y <- sBool "y"
+                                           setOption $ ProduceUnsatAssumptions True
+                                           query $ action b y
 
 testQuery :: FilePath -> IO ()
 testQuery rf = do r <- runSMTWith defaultSMTCfg{verbose=True, redirectVerbose=Just rf} query1
