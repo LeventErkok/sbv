@@ -157,6 +157,10 @@
     function models. This fixes solver errors for quoted names such as
     `f'` and collisions with user-defined names such as `f_model1`.
 
+  * `allSat` can now enumerate uninterpreted functions under quantifier-free
+    logics such as `QF_UFBV`. It uses fresh constants to identify inputs
+    where a function differs from a previous model.
+
   * Prevent line breaks in labels, observations and objective names from
     introducing SMT-LIB commands that could produce false proofs or wrong
     optima. Model lookup still uses the original names.

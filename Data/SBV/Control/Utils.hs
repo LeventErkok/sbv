@@ -1831,9 +1831,11 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                            -- its own internal names, keeping the user's name only for calls.
                                            modelName = sbvHiddenName ("allSat." ++ show cnt)
 
-                                           -- For each uninterpreted function, create a disqualifying equation
-                                           -- We do this rather brute-force, since we need to create a new function
-                                           -- and do an existential assertion.
+                                           -- A function differs from its old table if they disagree at some input.
+                                           -- This test occurs positively in the blocking clause, so fresh constants
+                                           -- can witness the difference even in a quantifier-free logic. Give each
+                                           -- function and each blocked model its own witnesses. These SMT-only
+                                           -- declarations do not become inputs to the next round of enumeration.
                                            uninterpretedReject :: Maybe [T.Text]
                                            uninterpretedFuns   :: [T.Text]
                                            (uninterpretedReject, uninterpretedFuns) = (uiReject, concat defs)
@@ -1867,19 +1869,16 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                           , "***"
                                                           , "*** NB. If this is a use case you'd like SBV to support, please get in touch!"
                                                           ]
-                                                     mkNotEq idx (nm, (_, SBVType ts, Right vs)) = (reject, def ++ dif)
-                                                       where nm'    = T.pack modelName <> ".fun." <> showText idx
-                                                             reject = nm' <> ".reject"
+                                                     mkNotEq idx (nm, (_, SBVType ts, Right vs)) = (reject, witnesses ++ dif)
+                                                       where prefix = T.pack modelName <> ".fun." <> showText idx
+                                                             reject = prefix <> ".reject"
 
                                                              -- convert a constant
                                                              scv = cvToSMTLib
 
-                                                             (ats, rt) = (init ts, last ts)
-
-                                                             args    = T.unwords ["(" <> p <> " " <> smtType t <> ")" | (p, t) <- zip params ats]
-                                                             res     = smtType rt
-                                                             params  = [T.pack (sbvHiddenName "allSat.arg.") <> showText i | i <- [0 .. length ats - 1]]
-                                                             uparams = T.unwords params
+                                                             ats       = init ts
+                                                             params    = [prefix <> ".arg." <> showText i | i <- [0 .. length ats - 1]]
+                                                             witnesses = ["(declare-fun " <> p <> " () " <> smtType t <> ")" | (p, t) <- zip params ats]
 
                                                              chain (vals, fallThru) = walk vals
                                                                where walk []               = ["   " <> scv fallThru <> T.replicate (length vals) ")"]
@@ -1888,15 +1887,9 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                                      cond as = "(and " <> T.unwords (zipWith eq params as) <> ")"
                                                                      eq p a  = "(= " <> p <> " " <> scv a <> ")"
 
-                                                             def =    ("(define-fun " <> nm' <> " (" <> args <> ") " <> res)
-                                                                   :  chain vs
-                                                                   ++ [")"]
-
-                                                             dif = [ "(define-fun " <>  reject <> " () Bool"
-                                                                   , "   (exists (" <> args <> ")"
-                                                                   , "           (distinct (" <> T.pack nm <> " " <> uparams <> ")"
-                                                                   , "                     (" <> nm' <> " " <> uparams <> "))))"
-                                                                   ]
+                                                             dif = [ "(define-fun " <> reject <> " () Bool"
+                                                                   , "  (distinct (" <> T.pack nm <> " " <> T.unwords params <> ")"
+                                                                   ] ++ chain vs ++ ["  ))"]
 
                                            eqs = interpretedEqs ++ partitionChanges uninterpreteds
 
@@ -1919,10 +1912,10 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                        if not needMoreIterations
                                           then go (cnt+1) resultsSoFar
                                           else do let uiFunRejector   = modelName ++ ".reject"
-                                                      header          = "define-fun " ++ uiFunRejector ++ " () Bool "
+                                                      header          = "define-fun " ++ uiFunRejector ++ " () Bool"
 
                                                       defineRejector []     = pure ()
-                                                      defineRejector [x]    = send True $ "(" <> T.pack header <> x <> ")"
+                                                      defineRejector [x]    = send True $ "(" <> T.pack header <> " " <> x <> ")"
                                                       defineRejector (x:xs) = mapM_ (send True) $ mergeSExpr
                                                                                                                   $  T.pack ("(" ++ header)
                                                                                                                   :  ("        (or " <> x)

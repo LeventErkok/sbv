@@ -21,6 +21,7 @@ import Utils.SBVTestFramework
 import Control.Monad(void)
 import Data.List (isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
+import Data.Maybe (fromMaybe)
 import Test.Tasty.HUnit (assertEqual)
 
 import qualified Control.Exception as C
@@ -101,11 +102,56 @@ functionNames = testGroup "allSatFunctionNames"
           not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
           assertEqual "function interpretations" expected (length (allSatResults r))
 
+-- For either value of x, f x is fixed and f (not x) is free.
+functionLogic :: TestTree
+functionLogic = testGroup "allSatFunctionLogic"
+  [ testCase "automatic logic" $ check z3 Nothing
+  , testCase "explicit QF_UFBV" $ check z3 (Just QF_UFBV)
+  , testCase "cvc5 automatic logic" $ check cvc5 Nothing
+  , testCase "explicit ALL" $ check z3 (Just Logic_ALL)
+  , testCase "tracking disabled" $ check z3{allSatTrackUFs = False} Nothing
+  , testCase "binary function" $ do
+      r <- allSatWith z3{allSatMaxModelCount = Just 17} $ registerFunction (uninterpret "g" :: SBool -> SBool -> SBool)
+      complete r
+      assertEqual "all binary Boolean functions" 16 (length (allSatResults r))
+  , testCase "two functions" $ do
+      let problem :: ConstraintSet
+          problem = do registerFunction (uninterpret "f'" :: SBool -> SBool)
+                       registerFunction (uninterpret "g"  :: SBool -> SBool)
+      r <- allSatWith z3{allSatMaxModelCount = Just 17} problem
+      complete r
+      assertEqual "all pairs of unary Boolean functions" 16 (length (allSatResults r))
+  ]
+  where check :: SMTConfig -> Maybe Logic -> IO ()
+        check cfg logic = do
+          r <- allSatWith cfg{allSatMaxModelCount = Just 5} $ do
+                 mapM_ setLogic logic
+                 x <- sBool "x"
+                 pure $ (uninterpret "f" x :: SBool) .== sNot x
+          complete r
+          if allSatTrackUFs cfg
+             then do let expected = [(x, a, b) | x <- bools, a <- bools, b <- bools, (if x then b else a) /= x]
+                     assertEqual "x, f False, f True" expected (sort (map values (allSatResults r)))
+             else assertEqual "only x" [Just False, Just True] (sort (getModelValues "x" r))
+
+        bools = [False, True]
+
+        values :: SMTResult -> (Bool, Bool, Bool)
+        values m
+          | Just x <- getModelValue "x" m
+          , Just (_, _, Right (rows, def)) <- getModelUIFunValue "f" m
+          = let at a = fromCV $ fromMaybe def (lookup [a] [(map fromCV args, v) | (args, v) <- rows])
+            in (x, at False, at True)
+          | True = error "Expected a Boolean input and a function table"
+
+        complete r = not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
+
 tests :: TestTree
 tests =
   testGroup "Basics.AllSat"
     [ sortPartitions
     , functionNames
+    , functionLogic
     , testCase "unknown before the first solution" $ do
         -- Exercise both enumeration algorithms without relying on a timeout.
         let cfg = z3{solverSetOptions = [], satCmd = "(echo \"unknown\")"}

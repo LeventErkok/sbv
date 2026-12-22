@@ -30,13 +30,12 @@ Looking for solution 1
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 ((as const (Array Bool Bool Bool)) false)))
-[GOOD] (define-fun sbv.internal.allSat.1.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          false
-       )
+[GOOD] (declare-fun sbv.internal.allSat.1.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.1.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.1.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.1.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.1.fun.0.arg.0 sbv.internal.allSat.1.fun.0.arg.1)
+          false
+         ))
 [GOOD] (define-fun sbv.internal.allSat.1.reject () Bool sbv.internal.allSat.1.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.1.reject)
 Looking for solution 2
@@ -44,13 +43,12 @@ Looking for solution 2
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 ((as const (Array Bool Bool Bool)) true)))
-[GOOD] (define-fun sbv.internal.allSat.2.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          true
-       )
+[GOOD] (declare-fun sbv.internal.allSat.2.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.2.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.2.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.2.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.2.fun.0.arg.0 sbv.internal.allSat.2.fun.0.arg.1)
+          true
+         ))
 [GOOD] (define-fun sbv.internal.allSat.2.reject () Bool sbv.internal.allSat.2.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.2.reject)
 Looking for solution 3
@@ -58,14 +56,13 @@ Looking for solution 3
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) true) false false false)))
-[GOOD] (define-fun sbv.internal.allSat.3.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 false)) false
-          true)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.3.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.3.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.3.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.3.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.3.fun.0.arg.0 sbv.internal.allSat.3.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.3.fun.0.arg.0 false) (= sbv.internal.allSat.3.fun.0.arg.1 false)) false
+          true)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.3.reject () Bool sbv.internal.allSat.3.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.3.reject)
 Looking for solution 4
@@ -73,14 +70,13 @@ Looking for solution 4
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) false) false true true)))
-[GOOD] (define-fun sbv.internal.allSat.4.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 true)) true
-          false)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.4.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.4.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.4.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.4.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.4.fun.0.arg.0 sbv.internal.allSat.4.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.4.fun.0.arg.0 false) (= sbv.internal.allSat.4.fun.0.arg.1 true)) true
+          false)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.4.reject () Bool sbv.internal.allSat.4.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.4.reject)
 Looking for solution 5
@@ -91,15 +87,14 @@ Looking for solution 5
               true
               false
               true)))
-[GOOD] (define-fun sbv.internal.allSat.5.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) true
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 true)) true
-          false))
-       )
+[GOOD] (declare-fun sbv.internal.allSat.5.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.5.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.5.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.5.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.5.fun.0.arg.0 sbv.internal.allSat.5.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.5.fun.0.arg.0 true) (= sbv.internal.allSat.5.fun.0.arg.1 false)) true
+          (ite (and (= sbv.internal.allSat.5.fun.0.arg.0 false) (= sbv.internal.allSat.5.fun.0.arg.1 true)) true
+          false))
+         ))
 [GOOD] (define-fun sbv.internal.allSat.5.reject () Bool sbv.internal.allSat.5.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.5.reject)
 Looking for solution 6
@@ -110,15 +105,14 @@ Looking for solution 6
               true
               true
               true)))
-[GOOD] (define-fun sbv.internal.allSat.6.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 true)) true
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) true
-          false))
-       )
+[GOOD] (declare-fun sbv.internal.allSat.6.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.6.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.6.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.6.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.6.fun.0.arg.0 sbv.internal.allSat.6.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.6.fun.0.arg.0 true) (= sbv.internal.allSat.6.fun.0.arg.1 true)) true
+          (ite (and (= sbv.internal.allSat.6.fun.0.arg.0 true) (= sbv.internal.allSat.6.fun.0.arg.1 false)) true
+          false))
+         ))
 [GOOD] (define-fun sbv.internal.allSat.6.reject () Bool sbv.internal.allSat.6.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.6.reject)
 Looking for solution 7
@@ -126,14 +120,13 @@ Looking for solution 7
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) true) false true false)))
-[GOOD] (define-fun sbv.internal.allSat.7.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 true)) false
-          true)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.7.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.7.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.7.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.7.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.7.fun.0.arg.0 sbv.internal.allSat.7.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.7.fun.0.arg.0 false) (= sbv.internal.allSat.7.fun.0.arg.1 true)) false
+          true)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.7.reject () Bool sbv.internal.allSat.7.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.7.reject)
 Looking for solution 8
@@ -144,15 +137,14 @@ Looking for solution 8
               true
               true
               false)))
-[GOOD] (define-fun sbv.internal.allSat.8.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 true)) false
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 true)) false
-          true))
-       )
+[GOOD] (declare-fun sbv.internal.allSat.8.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.8.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.8.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.8.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.8.fun.0.arg.0 sbv.internal.allSat.8.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.8.fun.0.arg.0 true) (= sbv.internal.allSat.8.fun.0.arg.1 true)) false
+          (ite (and (= sbv.internal.allSat.8.fun.0.arg.0 false) (= sbv.internal.allSat.8.fun.0.arg.1 true)) false
+          true))
+         ))
 [GOOD] (define-fun sbv.internal.allSat.8.reject () Bool sbv.internal.allSat.8.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.8.reject)
 Looking for solution 9
@@ -160,14 +152,13 @@ Looking for solution 9
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) true) true true false)))
-[GOOD] (define-fun sbv.internal.allSat.9.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 true)) false
-          true)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.9.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.9.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.9.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.9.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.9.fun.0.arg.0 sbv.internal.allSat.9.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.9.fun.0.arg.0 true) (= sbv.internal.allSat.9.fun.0.arg.1 true)) false
+          true)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.9.reject () Bool sbv.internal.allSat.9.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.9.reject)
 Looking for solution 10
@@ -175,14 +166,13 @@ Looking for solution 10
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) true) true false false)))
-[GOOD] (define-fun sbv.internal.allSat.10.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) false
-          true)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.10.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.10.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.10.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.10.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.10.fun.0.arg.0 sbv.internal.allSat.10.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.10.fun.0.arg.0 true) (= sbv.internal.allSat.10.fun.0.arg.1 false)) false
+          true)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.10.reject () Bool sbv.internal.allSat.10.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.10.reject)
 Looking for solution 11
@@ -193,15 +183,14 @@ Looking for solution 11
               true
               true
               false)))
-[GOOD] (define-fun sbv.internal.allSat.11.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 true)) false
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) false
-          true))
-       )
+[GOOD] (declare-fun sbv.internal.allSat.11.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.11.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.11.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.11.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.11.fun.0.arg.0 sbv.internal.allSat.11.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.11.fun.0.arg.0 true) (= sbv.internal.allSat.11.fun.0.arg.1 true)) false
+          (ite (and (= sbv.internal.allSat.11.fun.0.arg.0 true) (= sbv.internal.allSat.11.fun.0.arg.1 false)) false
+          true))
+         ))
 [GOOD] (define-fun sbv.internal.allSat.11.reject () Bool sbv.internal.allSat.11.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.11.reject)
 Looking for solution 12
@@ -212,15 +201,14 @@ Looking for solution 12
               false
               true
               false)))
-[GOOD] (define-fun sbv.internal.allSat.12.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 true)) false
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) false
-          true))
-       )
+[GOOD] (declare-fun sbv.internal.allSat.12.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.12.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.12.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.12.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.12.fun.0.arg.0 sbv.internal.allSat.12.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.12.fun.0.arg.0 false) (= sbv.internal.allSat.12.fun.0.arg.1 true)) false
+          (ite (and (= sbv.internal.allSat.12.fun.0.arg.0 true) (= sbv.internal.allSat.12.fun.0.arg.1 false)) false
+          true))
+         ))
 [GOOD] (define-fun sbv.internal.allSat.12.reject () Bool sbv.internal.allSat.12.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.12.reject)
 Looking for solution 13
@@ -228,48 +216,45 @@ Looking for solution 13
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) false) false false true)))
-[GOOD] (define-fun sbv.internal.allSat.13.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 false)) true
-          false)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.13.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.13.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.13.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.13.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.13.fun.0.arg.0 sbv.internal.allSat.13.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.13.fun.0.arg.0 false) (= sbv.internal.allSat.13.fun.0.arg.1 false)) true
+          false)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.13.reject () Bool sbv.internal.allSat.13.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.13.reject)
 Looking for solution 14
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (q2))
-[RECV] ((q2 (store (store ((as const (Array Bool Bool Bool)) true) true false false)
-              false
-              false
-              false)))
-[GOOD] (define-fun sbv.internal.allSat.14.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 false) (= sbv.internal.allSat.arg.1 false)) false
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) false
-          true))
-       )
+[RECV] ((q2 (store ((as const (Array Bool Bool Bool)) false) true true true)))
+[GOOD] (declare-fun sbv.internal.allSat.14.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.14.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.14.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.14.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.14.fun.0.arg.0 sbv.internal.allSat.14.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.14.fun.0.arg.0 true) (= sbv.internal.allSat.14.fun.0.arg.1 true)) true
+          false)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.14.reject () Bool sbv.internal.allSat.14.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.14.reject)
 Looking for solution 15
 [SEND] (check-sat)
 [RECV] sat
 [SEND] (get-value (q2))
-[RECV] ((q2 (store ((as const (Array Bool Bool Bool)) false) true true true)))
-[GOOD] (define-fun sbv.internal.allSat.15.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 true)) true
-          false)
-       )
+[RECV] ((q2 (store (store ((as const (Array Bool Bool Bool)) false) true true true)
+              false
+              true
+              true)))
+[GOOD] (declare-fun sbv.internal.allSat.15.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.15.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.15.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.15.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.15.fun.0.arg.0 sbv.internal.allSat.15.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.15.fun.0.arg.0 false) (= sbv.internal.allSat.15.fun.0.arg.1 true)) true
+          (ite (and (= sbv.internal.allSat.15.fun.0.arg.0 true) (= sbv.internal.allSat.15.fun.0.arg.1 true)) true
+          false))
+         ))
 [GOOD] (define-fun sbv.internal.allSat.15.reject () Bool sbv.internal.allSat.15.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.15.reject)
 Looking for solution 16
@@ -277,14 +262,13 @@ Looking for solution 16
 [RECV] sat
 [SEND] (get-value (q2))
 [RECV] ((q2 (store ((as const (Array Bool Bool Bool)) false) true false true)))
-[GOOD] (define-fun sbv.internal.allSat.16.fun.0 ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool)) Bool
-          (ite (and (= sbv.internal.allSat.arg.0 true) (= sbv.internal.allSat.arg.1 false)) true
-          false)
-       )
+[GOOD] (declare-fun sbv.internal.allSat.16.fun.0.arg.0 () Bool)
+[GOOD] (declare-fun sbv.internal.allSat.16.fun.0.arg.1 () Bool)
 [GOOD] (define-fun sbv.internal.allSat.16.fun.0.reject () Bool
-          (exists ((sbv.internal.allSat.arg.0 Bool) (sbv.internal.allSat.arg.1 Bool))
-                  (distinct (q2 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1)
-                            (sbv.internal.allSat.16.fun.0 sbv.internal.allSat.arg.0 sbv.internal.allSat.arg.1))))
+         (distinct (q2 sbv.internal.allSat.16.fun.0.arg.0 sbv.internal.allSat.16.fun.0.arg.1)
+          (ite (and (= sbv.internal.allSat.16.fun.0.arg.0 true) (= sbv.internal.allSat.16.fun.0.arg.1 false)) true
+          false)
+         ))
 [GOOD] (define-fun sbv.internal.allSat.16.reject () Bool sbv.internal.allSat.16.fun.0.reject)
 [GOOD] (assert sbv.internal.allSat.16.reject)
 Looking for solution 17
@@ -299,13 +283,13 @@ RESULT: Solution #1:
   q2 _    _     = False
 Solution #2:
   q2 :: Bool -> Bool -> Bool
-  q2 True True = True
-  q2 _    _    = False
+  q2 False True = True
+  q2 True  True = True
+  q2 _     _    = False
 Solution #3:
   q2 :: Bool -> Bool -> Bool
-  q2 False False = False
-  q2 True  False = False
-  q2 _     _     = True
+  q2 True True = True
+  q2 _    _    = False
 Solution #4:
   q2 :: Bool -> Bool -> Bool
   q2 False False = True
