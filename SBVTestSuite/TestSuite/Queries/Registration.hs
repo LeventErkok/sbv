@@ -133,10 +133,33 @@ queryModelReads = testGroup "queryModelReads"
           ensureSat
           getValue (readArray (writeArray a 1 2) 1)
       result == 2 @? show result
+  , testGroup "assertion stack" $ map stackTests [("z3", z3), ("cvc5", cvc5)]
   , testGroup "assumptions" $ map assuming [("z3", z3), ("cvc5", cvc5)]
   ]
   where table :: SInteger -> SInteger
         table = select [10, 20, 30] 0
+
+        stackTests (nm, cfg) = testGroup nm
+          [ stackTest "resetAssertions" (pure ()) resetAssertions 42
+          , stackTest "pop"             (push 1)  (pop 1)         42
+          , stackTest "push"            (pure ()) (push 1)        101
+          ]
+          where stackTest :: String -> Query () -> Query () -> Integer -> TestTree
+                stackTest testName setup change expected = testCase testName $ do
+                  result <- runSMTWith cfg $ do
+                    x <- sInteger "x"
+                    query $ do
+                      setup
+                      constrain $ x .== 101
+                      ensureSat
+                      before <- getValue x
+                      change
+                      expectQueryError "checkSatAssuming" $ getValue x
+                      cs <- checkSatAssuming [x .== literal expected]
+                      io $ cs == Sat @? show cs
+                      after <- getValue x
+                      pure (before, after)
+                  result == (101, expected) @? show result
 
         assuming (nm, cfg) = testGroup nm
           [ testCase "late table requires a new check" $ withSystemTempDirectory "sbv-model" $ \dir -> do

@@ -326,21 +326,22 @@ queryDebug msgs = do QueryState{queryConfig} <- getQueryState
                      io $ do debug queryConfig msgs
                              recordTranscript (transcript queryConfig) (DebugMsg (T.unlines msgs))
 
--- | Track assertions sent by both user constraints and SBV's own definitions.
+-- | Track changes to the assertion stack, including assertions from SBV's
+-- own definitions. Even pushing an empty frame leaves SMT-LIB's sat mode.
 trackAsserts :: (MonadIO m, MonadQuery m) => T.Text -> m ()
 trackAsserts s
-   | isCheckSat || isAssert
+   | isCheckSat || changesStack
    = do State{rModelState} <- queryState
         liftIO $ if isCheckSat then writeIORef rModelState Checked
-                               else modifyIORef' rModelState asserted
+                               else modifyIORef' rModelState invalidate
    | True
    = pure ()
-  where asserted AfterOptimize = AfterOptimize
-        asserted _             = NeedsCheck
+  where invalidate AfterOptimize = AfterOptimize
+        invalidate _             = NeedsCheck
 
-        trimmedS   = T.dropWhile isSpace s
-        isCheckSat = "(check-sat" `T.isPrefixOf` trimmedS
-        isAssert   = "(assert"    `T.isPrefixOf` trimmedS
+        trimmedS     = T.dropWhile isSpace s
+        isCheckSat   = "(check-sat" `T.isPrefixOf` trimmedS
+        changesStack = any (`T.isPrefixOf` trimmedS) ["(assert", "(push", "(pop", "(reset-assertions"]
 
 -- | Generalization of 'Data.SBV.Control.ask'
 ask :: (MonadIO m, MonadQuery m) => T.Text -> m String
@@ -442,7 +443,7 @@ getValue s = do
         Checked       -> pure ()
         AfterOptimize -> error "Data.SBV.getValue: Call checkSat after getOptimizeResult or inspect the returned models directly."
         NeedsCheck    -> error $ unlines
-          [ "Data.SBV.getValue: Check satisfiability after adding assertions."
+          [ "Data.SBV.getValue: Check satisfiability after changing the assertion stack."
           , "Call checkSat or checkSatAssuming and read all values from the same model."
           , "If a term needs assertions, use registerFunction on it before entering the query."
           ]

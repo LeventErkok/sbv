@@ -1,3 +1,3 @@
-Data.SBV.getValue: Check satisfiability after adding assertions.
+Data.SBV.getValue: Check satisfiability after changing the assertion stack.
 Call checkSat or checkSatAssuming and read all values from the same model.
 If a term needs assertions, use registerFunction on it before entering the query.
