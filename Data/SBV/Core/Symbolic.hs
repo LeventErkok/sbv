@@ -2388,7 +2388,7 @@ variableContext _  (SVal _ (Left _))           = pure globalSBVContext
 
 -- | Check ownership before caching a node. A query can send it straight to
 -- the solver without building an expression or waiting for the final context
--- check in 'runSymbolicInState'. Cache hits have already passed this check.
+-- check in @runSymbolicInState@. Cache hits have already passed this check.
 uncache :: Cached SV -> State -> IO SV
 uncache (Cached f) st = do
         let rCache = rSVCache st

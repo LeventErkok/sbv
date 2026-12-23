@@ -55,6 +55,7 @@ common common-settings
                      DeriveTraversable
                      DerivingStrategies
                      EmptyDataDecls
+                     EmptyDataDeriving
                      ExistentialQuantification
                      FlexibleContexts
                      FlexibleInstances

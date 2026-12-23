@@ -172,7 +172,7 @@ class SymVal a => IEEEFloatConvertible a where
   fromSFloat :: SRoundingMode -> SFloat -> SBV a
   fromSFloat = genericFromFloat
 
-  -- | Convert to an IEEE-754 single-precision float. Integral and 'FloatingPoint'
+  -- | Convert to an IEEE-754 single-precision float. Integral and t'FloatingPoint'
   -- literals are rounded directly to binary32 in the requested rounding mode.
   --
   -- >>> unliteral (toSFloat sRTP (16777217 :: SInteger))

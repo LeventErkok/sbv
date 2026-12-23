@@ -482,12 +482,13 @@ tests = testGroup "Basics.Regressions"
        , accessors "deep"      (Proxy @(Wrap9 Char))     (Proxy @(Wrap9 Rational))
        , accessors "short"     (Proxy @(ShortFirst Char)) (Proxy @(ShortFirst Rational))
        , accessors "parameter" (Proxy @(Param Char Bool)) (Proxy @(Param Rational Bool))
-       , accessors "stable"    (Proxy @(St9 Char Bool))  (Proxy @(St9 Rational Bool))
+       , testCase "stable Char cvc5" $ expectCharRejection $ satWith cvc5 (badAccess (Proxy @(St9 Char Bool)))
        , testCase "tag2" $ checkUnsat z3 $ badAccess (Proxy @(Tag2 Rational)) <$> free_
        , testCase "tag9" $ checkUnsat z3 $ badAccess (Proxy @(Tag9 Rational)) <$> free_
        , testCase "long" $ checkUnsat z3 $ badAccess (Proxy @(LongFirst Rational)) <$> free_
        , testCase "integer" $ checkUnsat z3 $ badAccess (Proxy @(Param Rational Integer)) <$> free_
        , testCase "recursive" $ checkUnsat z3 $ badAccess (Proxy @(Branch Rational)) <$> free_
+       , testCase "recursive cvc5" $ checkUnsat cvc5 $ badAccess (Proxy @(Branch Rational)) <$> free_
        ]
    , run "regress_accArray"       $ show <$> satWith z3 (badAccess (Proxy @Char))
    , run "regress_accArrayCVC5"   $ show <$> satWith cvc5 (badAccess (Proxy @Rational))
@@ -513,8 +514,10 @@ tests = testGroup "Basics.Regressions"
                                        r6 <- satWith cvc5 (badAccess (Proxy @(Param Rational Bool)))
                                        pure $ show (r1, r2, r3, r4, r5, r6)
    , run "regress_accArrayGrow"   $ show <$> satWith z3 (badAccess (Proxy @(Grow Bool)))
-   , run "regress_accArrayStable" $ do r1 <- satWith z3   (badAccess (Proxy @(St9 Char Bool)))
-                                       r2 <- satWith cvc5 (badAccess (Proxy @(St9 Rational Bool)))
+     -- Stable changes its last parameter on recursion. cvc5 1.5 rejects
+     -- this non-regular datatype, so check both instantiations with Z3.
+   , run "regress_accArrayStable" $ do r1 <- satWith z3 (badAccess (Proxy @(St9 Char Bool)))
+                                       r2 <- satWith z3 (badAccess (Proxy @(St9 Rational Bool)))
                                        pure $ show (r1, r2)
    , run "regress_accArrayMutual" $ show <$> satWith z3 (badAccess (Proxy @(Outer9 Bool)))
    , testCase "regress_accArrayInner" $ rejects "growing" $

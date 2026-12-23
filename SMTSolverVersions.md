@@ -16,7 +16,7 @@ report any issues you might see with newer releases.
       * Version 1.8
   * CVC5:
       * https://github.com/cvc5/cvc5
-      * Version 1.4.2
+      * Version 1.5.0
   * dReal:
       * http://dreal.github.io/
       * Version 4.21.06.2
