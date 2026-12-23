@@ -1,0 +1,2 @@
+Data.SBV.getModel: Check satisfiability after changing the assertion stack.
+Call checkSat or checkSatAssuming and read all values from the same model.

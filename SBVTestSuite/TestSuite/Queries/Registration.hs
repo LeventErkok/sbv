@@ -126,6 +126,16 @@ queryModelReads = testGroup "queryModelReads"
         ensureSat
         constrain $ x .== 7
         getValue x
+  , goldenString "queryModelReads_pending" $ do
+      result <- C.try $ runSMT $ do
+        x <- sInteger "x"
+        query $ do
+          ensureSat
+          constrain $ x .== 7
+          getModel
+      pure $ case result of
+               Left (C.ErrorCall msg) -> msg
+               Right model            -> show model
   , testCase "late array read needs only definitions" $ do
       result <- runSMT $ do
         a <- sArray "a" :: Symbolic (SArray Integer Integer)
@@ -134,6 +144,16 @@ queryModelReads = testGroup "queryModelReads"
           getValue (readArray (writeArray a 1 2) 1)
       result == 2 @? show result
   , testGroup "assertion stack" $ map stackTests [("z3", z3), ("cvc5", cvc5)]
+  , testGroup "model readers" $ map readerTests [("z3", z3), ("cvc5", cvc5)]
+  , testCase "model after optimization" $ runSMT $ do
+      x <- sWord8 "x"
+      maximize "best" x
+      query $ do
+        _ <- getOptimizeResult Lexicographic
+        expectQueryError "Call checkSat after getOptimizeResult" getModel
+        ensureSat
+        m <- getModel
+        io $ (fromCV @Word8 <$> lookup "x" (modelAssocs m)) == Just 255 @? show m
   , testGroup "assumptions" $ map assuming [("z3", z3), ("cvc5", cvc5)]
   ]
   where table :: SInteger -> SInteger
@@ -160,6 +180,47 @@ queryModelReads = testGroup "queryModelReads"
                       after <- getValue x
                       pure (before, after)
                   result == (101, expected) @? show result
+
+        -- A reset can leave a stale interpretation in the solver. Check
+        -- each reader separately, then reuse the same session with x = 42.
+        readerTests (nm, cfg) = testGroup nm
+          [ testCase readerName $ runSMTWith cfg $ do
+              setOption $ ProduceAssignments True
+              x <- sInteger "x"
+              query $ do
+                namedConstraint "old" $ observe "ox" x .== 101
+                constrain $ f 0 .== 77
+                ensureSat
+                resetAssertions
+                let blocked = expectQueryError ("Data.SBV." ++ readerName ++ ": Check satisfiability") readIt
+                    recheck = do ensureSat
+                                 ok <- readIt
+                                 io $ ok @? "Expected the new model"
+                blocked
+                namedConstraint "fresh" $ x .== 42
+                constrain $ f 0 .== x
+                recheck
+                push 1
+                blocked
+                recheck
+                pop 1
+                blocked
+                recheck
+                inNewAssertionStack recheck
+                blocked
+                recheck
+          | (readerName, readIt) <-
+              [ ("getModel",       do m <- getModel
+                                      pure $ (fromCV @Integer <$> lookup "x" (modelAssocs m)) == Just 42)
+              , ("getFunction",    do r <- getFunction f
+                                      pure $ case r of
+                                               Right (rows, def) -> fromMaybe def (lookup 0 rows) == 42
+                                               Left{}            -> False)
+              , ("getObservables", (== [42]) . map (fromCV @Integer . snd) <$> getObservables)
+              , ("getAssignment",  elem ("fresh", True) <$> getAssignment)
+              ]
+          ]
+          where f = uninterpret "readerFunction" :: SInteger -> SInteger
 
         assuming (nm, cfg) = testGroup nm
           [ testCase "late table requires a new check" $ withSystemTempDirectory "sbv-model" $ \dir -> do

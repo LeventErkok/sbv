@@ -5,10 +5,11 @@
 
   * [BACKWARDS COMPATIBILITY]
 
-      - `getValue` no longer runs `checkSat` implicitly, which could switch models or
-        drop assumptions. Recheck after adding constraints or calling `push`, `pop` or
-        `resetAssertions`. For terms that need assertions, such as `select` tables, use
-        `registerFunction` before `query`.
+      - `getValue`, `getModel`, `getFunction`, `getObservables` and `getAssignment` require
+        an explicit satisfiability check. Recheck after adding constraints or calling
+        `push`, `pop` or `resetAssertions`. The implicit check in `getValue` could switch
+        models or drop assumptions. For terms that need assertions, such as `select`
+        tables, use `registerFunction` before `query`.
 
       - `SChar` now uses Z3's native `Unicode` sort, fixing equality of character-indexed
         arrays. Use Z3 for character terms. String indexing with `(!!)` or `elemAt`

@@ -26,7 +26,7 @@
 
 module Data.SBV.Control.Utils (
        io
-     , ask, send, getValue, getFunction
+     , ask, send, requireModel, getValue, getFunction
      , getValueCV, getUICVal, getUIFunCVAssoc, getUnsatAssumptions
      , SMTFunction(..), getQueryState, modifyQueryState, getConfig, getObjectives, getUIs
      , getSBVAssertions, getObservables
@@ -429,6 +429,20 @@ retrieveResponse userTag mbTo = do
 
              loop []
 
+-- | Check the assertion stack at the public model readers. Rechecking
+-- implicitly could switch models between reads or drop assumptions.
+requireModel :: (MonadIO m, MonadQuery m) => String -> m ()
+requireModel caller = do
+  State{rModelState} <- queryState
+  liftIO (readIORef rModelState) >>= \case
+    Checked       -> pure ()
+    AfterOptimize -> error $ prefix ++ "Call checkSat after getOptimizeResult or inspect the returned models directly."
+    NeedsCheck    -> error $ unlines $
+      [ prefix ++ "Check satisfiability after changing the assertion stack."
+      , "Call checkSat or checkSatAssuming and read all values from the same model."
+      ] ++ ["If a term needs assertions, use registerFunction on it before entering the query." | caller == "getValue"]
+  where prefix = "Data.SBV." ++ caller ++ ": "
+
 -- | Generalization of 'Data.SBV.Control.getValue'
 getValue :: (MonadIO m, MonadQuery m, SymVal a) => SBV a -> m a
 getValue s = do
@@ -436,17 +450,8 @@ getValue s = do
       sv <- inNewContext (`sbvToSV` s)
 
       -- Check after translating the term: SBV itself can emit assertions
-      -- (e.g., a table initializer, see #682). Rechecking here could switch
-      -- models between reads and would lose any check-sat-assuming assumptions.
-      State{rModelState} <- queryState
-      liftIO (readIORef rModelState) >>= \case
-        Checked       -> pure ()
-        AfterOptimize -> error "Data.SBV.getValue: Call checkSat after getOptimizeResult or inspect the returned models directly."
-        NeedsCheck    -> error $ unlines
-          [ "Data.SBV.getValue: Check satisfiability after changing the assertion stack."
-          , "Call checkSat or checkSatAssuming and read all values from the same model."
-          , "If a term needs assertions, use registerFunction on it before entering the query."
-          ]
+      -- (e.g., a table initializer, see #682).
+      requireModel "getValue"
 
       -- Are we in an optimization context? If so, we must ensure that the model is not in an extended field
       QueryState{queryObjectives = objs} <- getQueryState
@@ -930,6 +935,7 @@ instance ( SymVal a,  HasKind a
 getFunction :: (MonadIO m, MonadQuery m, SolverContext m, MonadSymbolic m, SymVal a, SymVal r, SMTFunction fun a r)
             => fun -> m (Either (String, (Bool, Maybe [String], SExpr))  ([(a, r)], r))
 getFunction f = do ((nm, args), isCurried) <- smtFunName f
+                   requireModel "getFunction"
 
                    let cmd = "(get-value (" <> T.pack nm <> "))"
                        bad = unexpected "getFunction" cmd "a function value" Nothing
@@ -1465,7 +1471,8 @@ getTopLevelInputs = do
 
 -- | Get observables, i.e., those explicitly labeled by the user with a call to 'Data.SBV.observe'.
 getObservables :: (MonadIO m, MonadQuery m) => m [(Name, CV)]
-getObservables = do os <- getObservablesAtIndex Nothing
+getObservables = do requireModel "getObservables"
+                    os <- getObservablesAtIndex Nothing
                     pure [(n, v) | (n, Just v) <- os]
 
 -- Independent objectives can have different models, including their observables.
@@ -2373,7 +2380,7 @@ getObjectiveInfo = do
 
 -- | Generalization of 'Data.SBV.Control.getModel'
 getModel :: (MonadIO m, MonadQuery m) => m SMTModel
-getModel = getModelAtIndex Nothing
+getModel = requireModel "getModel" >> getModelAtIndex Nothing
 
 -- | Get a model stored at an index. This is likely very Z3 specific!
 getModelAtIndex :: (MonadIO m, MonadQuery m) => Maybe Int -> m SMTModel

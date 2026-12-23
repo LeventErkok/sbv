@@ -55,7 +55,8 @@ getOption = Trans.getOption
 getUnknownReason :: Query SMTReasonUnknown
 getUnknownReason = Trans.getUnknownReason
 
--- | Get the observables recorded during a query run.
+-- | Get the observables in the current model. As with 'getValue', check
+-- satisfiability first and again after changing the assertion stack.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getObservables'
 getObservables :: Query [(Name, CV)]
@@ -78,8 +79,9 @@ getSMTResult = Trans.getSMTResult
 
 -- | Optimize the objectives declared before 'Data.SBV.Control.query' under
 -- the current constraints. Each call starts a new search, including after
--- a limited Pareto search. Inspect the returned models directly. To use
--- 'getValue' again, issue a fresh 'checkSat', which uses lexicographic priority.
+-- a limited Pareto search. Inspect the returned models directly. Before reading
+-- a model with 'getValue', 'getModel' or the other model readers, issue a fresh
+-- 'checkSat', which uses lexicographic priority.
 --
 -- Requires at least one objective. Interactive queries cannot be replayed
 -- for validation, so use 'Data.SBV.optimizeWith' if @optimizeValidateConstraints@
@@ -93,9 +95,9 @@ getSMTResult = Trans.getSMTResult
 getOptimizeResult :: OptimizeStyle -> Query OptimizeResult
 getOptimizeResult = Trans.getOptimizeResult
 
--- | Collect model values. It is implicitly assumed that we are in a check-sat
--- context. See 'getSMTResult' for a variant that issues a check-sat first and
--- returns an 'SMTResult'.
+-- | Collect the current model. As with 'getValue', check satisfiability first
+-- and again after changing the assertion stack. 'getSMTResult' performs the
+-- check for you and returns an 'SMTResult'.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getModel'
 getModel :: Query SMTModel
@@ -351,6 +353,7 @@ getAssertions = Trans.getAssertions
 
 -- | Retrieve the assignment. This is a lightweight version of 'getValue', where the
 -- solver returns the truth value for all named subterms of type 'Bool'.
+-- Check satisfiability first and again after changing the assertion stack.
 --
 -- You must have first arranged for assignments to be produced via
 --
@@ -456,7 +459,8 @@ getValue = Trans.getValue
 -- representation and the triple of whether it's curried, the argument list given by the user, and the s-expression as parsed
 -- by SBV from the SMT solver.
 --
--- The function must already be declared when satisfiability is checked. If it
+-- As with 'getValue', check satisfiability first and again after changing the
+-- assertion stack. The function must already be declared when checked. If it
 -- does not occur in any constraints, call 'Data.SBV.registerFunction' before
 -- entering the query, then 'ensureSat' before retrieving its interpretation.
 -- An unregistered function is an error; this call never changes solver state

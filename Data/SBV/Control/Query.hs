@@ -246,8 +246,8 @@ getOptimizeResult style = do
   -- but does not restore the priority. Ordinary checks must use lex again.
   result <- inNewAssertionStack (collectOptimizeResult style)
   send True "(set-option :opt.priority lex)"
-  -- Even if pop reasserted table initializers, getValue must not silently
-  -- start a different search and return its lexicographic model.
+  -- Even if pop reasserted table initializers, direct model reads must
+  -- still explain how to access the optimization results.
   State{rModelState} <- queryState
   io $ writeIORef rModelState AfterOptimize
   pure result
@@ -677,6 +677,7 @@ getAssertions = do
 -- | Generalization of 'Data.SBV.Control.getAssignment'
 getAssignment :: (MonadIO m, MonadQuery m) => m [(String, Bool)]
 getAssignment = do
+        requireModel "getAssignment"
         let cmd = "(get-assignment)" :: T.Text
             bad = unexpected "getAssignment" cmd "a get-assignment response"
                            $ Just [ "Make sure you use:"
