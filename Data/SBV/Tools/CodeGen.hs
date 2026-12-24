@@ -184,11 +184,14 @@ generated helper. Escaping callback contexts additionally require retain and
 release callbacks. See each generated header for its representation contract.
 
 Entry points, defined functions, and array lambdas preserve the guards of
-conditionals and short-circuit Boolean operations. An inactive branch does not
-evaluate its partial ADT selectors or function calls. Total bit-vector work may
-be shared outside branches; dependencies needed by both alternatives are also
-shared. Explicit assertions and hard constraints remain executable checks even
-when the generated function has no outputs.
+conditionals and short-circuit Boolean operations. Put the guard first, as in
+@isJust m .&& fromJust m * 2 .> 5@. Reversing the operands evaluates
+@fromJust m@ first and can crash the generated C program when @m@ is
+@Nothing@. An inactive branch does not evaluate its ADT selectors or
+function calls. Total bit-vector work may be shared outside branches.
+Dependencies needed by both alternatives are also shared. Explicit assertions
+and hard constraints remain executable checks even when the generated
+function has no outputs.
 
 Finite table selection likewise protects unselected entries and unused defaults.
 Already available entries use direct C-array lookup; entries that require guarded

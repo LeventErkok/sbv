@@ -737,13 +737,17 @@ data SBVExpr = SBVApp !Op ![SV]
              deriving (Eq, Ord, G.Data)
 
 -- | To improve hash-consing, take advantage of commutative operators by
--- reordering their arguments.
-reorder :: SBVExpr -> SBVExpr
-reorder s = case s of
-              SBVApp op [a, b] | isCommutative op && a > b -> SBVApp op [b, a]
-              _ -> s
+-- reordering their arguments. In generated C, the left operand of a
+-- Boolean And/Or guards the right one, including after simplifying an ite.
+-- Keep that order in the hash-consing key as well as in the emitted DAG.
+reorder :: Bool -> SBVExpr -> SBVExpr
+reorder shortCircuit s@(SBVApp op args)
+  | [a, b] <- args, isCommutative op, a > b = SBVApp op [b, a]
+  | True                                    = s
   where isCommutative :: Op -> Bool
-        isCommutative o = o `elem` [Plus, Times, Equal True, Equal False, NotEqual, And, Or, XOr]
+        isCommutative And = not shortCircuit
+        isCommutative Or  = not shortCircuit
+        isCommutative o   = o `elem` [Plus, Times, Equal True, Equal False, NotEqual, XOr]
 
 -- Show instance for 'SBVExpr'. Again, only for debugging purposes.
 instance Show SBVExpr where
@@ -1326,6 +1330,7 @@ data CompileFrame = CompilingFunction String -- ^ The body of the function with 
 data State  = State { sbvContext            :: SBVContext
                     , pathCond              :: SVal                             -- ^ kind KBool
                     , stCfg                 :: SMTConfig
+                    , stShortCircuit        :: !Bool             -- Preserve Boolean guards even inside LambdaGen
                     , startTime             :: UTCTime
                     , rProgInfo             :: IORef ProgInfo
                     , runMode               :: IORef SBVRunMode
@@ -1811,7 +1816,7 @@ getTableIndex st at rt elts = do
 -- | Create a new expression; hash-cons as necessary
 newExpr :: State -> Kind -> SBVExpr -> IO SV
 newExpr st k app = do
-   let e = reorder app
+   let e = reorder (stShortCircuit st && k == KBool) app
    exprMap <- readIORef (rexprMap st)
    case e `Map.lookup` exprMap of
      -- NB. Check to make sure that the kind of the hash-consed value
@@ -2114,6 +2119,11 @@ mkNewState cfg currentRunMode = liftIO $ do
      pure $ State { sbvContext            = ctx
                   , runMode               = rm
                   , stCfg                 = cfg
+                  , stShortCircuit        = case currentRunMode of
+                                              SMTMode{}   -> False
+                                              CodeGen     -> True
+                                              LambdaGen{} -> False
+                                              Concrete{}  -> False
                   , startTime             = currTime
                   , rProgInfo             = progInfo
                   , pathCond              = SVal KBool (Left trueCV)

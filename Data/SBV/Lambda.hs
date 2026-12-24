@@ -90,13 +90,14 @@ inSubState scope inState comp = do
         --      It better be the case that in "toLambda" below, you do something with it.
         --
         -- Note the above applies to all the IORefs, which is most of the state, though
-        -- not all. For the time being, those are pathCond, stCfg, and startTime; which
-        -- don't really impact anything.
+        -- not all. In particular, a lambda must inherit the caller's short-circuit
+        -- semantics even though it has its own run mode.
         comp State {
                    -- These are not IORefs; so we share by copying  the value; changes won't be copied back
-                     sbvContext = share sbvContext
-                   , pathCond   = share pathCond
-                   , startTime  = share startTime
+                     sbvContext     = share sbvContext
+                   , pathCond       = share pathCond
+                   , startTime      = share startTime
+                   , stShortCircuit = share stShortCircuit
 
                    -- These are shared IORef's; and is shared, so they will be copied back to the parent state
                    , rProgInfo             = share rProgInfo

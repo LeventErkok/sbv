@@ -116,6 +116,8 @@
 
   * Fixed `complement` on `SWord 1` in both C backends.
 
+  * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
+
   * Fixed `toSFloat` rounding, NaN ranges, rotations and signed `IntN` arithmetic. Dynamic
     `svQuot` and `svDivide` follow SMT-LIB for bit-vector division by zero.
 

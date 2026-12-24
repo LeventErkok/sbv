@@ -4581,7 +4581,8 @@ retrieveNamedUICode nm st fk (UIFun   (_, f)) = do
                       -- If the body captures SVals from the live state's context, the throwaway
                       -- compilation will throw (e.g., context-mismatch). That is a definite conflict:
                       -- the body references different state-bound variables.
-                      mbD <- C.try (f throwaway fk)
+                      -- The comparison also needs the original Boolean operand order.
+                      mbD <- C.try (f throwaway{stShortCircuit = stShortCircuit st} fk)
                       case mbD of
                         Left (_ :: C.SomeException)
                           -> conflictError nm

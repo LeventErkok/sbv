@@ -40,6 +40,7 @@ import System.Exit      (ExitCode(..))
 import System.FilePath  ((</>))
 import System.IO.Temp   (withSystemTempDirectory)
 import System.Process   (readProcessWithExitCode)
+import qualified System.Timeout as Timeout
 
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
@@ -181,6 +182,8 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "guard inactive branches in acyclic defined functions" guardedAcyclicDefinedFunctions
   , testCase "guard inactive branches in entry points" (guardedProgramEvaluation False)
   , testCase "guard inactive branches in array lambdas" (guardedProgramEvaluation True)
+  , testCase "Boolean ite guards recursive calls" guardedBooleanRecursion
+  , testCase "Boolean ite guards external calls" guardedBooleanCalls
   , testCase "retain checks as demand-driven evaluation roots" guardedRuntimeChecks
   , testCase "preserve sharing across guarded evaluation diamonds" guardedEvaluationSharing
   , testCase "evaluate shared external calls at most once on each path" guardedExternalSharing
@@ -761,6 +764,50 @@ borrowedDuplicateRemoval = withSystemTempDirectory "sbv-duplicate-set" $ \dir ->
     input <- cgInput "input" :: SBVCodeGen SWord8
     cgReturn (SS.delete 7 (uninterpret "duplicates" input :: SSet Word8))
   runEmbeddedCaller dir "removeDuplicates"
+
+-- | Losing the inner guard at 1 wraps the subtraction to 255 and recurses
+-- through the odd numbers forever.
+guardedBooleanRecursion :: Assertion
+guardedBooleanRecursion = withSystemTempDirectory "sbv-guarded-recursion" $ \dir -> do
+  let isEven :: SWord8 -> SBool
+      isEven = smtFunction "isEven" $ \n ->
+                 ite (n .== 0) sTrue (ite (n .== 1) sFalse (isEven (n - 2)))
+  compileToC (Just dir) "guardedParity" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddDecl [ "int main(void) {"
+              , "  for (int n = 0; n < 256; ++n)"
+              , "    if (guardedParity(n) != (n % 2 == 0)) return 1;"
+              , "  return 0;"
+              , "}"
+              ]
+    cgReturn . isEven =<< cgInput "n"
+  result <- Timeout.timeout 30000000 (runEmbeddedCaller dir "guardedParity")
+  assertEqual "Generated parity program did not terminate" (Just ()) result
+
+-- | Both negated guards are built after the calls they must protect,
+-- one in the entry point and one in an array callback.
+guardedBooleanCalls :: Assertion
+guardedBooleanCalls = withSystemTempDirectory "sbv-guarded-boolean" $ \dir -> do
+  compileToC (Just dir) "guardedCalls" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddPrototype ["SBool counted(SWord8);"]
+    cgAddDecl [ "static unsigned calls;"
+              , "SBool counted(SWord8 x) { ++calls; return x == 1; }"
+              , "int main(void) {"
+              , "  SBool a, b;"
+              , "  guardedCalls(0, &a, &b); if (calls || a || !b) return 1;"
+              , "  guardedCalls(1, &a, &b); if (calls != 2 || !a || !b) return 2;"
+              , "  guardedCalls(2, &a, &b); return calls != 4 || a || b;"
+              , "}"
+              ]
+    x <- cgInput "x" :: SBVCodeGen SWord8
+    let counted = uninterpret "counted" :: SWord8 -> SBool
+        guarded = lambdaArray $ \i -> ite (i ./= 0) (counted i) sTrue
+    cgOutput "a" (ite (x .== 0) sFalse (counted x))
+    cgOutput "b" (readArray guarded x)
+  runEmbeddedCaller dir "guardedCalls"
 
 -- | Instrument an external function: a branch-local demand followed by an
 -- unconditional demand must not repeat the call, and a dead arm must not call it.
