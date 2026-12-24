@@ -11,6 +11,9 @@
         models or drop assumptions. For terms that need assertions, such as `select`
         tables, use `registerFunction` before `query`.
 
+      - `getUnsatCore`, `getProof` and `getInterpolantMathSAT` require an `Unsat` result
+        for the current assertion stack.
+
       - `SChar` now uses Z3's native `Unicode` sort, fixing equality of character-indexed
         arrays. Use Z3 for character terms. String indexing with `(!!)` or `elemAt`
         produces them, as can `reverse`, `map`, `filter`, folds, `elem`, `all` and `any`.

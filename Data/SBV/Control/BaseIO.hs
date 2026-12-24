@@ -194,7 +194,8 @@ echo = Trans.echo
 exit :: Query ()
 exit = Trans.exit
 
--- | Retrieve the unsat-core. Note you must have arranged for
+-- | Retrieve the unsat core after 'checkSat' or 'checkSatAssuming' returns
+-- 'Data.SBV.Control.Unsat' for the current assertion stack. You must have arranged for
 -- unsat cores to be produced first via
 --
 -- @
@@ -220,8 +221,8 @@ exit = Trans.exit
 getUnsatCore :: Query [String]
 getUnsatCore = Trans.getUnsatCore
 
--- | Retrieve the proof. Note you must have arranged for
--- proofs to be produced first via
+-- | Retrieve the proof after an 'Data.SBV.Control.Unsat' result for the current assertion stack.
+-- You must have arranged for proofs to be produced first via
 --
 -- @
 --     'Data.SBV.setOption' $ 'Data.SBV.Control.ProduceProofs' 'True'
@@ -240,8 +241,8 @@ getProof = Trans.getProof
 -- | Interpolant extraction for MathSAT. Compare with 'getInterpolantZ3', which performs
 -- similar function (but with a different use model) in Z3.
 --
--- Retrieve an interpolant after an 'Data.SBV.Control.Unsat' result is obtained. Note you must have arranged for
--- interpolants to be produced first via
+-- Retrieve an interpolant after an 'Data.SBV.Control.Unsat' result for the current assertion stack.
+-- You must have arranged for interpolants to be produced first via
 --
 -- @
 --     'Data.SBV.setOption' $ 'Data.SBV.Control.ProduceInterpolants' 'True'

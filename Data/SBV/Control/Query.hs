@@ -372,15 +372,15 @@ checkSatAssumingHelper getAssumptions sBools = do
         mapM_ (send True . T.pack) $ concat declss
         r <- ask cmd
 
-        let grabUnsat
-             | getAssumptions = do as <- getUnsatAssumptions origNames proxyMap
-                                   pure (Unsat, Just as)
-             | True           = pure (Unsat, Nothing)
-
-        parse r bad $ \case ECon "sat"     -> pure (Sat, Nothing)
-                            ECon "unsat"   -> grabUnsat
-                            ECon "unknown" -> pure (Unk, Nothing)
-                            _              -> bad r Nothing
+        result <- parse r bad $ \case ECon "sat"     -> pure Sat
+                                      ECon "unsat"   -> pure Unsat
+                                      ECon "unknown" -> pure Unk
+                                      _              -> bad r Nothing
+        recordCheckSatResult result
+        assumptionsUsed <- if result == Unsat && getAssumptions
+                           then Just <$> getUnsatAssumptions origNames proxyMap
+                           else pure Nothing
+        pure (result, assumptionsUsed)
 
 -- | Generalization of 'Data.SBV.Control.getAssertionStackDepth'
 getAssertionStackDepth :: (MonadIO m, MonadQuery m) => m Int
@@ -536,9 +536,19 @@ exit :: (MonadIO m, MonadQuery m) => m ()
 exit = do send True "(exit)"
           modifyQueryState $ \s -> s{queryAssertionStackDepth = 0}
 
+-- A solver can retain a stale core or proof even after reset-assertions.
+-- Do not ask for either unless this assertion stack was checked and unsat.
+requireUnsat :: (MonadIO m, MonadQuery m) => String -> m ()
+requireUnsat caller = do
+  State{rModelState} <- queryState
+  io (readIORef rModelState) >>= \case
+    Checked Unsat -> pure ()
+    _             -> error $ "Data.SBV." ++ caller ++ ": Call checkSat or checkSatAssuming first and make sure it returns Unsat.\n"
+
 -- | Generalization of 'Data.SBV.Control.getUnsatCore'
 getUnsatCore :: (MonadIO m, MonadQuery m) => m [String]
 getUnsatCore = do
+        requireUnsat "getUnsatCore"
         let cmd = "(get-unsat-core)" :: T.Text
             bad = unexpected "getUnsatCore" cmd "an unsat-core response"
                            $ Just [ "Make sure you use:"
@@ -546,7 +556,7 @@ getUnsatCore = do
                                   , "       setOption $ ProduceUnsatCores True"
                                   , ""
                                   , "so the solver will be ready to compute unsat cores,"
-                                  , "and that there is a model by first issuing a 'checkSat' call."
+                                  , "and that the last satisfiability check returned Unsat."
                                   , ""
                                   , "If using z3, you might also optionally want to set:"
                                   , ""
@@ -575,6 +585,7 @@ getUnsatCoreIfRequested = do
 -- | Generalization of 'Data.SBV.Control.getProof'
 getProof :: (MonadIO m, MonadQuery m) => m String
 getProof = do
+        requireUnsat "getProof"
         let cmd = "(get-proof)" :: T.Text
             bad = unexpected "getProof" cmd "a get-proof response"
                            $ Just [ "Make sure you use:"
@@ -598,7 +609,8 @@ getInterpolantMathSAT fs
   | null fs
   = error "SBV.getInterpolantMathSAT requires at least one marked constraint, received none!"
   | True
-  = do let bar s = '|' : s ++ "|"
+  = do requireUnsat "getInterpolantMathSAT"
+       let bar s = '|' : s ++ "|"
            cmd = "(get-interpolant (" <> T.pack (unwords (map bar fs)) <> "))"
            bad = unexpected "getInterpolant" cmd "a get-interpolant response"
                           $ Just [ "Make sure you use:"

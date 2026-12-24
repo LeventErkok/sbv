@@ -123,6 +123,8 @@ import Data.SBV.TP.Kernel
 #endif
 
 -- | Send an arbitrary string to the solver in a query.
+-- For a raw @(check-sat)@, read its reply with 'retrieveResponseFromSolver'
+-- before inspecting the model or unsat core.
 -- Note that this is inherently dangerous as it can put the solver in an arbitrary
 -- state and confuse SBV. If you use this feature, you are on your own!
 sendStringToSolver :: (MonadIO m, MonadQuery m) => String -> m ()
@@ -133,14 +135,23 @@ sendStringToSolver = Query.send False . T.pack
 -- If the time-out is exceeded, then we will raise an error. Note that this is inherently
 -- dangerous as it can put the solver in an arbitrary state and confuse SBV. If you use this
 -- feature, you are on your own!
+--
+-- A pending satisfiability check counts only if its answer is the sole response.
 retrieveResponseFromSolver :: (MonadIO m, MonadQuery m) => String -> Maybe Int -> m [String]
-retrieveResponseFromSolver = Query.retrieveResponse
+retrieveResponseFromSolver tag mbTo = do
+  replies <- Query.retrieveResponse tag mbTo
+  Query.recordRawCheckResult replies
+  pure replies
 
 -- | Send an arbitrary string to the solver in a query, and return a response.
+-- A raw @(check-sat)@ reply counts as a check for subsequent query operations.
 -- Note that this is inherently dangerous as it can put the solver in an arbitrary
 -- state and confuse SBV.
 sendRequestToSolver :: (MonadIO m, MonadQuery m) => String -> m String
-sendRequestToSolver = Query.ask . T.pack
+sendRequestToSolver cmd = do
+  reply <- Query.ask (T.pack cmd)
+  Query.recordRawCheckResult [reply]
+  pure reply
 
 {- $coordinateSolverInfo
 In rare cases it might be necessary to send an arbitrary string down to the solver. Needless to say, this

@@ -30,7 +30,7 @@ module Data.SBV.Control.Utils (
      , getValueCV, getUICVal, getUIFunCVAssoc, getUnsatAssumptions
      , SMTFunction(..), getQueryState, modifyQueryState, getConfig, getObjectives, getUIs
      , getSBVAssertions, getObservables
-     , checkSat, checkSatUsing, checkInfiniteCases, getAllSatResult
+     , checkSat, checkSatUsing, recordCheckSatResult, recordRawCheckResult, checkInfiniteCases, getAllSatResult
      , inNewContext, freshVar, freshVar_
      , getTopLevelInputs, parse, unexpected
      , timeout, queryDebug, retrieveResponse, runProofOn, executeQuery
@@ -328,20 +328,42 @@ queryDebug msgs = do QueryState{queryConfig} <- getQueryState
 
 -- | Track changes to the assertion stack, including assertions from SBV's
 -- own definitions. Even pushing an empty frame leaves SMT-LIB's sat mode.
+-- A new check supersedes the old result before we have parsed the reply.
 trackAsserts :: (MonadIO m, MonadQuery m) => T.Text -> m ()
 trackAsserts s
-   | isCheckSat || changesStack
+   | "(check-sat" `T.isPrefixOf` trimmedS
    = do State{rModelState} <- queryState
-        liftIO $ if isCheckSat then writeIORef rModelState Checked
-                               else modifyIORef' rModelState invalidate
+        liftIO $ writeIORef rModelState AwaitingCheck
+   | any (`T.isPrefixOf` trimmedS) ["(assert", "(push", "(pop", "(reset-assertions"]
+   = do State{rModelState} <- queryState
+        liftIO $ modifyIORef' rModelState invalidate
    | True
    = pure ()
   where invalidate AfterOptimize = AfterOptimize
         invalidate _             = NeedsCheck
 
-        trimmedS     = T.dropWhile isSpace s
-        isCheckSat   = "(check-sat" `T.isPrefixOf` trimmedS
-        changesStack = any (`T.isPrefixOf` trimmedS) ["(assert", "(push", "(pop", "(reset-assertions"]
+        trimmedS = T.dropWhile isSpace s
+
+-- | Both ordinary checks and checks with assumptions replace the last result.
+recordCheckSatResult :: (MonadIO m, MonadQuery m) => CheckSatResult -> m ()
+recordCheckSatResult result = do
+  State{rModelState} <- queryState
+  liftIO $ writeIORef rModelState (Checked result)
+
+-- | The raw interfaces in Data.SBV.Internals can send a check and read its
+-- answer separately. Only trust a single reply to an outstanding check.
+-- For example, an unrelated echo can also return the string "unsat".
+recordRawCheckResult :: (MonadIO m, MonadQuery m) => [String] -> m ()
+recordRawCheckResult replies = do
+  State{rModelState} <- queryState
+  liftIO $ modifyIORef' rModelState $ \case
+    AwaitingCheck -> case map words replies of
+                       [["sat"]]       -> Checked Sat
+                       [["unsat"]]     -> Checked Unsat
+                       [["unknown"]]   -> Checked Unk
+                       [["delta-sat"]] -> Checked (DSat Nothing)
+                       _               -> NeedsCheck
+    other         -> other
 
 -- | Generalization of 'Data.SBV.Control.ask'
 ask :: (MonadIO m, MonadQuery m) => T.Text -> m String
@@ -435,7 +457,8 @@ requireModel :: (MonadIO m, MonadQuery m) => String -> m ()
 requireModel caller = do
   State{rModelState} <- queryState
   liftIO (readIORef rModelState) >>= \case
-    Checked       -> pure ()
+    Checked _     -> pure ()
+    AwaitingCheck -> error $ prefix ++ "Read the pending satisfiability check's response first."
     AfterOptimize -> error $ prefix ++ "Call checkSat after getOptimizeResult or inspect the returned models directly."
     NeedsCheck    -> error $ unlines $
       [ prefix ++ "Check satisfiability after changing the assertion stack."
@@ -1454,11 +1477,13 @@ rawCheckSat cmd   = do let bad = unexpected "checkSat" (T.pack cmd) "one of sat/
                                                Nothing -> pure Nothing
                                                Just o  -> Just <$> ask (T.pack o)
 
-                       parse r bad $ \case ECon "sat"       -> pure Sat
-                                           ECon "unsat"     -> pure Unsat
-                                           ECon "unknown"   -> pure Unk
-                                           ECon "delta-sat" -> DSat <$> getPrecision
-                                           _                -> bad r Nothing
+                       result <- parse r bad $ \case ECon "sat"       -> pure Sat
+                                                     ECon "unsat"     -> pure Unsat
+                                                     ECon "unknown"   -> pure Unk
+                                                     ECon "delta-sat" -> DSat <$> getPrecision
+                                                     _                -> bad r Nothing
+                       recordCheckSatResult result
+                       pure result
 
 -- | Include optimization trackers only when the solver has their defining
 -- equalities. Goals are registered together, and safe registers none.

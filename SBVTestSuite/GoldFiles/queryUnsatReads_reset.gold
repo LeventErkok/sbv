@@ -1,0 +1,1 @@
+Data.SBV.getUnsatCore: Call checkSat or checkSatAssuming first and make sure it returns Unsat.

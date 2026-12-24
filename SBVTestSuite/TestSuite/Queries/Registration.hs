@@ -22,14 +22,15 @@ module TestSuite.Queries.Registration (tests) where
 import Control.Monad (forM_, when)
 import Control.Monad.Reader (ReaderT(..), runReaderT)
 import qualified Control.Exception as C
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf, sort)
 import Data.Maybe (fromMaybe)
 import Data.Proxy
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 
 import Data.SBV.Control
-import Data.SBV.Internals (QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse)
+import Data.SBV.Internals ( QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
+                          , sendRequestToSolver, sendStringToSolver, retrieveResponseFromSolver)
 import Utils.SBVTestFramework
 
 -- | A rational field must be declared before the containing datatype.
@@ -93,6 +94,8 @@ tests = testGroup "Queries.Registration"
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
   , queryModelReads
+  , queryUnsatReads
+  , queryRawChecks
   , tableTests
   , fallbackTests
   ]
@@ -248,6 +251,148 @@ queryModelReads = testGroup "queryModelReads"
                   io $ cs == Sat @? show cs
                   (,,) <$> getValue x <*> getValue (table x) <*> getValue x
               result == (2, 30, 2) @? show result
+          ]
+
+-- After resetAssertions Z3 can still return the old core and proof, and
+-- asking cvc5 for either can terminate the solver process.
+queryUnsatReads :: TestTree
+queryUnsatReads = testGroup "queryUnsatReads"
+  [ goldenString "queryUnsatReads_reset" $ do
+      result <- C.try $ runSMT $ do
+        setOption $ ProduceUnsatCores True
+        x <- sInteger "x"
+        query $ do
+          namedConstraint "a" $ x .> 100
+          namedConstraint "b" $ x .< 0
+          unsatCheck
+          resetAssertions
+          getUnsatCore
+      pure $ case result of
+               Left (C.ErrorCall msg) -> msg
+               Right core             -> show core
+  , readers "z3" z3
+  , readers "cvc5" cvc5
+  , testCase "MathSAT interpolant" $ runSMTWith mathSAT $ do
+      setOption $ ProduceInterpolants True
+      x <- sInteger "x"
+      constrainWithAttribute [(":interpolation-group", "a")] $ x .> 100
+      constrainWithAttribute [(":interpolation-group", "b")] $ x .< 0
+      query $ do
+        unsatCheck
+        i <- getInterpolantMathSAT ["a"]
+        io $ not (null i) @? "Expected an interpolant"
+        resetAssertions
+        expectQueryError "Data.SBV.getInterpolantMathSAT" $ getInterpolantMathSAT ["a"]
+  ]
+  where unsatCheck = do cs <- checkSat
+                        io $ cs == Unsat @? show cs
+
+        readers nm cfg = testGroup nm
+          [ testCase "core after reset" $ runSMTWith cfg $ do
+              setOption $ ProduceUnsatCores True
+              x <- sInteger "x"
+              query $ do
+                namedConstraint "a" $ x .> 100
+                namedConstraint "b" $ x .< 0
+                unsatCheck
+                resetAssertions
+                expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
+                namedConstraint "c" $ x .== 1
+                namedConstraint "d" $ x .== 2
+                unsatCheck
+                core <- getUnsatCore
+                io $ sort core == ["c", "d"] @? show core
+          , testCase "proof after reset" $ runSMTWith cfg $ do
+              setOption $ ProduceProofs True
+              x <- sInteger "x"
+              query $ do
+                constrain $ x .> 100
+                constrain $ x .< 0
+                unsatCheck
+                resetAssertions
+                expectQueryError "Data.SBV.getProof" getProof
+                constrain $ x .== 1
+                constrain $ x .== 2
+                unsatCheck
+                proof <- getProof
+                io $ not (null proof) @? "Expected a proof"
+          , testCase "core requires current Unsat" $ runSMTWith cfg $ do
+              setOption $ ProduceUnsatCores True
+              x <- sBool "x"
+              namedConstraint "positive" x
+              query $ do
+                let blocked = expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
+                blocked
+                cs <- checkSatAssuming [sNot x]
+                io $ cs == Unsat @? show cs
+                core <- getUnsatCore
+                io $ "positive" `elem` core @? show core
+                ensureSat
+                blocked
+                push 1
+                namedConstraint "negative" $ sNot x
+                unsatCheck
+                constrain x
+                blocked
+                unsatCheck
+                pop 1
+                blocked
+          ]
+
+-- A raw check counts once its answer has been read. An echo can return
+-- the same text as a check, but must never authorize a model or core read.
+queryRawChecks :: TestTree
+queryRawChecks = testGroup "queryRawChecks" $ map testsFor [("z3", z3), ("cvc5", cvc5)]
+  where testsFor (nm, cfg) = testGroup nm
+          [ testCase "request" $ runSMTWith cfg $ do
+              setOption $ ProduceUnsatCores True
+              x <- sInteger "x"
+              namedConstraint "one" $ x .== 1
+              query $ do
+                r <- sendRequestToSolver "  (check-sat)"
+                io $ r == "sat" @? r
+                v <- getValue x
+                io $ v == 1 @? show v
+                namedConstraint "two" $ x .== 2
+                u <- sendRequestToSolver "(check-sat-assuming ())"
+                io $ u == "unsat" @? u
+                core <- getUnsatCore
+                io $ sort core == ["one", "two"] @? show core
+                resetAssertions
+                expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
+          , testCase "separate send and receive" $ runSMTWith cfg $ do
+              setOption $ ProduceUnsatCores True
+              x <- sInteger "x"
+              namedConstraint "one" $ x .== 1
+              query $ do
+                let check expected = do sendStringToSolver "(check-sat)"
+                                        expectQueryError "Data.SBV.getValue" $ getValue x
+                                        rs <- retrieveResponseFromSolver "check" Nothing
+                                        io $ rs == [expected] @? show rs
+                check "sat"
+                v <- getValue x
+                io $ v == 1 @? show v
+                namedConstraint "two" $ x .== 2
+                check "unsat"
+                core <- getUnsatCore
+                io $ sort core == ["one", "two"] @? show core
+          , testCase "echo" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              query $ do
+                _ <- sendRequestToSolver "(echo \"sat\")"
+                expectQueryError "Data.SBV.getValue" $ getValue x
+                sendStringToSolver "(echo \"unsat\")"
+                _ <- retrieveResponseFromSolver "echo" Nothing
+                expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
+          , testCase "ambiguous replies" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              query $ do
+                sendStringToSolver "(check-sat)"
+                sendStringToSolver "(echo \"unsat\")"
+                rs <- retrieveResponseFromSolver "batch" Nothing
+                io $ length rs == 2 @? show rs
+                expectQueryError "Data.SBV.getValue" $ getValue x
+                expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
           ]
 
 -- Z3 can share parts of a large table with nested let bindings. Check
