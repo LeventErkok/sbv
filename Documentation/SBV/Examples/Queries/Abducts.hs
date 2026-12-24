@@ -8,7 +8,7 @@
 --
 -- Demonstrates extraction of abducts via queries.
 --
--- N.B. Interpolants are only supported by CVC5 currently.
+-- N.B. Abducts are only supported by cvc5 currently.
 -----------------------------------------------------------------------------
 
 {-# OPTIONS_GHC -Wall -Werror #-}

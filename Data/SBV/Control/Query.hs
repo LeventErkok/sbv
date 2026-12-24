@@ -632,21 +632,24 @@ getAbduct :: (SolverContext m, MonadIO m, MonadQuery m) => Maybe String -> Strin
 getAbduct mbGrammar defName b = do
    s <- inNewContext (`sbvToSV` b)
    let cmd = "(get-abduct " <> T.pack defName <> " " <> showText s <> T.pack (fromMaybe "" mbGrammar) <> ")"
-       bad = unexpected "getAbduct" cmd "a get-abduct response" Nothing
-
-   r <- ask cmd
-
-   parse r bad $ \e -> pure $ serialize False e
+   askAbduct "getAbduct" cmd
 
 -- | Generalization of 'Data.SBV.Control.getAbductNext'.
 getAbductNext :: (MonadIO m, MonadQuery m) => m String
 getAbductNext = do
-   let cmd = "(get-abduct-next)" :: T.Text
-       bad = unexpected "getAbductNext" cmd "a get-abduct-next response" Nothing
+   State{rModelState} <- queryState
+   io (readIORef rModelState) >>= \case
+     HasAbduct -> askAbduct "getAbductNext" "(get-abduct-next)"
+     _         -> error "Data.SBV.getAbductNext: Call getAbduct and obtain an abduct in the current context first.\n"
 
+askAbduct :: (MonadIO m, MonadQuery m) => String -> T.Text -> m String
+askAbduct caller cmd = do
    r <- ask cmd
-
-   parse r bad $ \e -> pure $ serialize False e
+   let bad = unexpected caller cmd "an abduct response" Nothing
+   parse r bad $ \e -> do
+     State{rModelState} <- queryState
+     io $ writeIORef rModelState (abductState e)
+     pure $ serialize False e
 
 -- | Generalization of 'Data.SBV.Control.getInterpolantZ3'. Use this version with Z3.
 getInterpolantZ3 :: (MonadIO m, MonadQuery m) => [SBool] -> m String

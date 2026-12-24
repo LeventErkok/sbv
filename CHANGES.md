@@ -14,6 +14,10 @@
       - `getUnsatCore`, `getProof` and `getInterpolantMathSAT` require an `Unsat` result
         for the current assertion stack.
 
+      - `getAbductNext` requires a successful abduct in the current context. Restart
+        with `getAbduct` after changing assertions, declaring a symbol or checking
+        satisfiability.
+
       - `SChar` now uses Z3's native `Unicode` sort, fixing equality of character-indexed
         arrays. Use Z3 for character terms. String indexing with `(!!)` or `elemAt`
         produces them, as can `reverse`, `map`, `filter`, folds, `elem`, `all` and `any`.

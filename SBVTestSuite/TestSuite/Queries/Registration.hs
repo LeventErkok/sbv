@@ -96,6 +96,7 @@ tests = testGroup "Queries.Registration"
   , queryModelReads
   , queryUnsatReads
   , queryRawChecks
+  , queryAbducts
   , tableTests
   , fallbackTests
   ]
@@ -394,6 +395,67 @@ queryRawChecks = testGroup "queryRawChecks" $ map testsFor [("z3", z3), ("cvc5",
                 expectQueryError "Data.SBV.getValue" $ getValue x
                 expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
           ]
+
+-- cvc5 can continue enumerating abducts for the old assertions after a reset.
+queryAbducts :: TestTree
+queryAbducts = testGroup "queryAbducts"
+  [ goldenString "queryAbducts_reset" $ do
+      r <- C.try $ withAbducts $ \goal -> do
+        start goal
+        resetAssertions
+        getAbductNext
+      pure $ case r of
+               Left (C.ErrorCall msg) -> msg
+               Right reply            -> reply
+  , testCase "restart after reset" $ withAbducts $ \goal -> do
+      start goal
+      resetAssertions
+      blocked
+      start goal
+      next
+      next
+  , testCase "no search" $ withAbducts $ const blocked
+  , testCase "new assertion" $ withAbducts $ \goal -> start goal >> constrain sFalse >> blocked
+  , testCase "push" $ withAbducts $ \goal -> start goal >> push 1 >> blocked
+  , testCase "pop" $ withAbducts $ \goal -> push 1 >> start goal >> pop 1 >> blocked
+  , testCase "checkSat" $ withAbducts $ \goal -> start goal >> ensureSat >> blocked
+  , testCase "abduction replaces the model" $ withAbducts $ \goal -> do
+      ensureSat
+      start goal
+      expectQueryError "Data.SBV.getModel" getModel
+      next
+  , testCase "declaration" $ withAbducts $ \goal -> start goal >> freshVar_ @Integer >> blocked
+  , testCase "failed replacement" $ withAbducts $ \goal -> do
+      start goal
+      getAbduct onlyTrue "empty" sFalse >>= failed
+      blocked
+  , testCase "exhausted" $ withAbducts $ \_ -> do
+      getAbduct onlyTrue "abd" sTrue >>= found
+      getAbductNext >>= failed
+      blocked
+  , testCase "raw request" $ withAbducts $ \_ -> do
+      sendRequestToSolver rawAbduct >>= found
+      getAbductNext >>= failed
+  , testCase "separate send and receive" $ withAbducts $ \_ -> do
+      sendStringToSolver rawAbduct
+      replies <- retrieveResponseFromSolver "abduct" Nothing
+      io $ length replies == 1 @? show replies
+      getAbductNext >>= failed
+  ]
+  where withAbducts action = runSMTWith cvc5 $ do
+          setOption $ ProduceAbducts True
+          x <- sInteger "x"
+          y <- sInteger "y"
+          constrain $ x .>= 0
+          query $ timeout 5000000 $ action (x + y .== 2)
+
+        onlyTrue   = Just " ((B Bool)) ((B Bool (true)))"
+        rawAbduct  = "(get-abduct abd true ((B Bool)) ((B Bool (true))))"
+        blocked    = expectQueryError "Data.SBV.getAbductNext" getAbductNext
+        start goal = getAbduct Nothing "abd" goal >>= found
+        next       = getAbductNext >>= found
+        found r    = io $ "(define-fun abd " `isPrefixOf` r @? r
+        failed r   = io $ r == "fail" @? r
 
 -- Z3 can share parts of a large table with nested let bindings. Check
 -- the actual interpretation, including any key covered by the default.

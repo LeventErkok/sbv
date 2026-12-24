@@ -30,7 +30,7 @@ module Data.SBV.Control.Utils (
      , getValueCV, getUICVal, getUIFunCVAssoc, getUnsatAssumptions
      , SMTFunction(..), getQueryState, modifyQueryState, getConfig, getObjectives, getUIs
      , getSBVAssertions, getObservables
-     , checkSat, checkSatUsing, recordCheckSatResult, recordRawCheckResult, checkInfiniteCases, getAllSatResult
+     , checkSat, checkSatUsing, recordCheckSatResult, recordRawResult, abductState, checkInfiniteCases, getAllSatResult
      , inNewContext, freshVar, freshVar_
      , getTopLevelInputs, parse, unexpected
      , timeout, queryDebug, retrieveResponse, runProofOn, executeQuery
@@ -326,23 +326,27 @@ queryDebug msgs = do QueryState{queryConfig} <- getQueryState
                      io $ do debug queryConfig msgs
                              recordTranscript (transcript queryConfig) (DebugMsg (T.unlines msgs))
 
--- | Track changes to the assertion stack, including assertions from SBV's
--- own definitions. Even pushing an empty frame leaves SMT-LIB's sat mode.
--- A new check supersedes the old result before we have parsed the reply.
+-- | A check or abduct request supersedes the old result before we have
+-- parsed the reply. Changing the assertion stack invalidates either result.
 trackAsserts :: (MonadIO m, MonadQuery m) => T.Text -> m ()
 trackAsserts s
-   | "(check-sat" `T.isPrefixOf` trimmedS
-   = do State{rModelState} <- queryState
-        liftIO $ writeIORef rModelState AwaitingCheck
-   | any (`T.isPrefixOf` trimmedS) ["(assert", "(push", "(pop", "(reset-assertions"]
-   = do State{rModelState} <- queryState
-        liftIO $ modifyIORef' rModelState invalidate
-   | True
-   = pure ()
-  where invalidate AfterOptimize = AfterOptimize
+   | starts "(check-sat"  = update $ const AwaitingCheck
+   | starts "(get-abduct" = update $ const AwaitingAbduct
+   | starts "(declare-"   = update endAbduction
+   | any starts ["(assert", "(push", "(pop", "(reset-assertions"]
+   = update invalidate
+   | True                 = pure ()
+  where starts   = (`T.isPrefixOf` T.dropWhile isSpace s)
+        update f = do State{rModelState} <- queryState
+                      liftIO $ modifyIORef' rModelState f
+
+        invalidate AfterOptimize = AfterOptimize
         invalidate _             = NeedsCheck
 
-        trimmedS = T.dropWhile isSpace s
+        -- A declaration also ends cvc5's abduct enumeration.
+        endAbduction AwaitingAbduct = NeedsCheck
+        endAbduction HasAbduct      = NeedsCheck
+        endAbduction other          = other
 
 -- | Both ordinary checks and checks with assumptions replace the last result.
 recordCheckSatResult :: (MonadIO m, MonadQuery m) => CheckSatResult -> m ()
@@ -350,20 +354,29 @@ recordCheckSatResult result = do
   State{rModelState} <- queryState
   liftIO $ writeIORef rModelState (Checked result)
 
--- | The raw interfaces in Data.SBV.Internals can send a check and read its
--- answer separately. Only trust a single reply to an outstanding check.
+-- | Only a Boolean definition permits another get-abduct-next. In
+-- particular, "fail" ends the search even after an earlier success.
+abductState :: SExpr -> ModelState
+abductState (EApp [ECon "define-fun", _, EApp [], ECon "Bool", _]) = HasAbduct
+abductState _                                                      = NeedsCheck
+
+-- | The raw interfaces in Data.SBV.Internals can send a request and read its
+-- answer separately. Only trust a single reply to an outstanding request.
 -- For example, an unrelated echo can also return the string "unsat".
-recordRawCheckResult :: (MonadIO m, MonadQuery m) => [String] -> m ()
-recordRawCheckResult replies = do
+recordRawResult :: (MonadIO m, MonadQuery m) => [String] -> m ()
+recordRawResult replies = do
   State{rModelState} <- queryState
   liftIO $ modifyIORef' rModelState $ \case
-    AwaitingCheck -> case map words replies of
-                       [["sat"]]       -> Checked Sat
-                       [["unsat"]]     -> Checked Unsat
-                       [["unknown"]]   -> Checked Unk
-                       [["delta-sat"]] -> Checked (DSat Nothing)
-                       _               -> NeedsCheck
-    other         -> other
+    AwaitingCheck  -> case map words replies of
+                        [["sat"]]       -> Checked Sat
+                        [["unsat"]]     -> Checked Unsat
+                        [["unknown"]]   -> Checked Unk
+                        [["delta-sat"]] -> Checked (DSat Nothing)
+                        _               -> NeedsCheck
+    AwaitingAbduct -> case replies of
+                        [reply] | Right e <- parseSExpr reply -> abductState e
+                        _                                      -> NeedsCheck
+    other          -> other
 
 -- | Generalization of 'Data.SBV.Control.ask'
 ask :: (MonadIO m, MonadQuery m) => T.Text -> m String
@@ -457,10 +470,12 @@ requireModel :: (MonadIO m, MonadQuery m) => String -> m ()
 requireModel caller = do
   State{rModelState} <- queryState
   liftIO (readIORef rModelState) >>= \case
-    Checked _     -> pure ()
-    AwaitingCheck -> error $ prefix ++ "Read the pending satisfiability check's response first."
-    AfterOptimize -> error $ prefix ++ "Call checkSat after getOptimizeResult or inspect the returned models directly."
-    NeedsCheck    -> error $ unlines $
+    Checked _      -> pure ()
+    AwaitingCheck  -> error $ prefix ++ "Read the pending satisfiability check's response first."
+    AfterOptimize  -> error $ prefix ++ "Call checkSat after getOptimizeResult or inspect the returned models directly."
+    AwaitingAbduct -> error $ prefix ++ "Read the pending abduct response first."
+    HasAbduct      -> error $ prefix ++ "Call checkSat after getAbduct before reading a model."
+    NeedsCheck     -> error $ unlines $
       [ prefix ++ "Check satisfiability after changing the assertion stack."
       , "Call checkSat or checkSatAssuming and read all values from the same model."
       ] ++ ["If a term needs assertions, use registerFunction on it before entering the query." | caller == "getValue"]

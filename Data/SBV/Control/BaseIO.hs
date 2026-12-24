@@ -313,11 +313,12 @@ getInterpolantMathSAT = Trans.getInterpolantMathSAT
 getInterpolantZ3 :: [SBool] -> Query String
 getInterpolantZ3 = Trans.getInterpolantZ3
 
--- | Get an abduct. The first argument is a conjecture. The return value will be an assertion
--- such that in addition with the existing assertions you have, will imply this conjecture.
--- The second argument is the grammar which guides the synthesis of this abduct, if given.
--- Note that SBV doesn't do any checking on the grammar. See the relevant documentation on CVC5
--- for details.
+-- | Ask cvc5 for an additional condition that, together with the current
+-- assertions, implies the conjecture. The arguments are an optional grammar,
+-- the name for the resulting definition, and the conjecture. SBV passes the
+-- grammar to cvc5 without checking it.
+--
+-- No prior 'checkSat' is needed. The search replaces any previous model.
 --
 -- NB. Before you use this function, make sure to call
 --
@@ -329,8 +330,9 @@ getInterpolantZ3 = Trans.getInterpolantZ3
 getAbduct :: Maybe String -> String -> SBool -> Query String
 getAbduct = Trans.getAbduct
 
--- | Get the next abduct. Only call this after the first call to 'getAbduct' goes through. You can call
--- it repeatedly to get a different abduct.
+-- | Ask for another abduct after 'getAbduct' or 'getAbductNext' returned a
+-- definition. A @fail@ response ends the search. Start again with 'getAbduct'
+-- after changing the assertion stack, declaring a symbol or checking satisfiability.
 getAbductNext :: Query String
 getAbductNext = Trans.getAbductNext
 

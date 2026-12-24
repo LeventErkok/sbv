@@ -830,8 +830,9 @@ objectiveName (Minimize          s _)   = s
 objectiveName (Maximize          s _)   = s
 objectiveName (AssertWithPenalty s _ _) = s
 
--- | The last check of the current assertion stack, if there was one.
+-- | Which result can be read in the current solver context.
 data ModelState = NeedsCheck | AwaitingCheck | Checked CheckSatResult | AfterOptimize
+                | AwaitingAbduct | HasAbduct
 
 -- | The state we keep track of as we interact with the solver
 data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> IO String

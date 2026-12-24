@@ -140,7 +140,7 @@ sendStringToSolver = Query.send False . T.pack
 retrieveResponseFromSolver :: (MonadIO m, MonadQuery m) => String -> Maybe Int -> m [String]
 retrieveResponseFromSolver tag mbTo = do
   replies <- Query.retrieveResponse tag mbTo
-  Query.recordRawCheckResult replies
+  Query.recordRawResult replies
   pure replies
 
 -- | Send an arbitrary string to the solver in a query, and return a response.
@@ -150,7 +150,7 @@ retrieveResponseFromSolver tag mbTo = do
 sendRequestToSolver :: (MonadIO m, MonadQuery m) => String -> m String
 sendRequestToSolver cmd = do
   reply <- Query.ask (T.pack cmd)
-  Query.recordRawCheckResult [reply]
+  Query.recordRawResult [reply]
   pure reply
 
 {- $coordinateSolverInfo
