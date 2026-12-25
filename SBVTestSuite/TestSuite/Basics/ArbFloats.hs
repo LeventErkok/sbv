@@ -31,6 +31,10 @@ tests = testGroup "Basics.ArbFloats"
   [ testCase "integral conversion rounding" integralConversionRounding
   , testCase "integral conversion format widths" integralConversionWidths
   , testCase "symbolic integral conversion rounding" symbolicIntegralConversionRounding
+  , testCase "sFromIntegral to sized floats" $ do
+      assertIsThm $ \(x :: SWord 4) -> x .== 15 .=> (sFromIntegral x :: SFPHalf) .== 15
+      assertIsThm $ \(x :: SInt 4)  -> x .== -3 .=> (sFromIntegral x :: SFPHalf) .== -3
+      assertIsThm $ \(x :: SWord16) -> x .== 2049 .=> (sFromIntegral x :: SFPHalf) .== 2048
   , testCase "native integral conversion rounding" nativeIntegralConversionRounding
   , testCase "native integral conversion solver agreement" nativeIntegralConversionAgreement
   , sizedToFloat

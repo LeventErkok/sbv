@@ -2680,7 +2680,7 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
           | True                                 = arguments
 
         cBinOps = [ (Plus, "+"), (Times, "*"), (Minus, "-")
-                  , (Equal False, "==")  -- no strong equality!
+                  , (Equal False, "==")  -- Strong equality depends on the operand kind.
                   , (NotEqual, "!="), (LessThan, "<"), (GreaterThan, ">"), (LessEq, "<="), (GreaterEq, ">=")
                   , (And, "&"), (Or, "|"), (XOr, "^")
                   ]

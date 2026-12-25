@@ -96,6 +96,11 @@ tests = testGroup "Queries.Registration"
   , queryModelReads
   , queryUnsatReads
   , queryRawChecks
+  , goldenString "queryTimeoutUnits" $ withSystemTempDirectory "sbv-timeout" $ \dir -> do
+      let logFile = dir </> "verbose.log"
+      runSMTWith z3{verbose = True, redirectVerbose = Just logFile} $ query $
+        forM_ [250000, 250001, 500000, 1000000] $ \us -> timeout us ensureSat
+      unlines . filter (isPrefixOf "[SEND, TimeOut: ") . lines <$> readFile logFile
   , queryAbducts
   , tableTests
   , fallbackTests
@@ -149,6 +154,7 @@ queryModelReads = testGroup "queryModelReads"
       result == 2 @? show result
   , testGroup "assertion stack" $ map stackTests [("z3", z3), ("cvc5", cvc5)]
   , testGroup "model readers" $ map readerTests [("z3", z3), ("cvc5", cvc5)]
+  , testGroup "model after Unsat" $ map unsatModel [("z3", z3), ("cvc5", cvc5)]
   , testCase "model after optimization" $ runSMT $ do
       x <- sWord8 "x"
       maximize "best" x
@@ -162,6 +168,25 @@ queryModelReads = testGroup "queryModelReads"
   ]
   where table :: SInteger -> SInteger
         table = select [10, 20, 30] 0
+
+        unsatModel (nm, cfg) = testCase nm $ runSMTWith cfg $ do
+          setOption $ ProduceAssignments True
+          x <- sInteger "x"
+          let f = uninterpret "readerFunction" :: SInteger -> SInteger
+          namedConstraint "positive" $ observe "ox" x .> 0
+          constrain $ f x .== 1
+          query $ do
+            cs <- checkSatAssuming [x .< 0]
+            io $ cs == Unsat @? show cs
+            let noModel reader = expectQueryError ("Data.SBV." ++ reader ++ ": No model is available after Unsat")
+            noModel "getValue"       (getValue x)
+            noModel "getModel"       getModel
+            noModel "getFunction"    (getFunction f)
+            noModel "getObservables" getObservables
+            noModel "getAssignment"  getAssignment
+            ensureSat
+            v <- getValue x
+            io $ v > 0 @? show v
 
         stackTests (nm, cfg) = testGroup nm
           [ stackTest "resetAssertions" (pure ()) resetAssertions 42

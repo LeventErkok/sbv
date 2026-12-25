@@ -64,7 +64,12 @@ testsABC = testGroup "Basics.ModelValidate.ABC" [
 
 modelTypeTests :: TestTree
 modelTypeTests = testGroup "modelType"
-  [ testCase "signedness" $ do
+  [ testCase "delta-sat has a model" $ do
+      let m = I.SMTModel [] Nothing [("x", I.CV I.KUnbounded (I.CInteger 3))] [] Nothing
+          r = DeltaSat z3 (Just "0.001") m
+      assertEqual "assignment" (Just (3 :: Integer)) (getModelValue "x" r)
+      assertBool "delta-sat" (modelExists r && modelExists (SatResult r) && modelExists (ThmResult r))
+  , testCase "signedness" $ do
       r <- signed
       assertEqual "signed lookup" (Just (-3 :: Int8)) (getModelValue "x" r)
       assertEqual "same signed kind" (Just (-3 :: IntN 8)) (getModelValue "x" r)
@@ -126,6 +131,9 @@ duplicateModelNames = testGroup "duplicateModelNames"
   , testCase "validation and SMT quoting" $ do
       r <- satWith z3{validateModel = True} (problem "f'")
       check "f'" (2, 1, 3) r
+  , goldenVsStringShow "modelNames_cvc5" $ satWith cvc5 $
+         (uninterpret "thing.name" :: SWord8) .== 42
+    .&&  (uninterpret "thing name" :: SWord8) .== 17
   , testCase "fast allSat" $ do
       r <- allSatWith cfg (problem "f")
       checkAll (3, 2, 1) r
@@ -213,6 +221,17 @@ tests = testGroup "Basics.ModelValidate" $ [
              modelTypeTests
            , duplicateModelNames
            , fractionArguments
+           , goldenString "specialResultDisplay" $ do
+               let cv    = I.CV I.KUnbounded (I.CInteger 3)
+                   m     = I.SMTModel [("cost", ExtendedCV (Infinite I.KUnbounded))] Nothing [("x", cv)] [] Nothing
+                   one r = show (AllSatResult False False False [r])
+               pure $ unlines [ show (LexicographicResult (Unknown z3 UnknownTimeOut))
+                              , one (DeltaSat z3 (Just "0.001") m)
+                              , one (SatExtField z3 m)
+                              ]
+           , goldenString "modelAdtBases" $ do
+               let example base = satWith z3{printBase = base} $ \(x :: SMaybe Int8) -> x .== literal (Just (-5))
+               unlines . map show <$> mapM example [2, 10, 16]
            , goldenCapturedIO "validate_1" $ t  satWith    t1
            , goldenCapturedIO "validate_2" $ t  satWith    t2
            , goldenCapturedIO "validate_3" $ t  satWith    t3

@@ -97,6 +97,9 @@
     character sets and rationals read after reals. Duplicate model names now get suffixes
     such as `_0` and `_1` so dictionary lookups retain every value.
 
+  * Fixed model lookup when cvc5 omits optional quotes. `modelExists` recognizes
+    `DeltaSat`, and query diagnostics explain why `Unsat` has no model.
+
   * `getOptimizeResult` supports all optimization styles in queries. Pareto searches
     retain completed fronts on `Unknown`. `getSMTResult` and `caseSplit` report extension
     fields.
@@ -122,6 +125,9 @@
 
   * Fixed `complement` on `SWord 1` in both C backends.
 
+  * Fixed `.===` and `./==` on Booleans and native bit-vectors in generated C,
+    along with `(.:)`, `map` and `filter` on strings.
+
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
     Reading a field of the wrong constructor reports both constructors and the
     source location, then exits.
@@ -129,6 +135,11 @@
 
   * Fixed `toSFloat` rounding, NaN ranges, rotations and signed `IntN` arithmetic. Dynamic
     `svQuot` and `svDivide` follow SMT-LIB for bit-vector division by zero.
+
+  * Fixed `sFromIntegral` to `SFloatingPoint` and heap exhaustion in `sSetBitTo`
+    with out-of-bounds indices.
+
+  * Haskell test vectors now support exact rational `SReal` values.
 
 ### Version 14.9, 2026-10-28
 

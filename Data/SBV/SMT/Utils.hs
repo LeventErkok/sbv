@@ -97,12 +97,13 @@ addAnnotations atts x = "(! " <> x <> " " <> T.unwords (map (T.pack . mkAttr) at
         sanitize '\\' = "_backslash_"
         sanitize c    = [c]
 
--- | Show a millisecond time-out value somewhat nicely
+-- | Show a communication timeout given in microseconds.
 showTimeoutValue :: Int -> Text
-showTimeoutValue i = case (i `quotRem` 1000000, i `quotRem` 500000) of
-                       ((s, 0), _)  -> showText s                              <> "s"
-                       (_, (hs, 0)) -> showText (fromIntegral hs / (2::Float)) <> "s"
-                       _            -> showText i <> "ms"
+showTimeoutValue i
+  | (s,  0) <- i `quotRem` 1000000 = showText s <> "s"
+  | (hs, 0) <- i `quotRem` 500000  = showText (fromIntegral hs / (2 :: Double)) <> "s"
+  | (ms, 0) <- i `quotRem` 1000    = showText ms <> "ms"
+  | otherwise                      = showText i <> "us"
 
 -- | Nicely align a potentially multi-line message with some tag, but prefix with three stars
 alignDiagnostic :: Text -> Text -> Text

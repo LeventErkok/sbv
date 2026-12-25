@@ -37,6 +37,11 @@ tests = testGroup "Basics.BasicTests"
    , testCase "basic-0.3" $ test0 f3 `showsAs` "25"
    , testCase "basic-0.4" $ test0 f4 `showsAs` "25"
    , testCase "basic-0.5" $ test0 f5 `showsAs` "4"
+   , testCase "sSetBitTo out of bounds" $ do
+       let set i = unliteral (sSetBitTo (1 :: SInt8) i sTrue)
+       map set [-1, 0, 1, 7, 8] == map Just [1, 1, 3, -127, 1] @? "signed bit positions"
+       unliteral (sSetBitTo (3 :: SWord64) maxBound sFalse) == Just 3 @? "large unsigned index"
+       assertIsThm $ \(x :: SInt8) i b -> (i .< 0 .|| i .>= 8) .=> sSetBitTo x i b .== x
    , goldenVsStringShow "basic-1_1" $ test1 f1
    , goldenVsStringShow "basic-1_2" $ test1 f2
    , goldenVsStringShow "basic-1_3" $ test1 f3

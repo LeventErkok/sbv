@@ -470,7 +470,10 @@ requireModel :: (MonadIO m, MonadQuery m) => String -> m ()
 requireModel caller = do
   State{rModelState} <- queryState
   liftIO (readIORef rModelState) >>= \case
-    Checked _      -> pure ()
+    Checked Sat    -> pure ()
+    Checked DSat{} -> pure ()
+    Checked Unk    -> pure () -- Some solvers provide a candidate model.
+    Checked Unsat  -> error $ prefix ++ "No model is available after Unsat."
     AwaitingCheck  -> error $ prefix ++ "Read the pending satisfiability check's response first."
     AfterOptimize  -> error $ prefix ++ "Call checkSat after getOptimizeResult or inspect the returned models directly."
     AwaitingAbduct -> error $ prefix ++ "Read the pending abduct response first."
@@ -1371,8 +1374,9 @@ extractValue mbi nm k = do
                            Just cv -> pure cv
                            Nothing -> bad r Nothing
 
-       parse r bad $ \case EApp [EApp [ECon v, val]] | v == nm -> recover val
-                           _                                   -> bad r Nothing
+       -- A solver can omit optional quotes, e.g., cvc5 returns thing.name for |thing.name|.
+       parse r bad $ \case EApp [EApp [ECon v, val]] | unBar v == unBar nm -> recover val
+                           _                                               -> bad r Nothing
 
 -- | Generalization of 'Data.SBV.Control.getUICVal'
 getUICVal :: forall m. (MonadIO m, MonadQuery m) => Maybe Int -> (String, (Bool, Maybe [String], SBVType)) -> m CV

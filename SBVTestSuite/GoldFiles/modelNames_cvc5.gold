@@ -1,0 +1,3 @@
+Satisfiable. Model:
+  thing name = 17 :: Word8
+  thing.name = 42 :: Word8

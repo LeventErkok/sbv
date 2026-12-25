@@ -223,6 +223,9 @@ bitVectorCastExpr _ _ _ _ _ = Nothing
 -- with separate Euclidean division helpers matching their symbolic operations.
 nativeBVExpr :: Maybe Int -> Op -> [SV] -> Kind -> [Doc] -> Maybe CLowering
 nativeBVExpr integerWidth op svs resultKind args = case (op, svs, args) of
+  (Equal True    , [x, _]     , [a, b])
+    | isBoolean x || isNativeBV x
+    -> lower $ a <+> text "==" <+> b
   (Extract hi lo , [source]   , [renderedSource])
     | isNativeBV source
     , isNativeBVKind resultKind

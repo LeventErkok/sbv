@@ -209,13 +209,18 @@ instance Show AllSatResult where
 
           sh i c = (ok, showSMTResult "Unsatisfiable"
                                       "Unknown"
-                                      ("Solution #" ++ show i ++ ":\nSatisfiable") ("Solution #" ++ show i ++ ":\n")
-                                      (\mbP -> "Solution $" ++ show i ++ " with delta-satisfiability, precision: " ++ getPrecision c mbP ++ ":\n")
-                                      ("Solution $" ++ show i ++ " in an extension field:\n")
+                                      (solution ++ ":\nSatisfiable") (solution ++ ":\n")
+                                      (\mbP -> solution ++ " with delta-satisfiability, precision: " ++ getPrecision c mbP ++ ":\n")
+                                      (solution ++ " in an extension field:\n")
                                       c)
-              where ok = case c of
-                           Satisfiable{} -> True
-                           _             -> False
+              where solution = "Solution #" ++ show i
+                    ok       = case c of
+                                 Satisfiable{}   -> True
+                                 Unsatisfiable{} -> False
+                                 DeltaSat{}      -> False
+                                 SatExtField{}   -> False
+                                 Unknown{}       -> False
+                                 ProofError{}    -> False
 
 -- Show instance for optimization results
 instance Show OptimizeResult where
@@ -241,7 +246,7 @@ instance Show OptimizeResult where
              shP i = sh (\s -> "Pareto front #" ++ show i ++ ": " ++ s)
 
              sh tag r = showSMTResult (tag "Unsatisfiable.")
-                                      (tag "Unknown.")
+                                      (tag "Unknown")
                                       (tag "Optimal with no assignments.")
                                       (tag "Optimal model:" ++ "\n")
                                       (\mbP -> tag "Optimal model with delta-satisfiability, precision: " ++ getPrecision r mbP ++ ":" ++ "\n")
@@ -525,9 +530,12 @@ instance Modelable SMTResult where
   getModelAssignment (Unknown       _ m  ) = Left $ "SBV.getModelAssignment: Solver state is unknown: " ++ show m
   getModelAssignment (ProofError    _ s _) = error $ unlines $ "SBV.getModelAssignment: Failed to produce a model: " : s
 
+  modelExists Unsatisfiable{} = False
   modelExists Satisfiable{}   = True
+  modelExists DeltaSat{}      = True
+  modelExists SatExtField{}   = False
   modelExists Unknown{}       = False -- don't risk it
-  modelExists _               = False
+  modelExists ProofError{}    = False
 
   getModelDictionary Unsatisfiable{}     = M.empty
   getModelDictionary (Satisfiable _   m) = M.fromList (modelAssocs m)

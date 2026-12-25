@@ -23,6 +23,8 @@ import Utils.SBVTestFramework
 tests :: TestTree
 tests = testGroup "GenTest.GenTests"
    [ goldenCapturedIO "tgen_haskell" $ render (Haskell "haskTest")
+   , goldenString "tgen_haskell_mixed" $
+       renderTest (Haskell "mixed") <$> genTest 1 (pure (3 :: SInt8, 5 :: SWord16, 2/3 :: SReal))
    , goldenCapturedIO "tgen_c"       $ render (C       "CTest")
    , goldenCapturedIO "tgen_forte"   $ render (Forte   "ForteTest" True ([32,32], [32,32,32]))
    ]

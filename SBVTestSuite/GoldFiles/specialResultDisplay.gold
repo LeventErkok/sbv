@@ -1,0 +1,6 @@
+Unknown.
+  Reason: timeout
+Solution #1 with delta-satisfiability, precision: 0.001:
+  x = 3 :: Integer
+Solution #1 in an extension field:
+  cost = oo :: Integer

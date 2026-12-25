@@ -219,7 +219,7 @@ a .: as
         r st = do sva  <- sbvToSV st a
                   svs  <- newExpr st kl (SBVApp (SeqOp (SeqUnit ka)) [sva])
                   svas <- sbvToSV st as
-                  newExpr st kl (SBVApp (SeqOp (SeqConcat kl)) [svs, svas])
+                  newExpr st kl (SBVApp (SeqOp (SeqConcat ka)) [svs, svas])
 
 -- | Empty list. This value has the property that it's the only list with length 0. If you use @OverloadedLists@ extension,
 -- you can write it as the familiar @[]@.

@@ -132,6 +132,8 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "escape assertion messages in generated C" escapedAssertionMessages
   , escapedValueLabels
   , testCase "execute IEEE native floating-point remainders" nativeFloatingRemainders
+  , testCase "strong scalar equality" strongScalarEquality
+  , testCase "cons and transform strings" stringCons
   , testCase "declare rounding modes in nested collections" collectionRoundingModes
   , testCase "relink library drivers after component changes" libraryDriverDependencies
   , testCase "compare lists and strings with nil by length" emptySequenceComparisons
@@ -419,6 +421,50 @@ nativeFloatingRemainders = mapM_ check [(7, 4), (6, 4), (-7, 4), (7, -4)]
                cgReturn ((fpRem leftFloat rightFloat .== expectedFloat) .&& (fpRem leftDouble rightDouble .== expectedDouble))
          outputText <- compileProgramAndRunGenerated dir "nativeRemainder" program
          assertBool ("Incorrect native remainder: " ++ outputText) ("= 1" `isInfixOf` outputText)
+
+-- | Check both outcomes for each native kind. Floating-point object
+-- equality must still distinguish the two signed zeros.
+strongScalarEquality :: Assertion
+strongScalarEquality = withSystemTempDirectory "sbv-strong-equality" $ \dir -> do
+  compileToC (Just dir) "strongEqual" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddDecl [ "int main(void) {"
+              , "  if (!strongEqual(1, 1, 7, 7, -3, 4, -0.0f)) return 1;"
+              , "  if ( strongEqual(1, 0, 7, 7, -3, 4, -0.0f)) return 2;"
+              , "  if ( strongEqual(1, 1, 7, 8, -3, 4, -0.0f)) return 3;"
+              , "  if ( strongEqual(1, 1, 7, 7, -3, -3, -0.0f)) return 4;"
+              , "  if ( strongEqual(1, 1, 7, 7, -3, 4,  0.0f)) return 5;"
+              , "  return 0;"
+              , "}"
+              ]
+    a <- cgInput "a" :: SBVCodeGen SBool
+    b <- cgInput "b" :: SBVCodeGen SBool
+    x <- cgInput "x" :: SBVCodeGen SWord8
+    y <- cgInput "y" :: SBVCodeGen SWord8
+    i <- cgInput "i" :: SBVCodeGen SInt32
+    j <- cgInput "j" :: SBVCodeGen SInt32
+    z <- cgInput "z" :: SBVCodeGen SFloat
+    cgReturn $ a .=== b .&& x .=== y .&& i ./== j .&& z ./== 0
+  runEmbeddedCaller dir "strongEqual"
+
+-- | String cons is also used in the bodies of map and filter.
+stringCons :: Assertion
+stringCons = withSystemTempDirectory "sbv-string-cons" $ \dir -> do
+  compileToC (Just dir) "stringCons" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddDecl [ "int main(void) {"
+              , "  return !stringCons(0x3bb, sbv_string_borrow_utf8(\"abc\"));"
+              , "}"
+              ]
+    c <- cgInput "c" :: SBVCodeGen SChar
+    s <- cgInput "s" :: SBVCodeGen SString
+    let str = c SL..: s
+    cgReturn $ str .== "λabc"
+           .&& SL.map (\v -> ite (v .== literal 'b') (literal 'B') v) str .== "λaBc"
+           .&& SL.filter (./= literal 'a') str .== "λbc"
+  runEmbeddedCaller dir "stringCons"
 
 -- | Equality observes every key, including a mismatch at the last key. The
 -- same helper is available inside defined functions and retained lambdas.

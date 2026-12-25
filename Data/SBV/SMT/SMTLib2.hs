@@ -1556,10 +1556,9 @@ handleKindCast kFrom kTo a
 
       _            -> tryFPCast
 
-  where -- See if we can push this down to a float-cast, using sRNE. This happens if one of the kinds is a float/double.
-        -- Otherwise complain
+  where -- Use round-to-nearest, ties-to-even for all floating-point formats.
         tryFPCast
-          | any (\k -> isFloat k || isDouble k) [kFrom, kTo]
+          | any isSomeKindOfFloat [kFrom, kTo]
           = handleFPCast kFrom kTo (smtRoundingMode RoundNearestTiesToEven) a
           | True
           = error $ "SBV.SMTLib2: Unexpected cast from: " ++ show kFrom ++ " to " ++ show kTo

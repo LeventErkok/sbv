@@ -1,0 +1,4 @@
+[SEND, TimeOut: 250ms] (check-sat)
+[SEND, TimeOut: 250001us] (check-sat)
+[SEND, TimeOut: 0.5s] (check-sat)
+[SEND, TimeOut: 1s] (check-sat)

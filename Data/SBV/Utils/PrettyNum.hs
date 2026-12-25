@@ -38,7 +38,7 @@ import qualified Numeric as N (showHFloat)
 
 import Data.SBV.Core.Data
 import Data.SBV.Core.Kind (smtType, showBaseKind, containsRational)
-import Data.SBV.Core.Concrete (canonicalSetElements, setNonElements)
+import Data.SBV.Core.Concrete (canonicalSetElements, setNonElements, showCV)
 
 import Data.SBV.Core.AlgReals    (algRealToSMTLib2)
 import Data.SBV.Core.SizedFloats (fprToSMTLib2, bfToString)
@@ -188,7 +188,7 @@ cvPretty :: Bool              -- ^ isHex (True) or isBin (False)
          -> (Double -> Text)  -- ^ Double formatter
          -> CV -> Text
 cvPretty isHex shType shPre shKind fmtF fmtD cv
-  | isADT           cv                         = showText cv <> knd
+  | isADT           cv                         = T.pack (showCV shKind cv)
   | isBoolean       cv                         = (if isHex then hexS else binS) (cvToBool cv) <> knd
   | isFloat         cv, CFloat   f <- cvVal cv = fmtF f <> knd
   | isDouble        cv, CDouble  d <- cvVal cv = fmtD d <> knd
