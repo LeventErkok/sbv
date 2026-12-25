@@ -2230,7 +2230,7 @@ structuralDecrease funcNm info@LambdaInfo{liAssignments, liParams} paramIdx
       = CheckWithSolver
 
     accessors sv = case Map.lookup sv defMap of
-      Just (SBVApp (ADTOp (ADTAccessor field _)) [parent])
+      Just (SBVApp (ADTOp (ADTAccessor field _ _)) [parent])
         | parent == paramSV -> Just [(parent, field)]
         | True              -> ((parent, field) :) <$> accessors parent
       _ -> Nothing
@@ -4336,7 +4336,7 @@ class SMTDefinable a where
   -- | Make this name a constructor, coming from an ADT. Only used internally
   mkADTConstructor :: HasKind a => String -> a
   mkADTTester      :: HasKind a => String -> a
-  mkADTAccessor    :: HasKind a => String -> a
+  mkADTAccessor    :: (HasCallStack, HasKind a) => String -> a
 
   {-# MINIMAL sbvDefineValueFun, sbvFun2smt, registerFunction #-}
 
@@ -4352,7 +4352,12 @@ class SMTDefinable a where
 
   mkADTConstructor nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTConstructor (T.pack nm) k)) Nothing $ UIFree True in v
   mkADTTester      nm = let k = resKind (kindOf v); v = sbvDefineValue (UIADT (ADTTester      (T.pack nm) k)) Nothing $ UIFree True in v
-  mkADTAccessor    nm = let k = fieldKind (kindOf v); v = sbvDefineValue (UIADT (ADTAccessor    (T.pack nm) k)) Nothing $ UIFree True in v
+  mkADTAccessor nm = v
+    where k   = fieldKind (kindOf v)
+          v   = sbvDefineValue (UIADT (ADTAccessor (T.pack nm) k loc)) Nothing $ UIFree True
+          loc = case getCallStack callStack of
+                  []        -> Nothing
+                  (_, sl):_ -> Just (srcLocFile sl, srcLocStartLine sl)
 
   smtFunctionDef mkName nm msr v = sbvDefineValue (mkName (atProxy (Proxy @a) nm)) Nothing
                        $ UIFun (v, \st fk -> do
@@ -4582,7 +4587,7 @@ retrieveNamedUICode nm st fk (UIFun   (_, f)) = do
                       -- compilation will throw (e.g., context-mismatch). That is a definite conflict:
                       -- the body references different state-bound variables.
                       -- The comparison also needs the original Boolean operand order.
-                      mbD <- C.try (f throwaway{stShortCircuit = stShortCircuit st} fk)
+                      mbD <- C.try (f throwaway{stForCodeGen = stForCodeGen st} fk)
                       case mbD of
                         Left (_ :: C.SomeException)
                           -> conflictError nm

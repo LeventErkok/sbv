@@ -1,0 +1,10 @@
+guard last: projectField.c:485: SBV: getJust_1 expected constructor Just but got Nothing
+  at SBVTestSuite/TestSuite/CodeGeneration/SelectorExamples.hs:37
+unguarded: projectField.c:514: SBV: getJust_1 expected constructor Just but got Nothing
+  at SBVTestSuite/TestSuite/CodeGeneration/SelectorExamples.hs:37
+scalar: projectField.c:538: SBV: getRectangle_1 expected constructor Rectangle but got Circle
+  at SBVTestSuite/TestSuite/CodeGeneration/SelectorExamples.hs:44
+recursive: projectField.c:556: SBV: getNode_1 expected constructor Node but got Leaf
+  at SBVTestSuite/TestSuite/CodeGeneration/SelectorExamples.hs:45
+array: projectField.c:574: SBV: getJust_1 expected constructor Just but got Nothing
+  at SBVTestSuite/TestSuite/CodeGeneration/SelectorExamples.hs:46

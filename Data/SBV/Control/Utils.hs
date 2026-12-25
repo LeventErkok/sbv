@@ -1706,7 +1706,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                 | (i, (fk, x)) <- zip [1..] (zip ks xs)]
                        (KADT{}, CADT (c, fs)) ->
                          (project KBool (ADTOp (ADTTester ("is-" <> T.pack c) KBool)) [], trueCV)
-                         : concat [walk (project fk (ADTOp (ADTAccessor field fk)) []) (CV fk x)
+                         : concat [walk (project fk (ADTOp (ADTAccessor field fk Nothing)) []) (CV fk x)
                                   | (i, (t, x)) <- zip [(1::Int)..] fs
                                   , let fk    = modelFieldKind defs t
                                         field = "get" <> T.pack c <> "_" <> showText i]

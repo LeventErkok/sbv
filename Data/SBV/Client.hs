@@ -40,6 +40,7 @@ import Data.Generics
 
 import Control.Monad (filterM, mapAndUnzipM, zipWithM)
 import Data.Function (fix)
+import GHC.Stack (HasCallStack, withFrozenCallStack)
 import Test.QuickCheck (Arbitrary(..), elements)
 
 import qualified Control.Exception as C
@@ -180,7 +181,8 @@ mkADT adtKind typeName params cstrs = do
     let typeCon = saturate (TH.ConT typeName) params
         sType   = mkSBV typeCon
 
-        inSymValContext = TH.ForallT [] [TH.AppT (TH.ConT ''SymVal) (TH.VarT n) | n <- params]
+        symValContext   = [TH.AppT (TH.ConT ''SymVal) (TH.VarT n) | n <- params]
+        inSymValContext = TH.ForallT [] symValContext
 
         isEnum = case adtKind of
                   ADTUninterpreted -> False
@@ -384,7 +386,7 @@ mkADT adtKind typeName params cstrs = do
                 let bnm  = TH.nameBase c
                     anm  = "get" ++ bnm ++ "_" ++ show i
                     nm   = TH.mkName anm
-                    ty    = inSymValContext $ TH.AppT (TH.AppT TH.ArrowT sType) (mkSBV ft)
+                    ty   = TH.ForallT [] (TH.ConT ''HasCallStack : symValContext) $ TH.AppT (TH.AppT TH.ArrowT sType) (mkSBV ft)
 
                 cls <- do inp <- TH.newName "inp"
                           TH.clause [TH.varP inp]
@@ -399,7 +401,7 @@ mkADT adtKind typeName params cstrs = do
                                                                             ])
                                                                []
                                                     , TH.match [p|_|]
-                                                               (TH.normalB [| mkADTAccessor anm $(TH.varE inp) |])
+                                                               (TH.normalB [| withFrozenCallStack (mkADTAccessor anm $(TH.varE inp)) |])
                                                                []
                                                     ]))
                                     []

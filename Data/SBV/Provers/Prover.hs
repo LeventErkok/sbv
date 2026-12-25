@@ -585,7 +585,7 @@ evalOp uis k op args = case (op, args) of
 
     (ADTOp (ADTConstructor c _), _)                  -> Just $ CV k (CADT (T.unpack c, [(kindOf a, cvVal a) | a <- args]))
     (ADTOp (ADTTester t _),      [CV _ (CADT (c, _))]) -> Just $ if T.unpack t == "is-" ++ c then trueCV else falseCV
-    (ADTOp (ADTAccessor a _),    [CV _ (CADT (c, fs))])
+    (ADTOp (ADTAccessor a _ _),  [CV _ (CADT (c, fs))])
        | Just i <- accessorIndex c (T.unpack a), i >= 1, i <= length fs
        -> Just $ CV k (snd (fs !! (i-1)))
 
@@ -717,7 +717,7 @@ explainResidual uis result known = go
           (_, Just cvs) | any isIrrational cvs
              -> "The value depends on an irrational algebraic real, which SBV cannot compute with concretely."
 
-          (ADTOp (ADTAccessor a _), Just [CV _ (CADT (c, _))])
+          (ADTOp (ADTAccessor a _ _), Just [CV _ (CADT (c, _))])
              -> unwords [ "The field accessor", T.unpack a, "is applied to a value built with the constructor", c ++ "."
                         , unspecified
                         ]

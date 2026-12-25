@@ -186,12 +186,26 @@ release callbacks. See each generated header for its representation contract.
 Entry points, defined functions, and array lambdas preserve the guards of
 conditionals and short-circuit Boolean operations. Put the guard first, as in
 @isJust m .&& fromJust m * 2 .> 5@. Reversing the operands evaluates
-@fromJust m@ first and can crash the generated C program when @m@ is
-@Nothing@. An inactive branch does not evaluate its ADT selectors or
-function calls. Total bit-vector work may be shared outside branches.
-Dependencies needed by both alternatives are also shared. Explicit assertions
-and hard constraints remain executable checks even when the generated
-function has no outputs.
+@fromJust m@ first. If @m@ is @Nothing@, the generated program reports the
+selector, expected and actual constructors, and generated C file and line on
+standard error, then exits with failure. It includes the Haskell call site
+when available. This check applies even when 'cgPerformRTCs' is disabled.
+
+An inactive branch does not evaluate its ADT selectors or function calls.
+Total bit-vector work may be shared outside branches. Dependencies needed by
+both alternatives are also shared. Explicit assertions and hard constraints
+remain executable checks even when the generated function has no outputs.
+
+Generated C eagerly evaluates tuple and ADT fields, arguments to defined
+and uninterpreted functions, list and set elements, array defaults, and
+both the key and value of an array write. A selector in any of these
+positions checks the constructor even if its result is never used. For
+example, a guard inside @f@ comes too late to protect its arguments.
+Guard the selector at the call site instead:
+
+@
+f (isJust m) (ite (isJust m) (fromJust m) 0)
+@
 
 Finite table selection likewise protects unselected entries and unused defaults.
 Already available entries use direct C-array lookup; entries that require guarded

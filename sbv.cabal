@@ -481,6 +481,7 @@ Test-Suite SBVTest
                   , TestSuite.CodeGeneration.PseudoBoolean
                   , TestSuite.CodeGeneration.RegExp
                   , TestSuite.CodeGeneration.ScalarSafety
+                  , TestSuite.CodeGeneration.SelectorExamples
                   , TestSuite.CodeGeneration.Uninterpreted
                   , TestSuite.CompileTests.SCase
                   , TestSuite.CompileTests.PCase

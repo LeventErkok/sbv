@@ -117,6 +117,8 @@
   * Fixed `complement` on `SWord 1` in both C backends.
 
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
+    Reading a field of the wrong constructor reports both constructors and the
+    source location, then exits.
 
   * Fixed `toSFloat` rounding, NaN ranges, rotations and signed `IntN` arithmetic. Dynamic
     `svQuot` and `svDivide` follow SMT-LIB for bit-vector division by zero.

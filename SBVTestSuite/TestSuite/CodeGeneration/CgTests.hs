@@ -44,6 +44,7 @@ import qualified System.Timeout as Timeout
 
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
+import TestSuite.CodeGeneration.SelectorExamples (projectField)
 import Utils.SBVTestFramework
 import Utils.CCodeGen (generatedMakeOptions)
 
@@ -184,6 +185,7 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "guard inactive branches in array lambdas" (guardedProgramEvaluation True)
   , testCase "Boolean ite guards recursive calls" guardedBooleanRecursion
   , testCase "Boolean ite guards external calls" guardedBooleanCalls
+  , goldenString "cgWrongConstructor" wrongConstructor
   , testCase "retain checks as demand-driven evaluation roots" guardedRuntimeChecks
   , testCase "preserve sharing across guarded evaluation diamonds" guardedEvaluationSharing
   , testCase "evaluate shared external calls at most once on each path" guardedExternalSharing
@@ -808,6 +810,30 @@ guardedBooleanCalls = withSystemTempDirectory "sbv-guarded-boolean" $ \dir -> do
     cgOutput "a" (ite (x .== 0) sFalse (counted x))
     cgOutput "b" (readArray guarded x)
   runEmbeddedCaller dir "guardedCalls"
+
+-- | A selector on the wrong constructor must fail before reading the union,
+-- including when the result is a recursive pointer or an array descriptor.
+wrongConstructor :: IO String
+wrongConstructor = withSystemTempDirectory "sbv-wrong-constructor" $ \dir -> do
+  compileToC (Just dir) "projectField" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgIgnoreSAssert True
+    cgPerformRTCs False
+    cgAddDecl [ "int main(int argc, char **argv) {"
+              , "  if (argc == 2) { (void)projectField(false, atoi(argv[1])); return 0; }"
+              , "  if (projectField(false, 0)) return 1;"
+              , "  for (int i = 0; i <= 5; ++i) if (!projectField(true, i)) return 2;"
+              , "  return 0;"
+              , "}"
+              ]
+    projectField
+  runEmbeddedCaller dir "projectField"
+  let scenarios = ["guard last", "unguarded", "scalar", "recursive", "array"]
+  fmap concat $ forM (zip [1 :: Int ..] scenarios) $ \(mode, scenario) -> do
+    (rc, _, err) <- readProcessWithExitCode (dir </> "projectField") [show mode] ""
+    assertEqual (scenario ++ ": " ++ err) (ExitFailure 1) rc
+    pure (scenario ++ ": " ++ err)
 
 -- | Instrument an external function: a branch-local demand followed by an
 -- unconditional demand must not repeat the call, and a dead arm must not call it.

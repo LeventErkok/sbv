@@ -58,7 +58,7 @@ import Data.SBV.Compilers.C.List       ( listClone
                                        , listRelease
                                        )
 import Data.SBV.Compilers.C.Lowering   (CLowering(..), expressionLowering)
-import Data.SBV.Compilers.C.Syntax     (cUnusedAttribute, cCommentText)
+import Data.SBV.Compilers.C.Syntax     (cUnusedAttribute, cCommentText, cStringLiteral)
 import Data.SBV.Compilers.C.Set        ( setClone
                                        , setDriverClear
                                        , setDriverInit
@@ -173,11 +173,26 @@ adtTypeDeclsFor _ registry declarations = text . unlines $
             , "  " ++ adtTagCType kind ++ " tag;"
             ]
          ++ payloadDeclaration kind
-         ++ [ "};"
-            , "#endif"
+         ++ [ "};" ]
+         ++ constructorNames kind constructors
+         ++ [ "#endif"
             , ""
             ]
         where constructors = adtConstructorFields registry kind
+
+       -- Share a checked tag lookup across selectors, including for caller-supplied tags.
+       constructorNames kind constructors
+         | length constructors < 2 = []
+         | True = [ "static inline SBV_CGEN_UNUSED const char *" ++ adtConstructorName kind ++ "(" ++ adtTagCType kind ++ " tag)"
+                  , "{"
+                  , "  switch (tag) {"
+                  ]
+               ++ [ "    case " ++ adtTagName kind i ++ ": return " ++ render (cStringLiteral constructor) ++ ";"
+                  | (i, (constructor, _)) <- zip [1..] constructors]
+               ++ [ "    default: return \"<invalid tag>\";"
+                  , "  }"
+                  , "}"
+                  ]
 
        enumEntry kind index _ = "  " ++ adtTagName kind index ++ " = " ++ show (index - 1)
                              ++ if index == length (adtConstructorFields registry kind) then "" else ","
@@ -643,14 +658,25 @@ adtExpr cfg adts op svs resultSV args
         -> lower $ adtTag renderedValue <+> text "==" <+> text (adtTagName (kindOf value) constructorIndex)
       -- The operation records SBV's scalar result kind, which strips any
       -- surrounding arrays. The accessor field and result SV retain the full kind.
-      (ADTOp (ADTAccessor accessorName _operationResultKind), [value], [renderedValue])
-        | Just (constructorIndex, fieldIndex, fieldKind, recursive) <- findAccessor adts (kindOf value) (T.unpack accessorName)
+      (ADTOp (ADTAccessor accessorName _operationResultKind location), [value], [renderedValue])
+        | let constructors = adtConstructorFields adts (kindOf value)
+        , Just (constructorIndex, constructorName, fieldIndex, ADTField fieldKind recursive) <- findAccessor constructors (T.unpack accessorName)
         , fieldKind == resultKind
-        -> let field = if recursive
-                       then text (adtDereferenceName fieldKind)
-                         P.<> parens (adtField renderedValue constructorIndex fieldIndex)
-                       else adtField renderedValue constructorIndex fieldIndex
-           in if isArray resultKind then Just (arrayStoredLoad resultSV field) else lower field
+        -> let payload = adtField renderedValue constructorIndex fieldIndex
+               field   = if recursive then text (adtDereferenceName fieldKind) P.<> parens payload else payload
+               access  = if isArray resultKind then arrayStoredLoad resultSV field else expressionLowering [] field
+               tag     = text (adtTagName (kindOf value) constructorIndex)
+               actual  = text (adtConstructorName (kindOf value)) P.<> parens (adtTag renderedValue)
+               message = "SBV: " ++ T.unpack accessorName ++ " expected constructor " ++ constructorName ++ " but got "
+               source  = maybe "" (\(file, line) -> "\n  at " ++ file ++ ":" ++ show line) location
+               check   = text "if" <+> parens (adtTag renderedValue <+> text "!=" <+> tag) <+> text "{"
+                      $$ nest 2 (text "fprintf(stderr," <+> cStringLiteral "%s:%d: %s%s%s\n" P.<> text ", __FILE__, __LINE__,"
+                              $$ nest 8 (cStringLiteral message P.<> comma <+> actual P.<> comma <+> cStringLiteral source P.<> text ");")
+                              $$ text "exit(EXIT_FAILURE);")
+                      $$ text "}"
+               -- Run only when demanded, before even the array descriptor is read.
+               setup   = [check | length constructors > 1] ++ loweringSetup access
+           in Just access{loweringSetup = setup}
       (Equal strong, [left, right], [renderedLeft, renderedRight])
         | kindOf left == kindOf right
         -> lower $ adtEqual cfg adts strong (kindOf left) renderedLeft renderedRight
@@ -963,11 +989,11 @@ findTester adts kind testerName = fst <$> find matches (zip [1 :: Int ..] (adtCo
 
 -- | Locate the constructor field named by a canonical
 -- @getConstructor_fieldIndex@ accessor.
-findAccessor :: [Kind] -> Kind -> String -> Maybe (Int, Int, Kind, Bool)
-findAccessor adts kind accessorName = findMatch candidates
- where candidates = [(constructorIndex, fieldIndex, fieldKind, recursive)
-                    | (constructorIndex, (constructorName, fields)) <- zip [1 :: Int ..] (adtConstructorFields adts kind)
-                    , (fieldIndex, ADTField fieldKind recursive) <- zip [1 :: Int ..] fields
+findAccessor :: [(String, [ADTField])] -> String -> Maybe (Int, String, Int, ADTField)
+findAccessor constructors accessorName = findMatch candidates
+ where candidates = [(constructorIndex, constructorName, fieldIndex, field)
+                    | (constructorIndex, (constructorName, fields)) <- zip [1 :: Int ..] constructors
+                    , (fieldIndex, field) <- zip [1 :: Int ..] fields
                     , accessorName == "get" ++ constructorName ++ "_" ++ show fieldIndex
                     ]
        findMatch []    = Nothing
@@ -1009,6 +1035,10 @@ adtTagCType kind = adtCType kind ++ "_Tag"
 -- | Return the generated enumeration constant for one ADT constructor.
 adtTagName :: Kind -> Int -> String
 adtTagName kind constructorIndex = adtCType kind ++ "_TAG_" ++ show constructorIndex
+
+-- | Name of the tag-to-constructor lookup for selector diagnostics.
+adtConstructorName :: Kind -> String
+adtConstructorName kind = "sbv_adt_constructor_name_" ++ adtCType kind
 
 -- | Return the preprocessor guard protecting one ADT declaration.
 adtGuard :: Kind -> String
@@ -1054,7 +1084,7 @@ adtValueWithStorage adts kind constructorIndex storeField fields
 adtOperationName :: Op -> String
 adtOperationName (ADTOp (ADTConstructor opName _)) = "constructor " ++ show opName
 adtOperationName (ADTOp (ADTTester      opName _)) = "tester "      ++ show opName
-adtOperationName (ADTOp (ADTAccessor    opName _)) = "accessor "    ++ show opName
+adtOperationName (ADTOp (ADTAccessor    opName _ _)) = "accessor "    ++ show opName
 adtOperationName LkUp{}                            = "table lookup"
 adtOperationName (Equal strong)                    = if strong then "strong equality" else "equality"
 adtOperationName NotEqual                          = "inequality"

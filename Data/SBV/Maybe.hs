@@ -39,6 +39,7 @@ module Data.SBV.Maybe (
 
 import           Prelude hiding (maybe, map)
 import qualified Prelude
+import GHC.Stack (HasCallStack, withFrozenCallStack)
 
 import Data.SBV.Client
 import Data.SBV.Core.Data
@@ -109,8 +110,8 @@ fromMaybe def = maybe def id
 -- >>> sat $ \x -> x .== (fromJust sNothing :: SChar)
 -- Satisfiable. Model:
 --   s0 = 'A' :: Char
-fromJust :: forall a. SymVal a => SMaybe a -> SBV a
-fromJust = getJust_1
+fromJust :: forall a. (HasCallStack, SymVal a) => SMaybe a -> SBV a
+fromJust = withFrozenCallStack getJust_1
 
 -- | Construct an @SMaybe a@ from a @Maybe (SBV a)@.
 --

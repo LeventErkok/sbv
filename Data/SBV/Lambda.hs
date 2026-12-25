@@ -97,7 +97,7 @@ inSubState scope inState comp = do
                      sbvContext     = share sbvContext
                    , pathCond       = share pathCond
                    , startTime      = share startTime
-                   , stShortCircuit = share stShortCircuit
+                   , stForCodeGen   = share stForCodeGen
 
                    -- These are shared IORef's; and is shared, so they will be copied back to the parent state
                    , rProgInfo             = share rProgInfo

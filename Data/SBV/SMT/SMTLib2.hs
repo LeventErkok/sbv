@@ -1489,14 +1489,14 @@ handleADT caps op args = case args of
               ADTTester      nm k -> if supportsDirectTesters caps
                                      then nm
                                      else ascribe nm k
-              ADTAccessor    nm _ -> nm
+              ADTAccessor    nm _ _ -> nm
 
         ascribe nm k = "(as " <> nm <> " " <> smtType k <> ")"
 
 -- | Handle an ADT operation that is applied to arguments. See 'validResult' for accessors.
 applyADT :: SolverCapabilities -> ADTOp -> [SV] -> Text
 applyADT caps op args = case (op, args) of
-                          (ADTAccessor _ k, _:_) -> validResult k res
+                          (ADTAccessor _ k _, _:_) -> validResult k res
                           _                      -> res
   where res = handleADT caps op args
 

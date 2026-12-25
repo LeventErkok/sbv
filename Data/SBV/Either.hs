@@ -35,6 +35,7 @@ module Data.SBV.Either (
 
 import           Prelude hiding (either)
 import qualified Prelude
+import GHC.Stack (HasCallStack, withFrozenCallStack)
 
 import Data.SBV.Client
 import Data.SBV.Core.Data
@@ -154,8 +155,8 @@ second = bimap id
 -- >>> sat $ \x -> x .== fromLeft (sRight 4 :: SEither Char Integer)
 -- Satisfiable. Model:
 --   s0 = 'A' :: Char
-fromLeft :: forall a b. (SymVal a, SymVal b) => SEither a b -> SBV a
-fromLeft = getLeft_1
+fromLeft :: forall a b. (HasCallStack, SymVal a, SymVal b) => SEither a b -> SBV a
+fromLeft = withFrozenCallStack getLeft_1
 
 -- | Return the right component. For a 'Left' value, the result is unspecified.
 --
@@ -169,8 +170,8 @@ fromLeft = getLeft_1
 -- >>> sat $ \x -> x .== fromRight (sLeft 2 :: SEither Integer Char)
 -- Satisfiable. Model:
 --   s0 = 'A' :: Char
-fromRight :: forall a b. (SymVal a, SymVal b) => SEither a b -> SBV b
-fromRight = getRight_1
+fromRight :: forall a b. (HasCallStack, SymVal a, SymVal b) => SEither a b -> SBV b
+fromRight = withFrozenCallStack getRight_1
 
 -- | Custom 'OrdSymbolic' instance over 'SEither'.
 instance (OrdSymbolic (SBV a), OrdSymbolic (SBV b), SymVal a, SymVal b) => OrdSymbolic (SBV (Either a b)) where

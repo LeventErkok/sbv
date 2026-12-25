@@ -1,0 +1,47 @@
+-----------------------------------------------------------------------------
+-- |
+-- Module    : TestSuite.CodeGeneration.SelectorExamples
+-- Copyright : (c) Levent Erkok
+-- License   : BSD3
+-- Maintainer: erkokl@gmail.com
+-- Stability : experimental
+--
+-- The selector diagnostics in cgWrongConstructor.gold include source line
+-- numbers. Append new examples below the existing ones.
+-----------------------------------------------------------------------------
+
+{-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE TemplateHaskell   #-}
+{-# LANGUAGE TypeApplications  #-}
+
+{-# OPTIONS_GHC -Wall -Werror #-}
+
+module TestSuite.CodeGeneration.SelectorExamples (projectField) where
+
+import Data.SBV
+import qualified Data.SBV.Maybe as SM
+import Data.SBV.Tools.CodeGen
+
+data Shape = Point | Circle Word8 | Rectangle Word8 Word8 deriving Show
+data Tree  = Leaf Word8 | Node Tree Tree deriving Show
+
+mkSymbolic [''Shape, ''Tree]
+
+-- | The guard-first case is safe for either input. The other cases must
+-- report the wrong constructor when the input is invalid.
+projectField :: SBVCodeGen ()
+projectField = do
+  valid <- cgInput "valid" :: SBVCodeGen SBool
+  mode  <- cgInput "mode"  :: SBVCodeGen SWord8
+  let m      = ite valid (SM.sJust (4 :: SInteger)) SM.sNothing
+      large  = SM.fromJust m * 2 .> 5
+      shape  = ite valid (sRectangle 7 9) (sCircle 7)
+      tree   = ite valid (sNode (sLeaf 7) (sLeaf 9)) (sLeaf 7)
+      array  = ite valid (SM.sJust (constArray 7 :: SArray Word8 Word32)) SM.sNothing
+  cgReturn $ select [ SM.isJust m .&& large
+                    , large .&& SM.isJust m
+                    , large
+                    , getRectangle_1 shape .== 7
+                    , isLeaf (getNode_1 tree)
+                    , readArray (SM.fromJust array) 0 .== 7
+                    ] sFalse mode

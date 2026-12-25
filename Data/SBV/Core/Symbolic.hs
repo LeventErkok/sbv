@@ -252,7 +252,7 @@ data Op = Plus
 -- | ADT operations
 data ADTOp = ADTConstructor T.Text Kind    -- Construct an ADT. Kind is the kind of the result.
            | ADTTester      T.Text Kind    -- Check if top-level constructor matches. Kind is the kind of the result.
-           | ADTAccessor    T.Text Kind    -- Extract a field from an ADT value. Kind is the kind of the result.
+           | ADTAccessor    T.Text Kind (Maybe (FilePath, Int)) -- Result kind and optional C diagnostic source location.
            deriving (Eq, Ord, Generic, G.Data, NFData)
 
 -- | Special relations supported by z3
@@ -698,7 +698,7 @@ instance Show Op where
 
   show (ADTOp (ADTConstructor nm _)) = T.unpack nm
   show (ADTOp (ADTTester      nm _)) = T.unpack nm
-  show (ADTOp (ADTAccessor    nm _)) = T.unpack nm
+  show (ADTOp (ADTAccessor    nm _ _)) = T.unpack nm
 
   show (ArrayInit k)          = case k of
                                   Left (a, b) -> "const-array[" ++ show a ++ " -> " ++ show b ++ "]"
@@ -1330,7 +1330,7 @@ data CompileFrame = CompilingFunction String -- ^ The body of the function with 
 data State  = State { sbvContext            :: SBVContext
                     , pathCond              :: SVal                             -- ^ kind KBool
                     , stCfg                 :: SMTConfig
-                    , stShortCircuit        :: !Bool             -- Preserve Boolean guards even inside LambdaGen
+                    , stForCodeGen          :: !Bool             -- Also true in lambdas compiled for C.
                     , startTime             :: UTCTime
                     , rProgInfo             :: IORef ProgInfo
                     , runMode               :: IORef SBVRunMode
@@ -1508,7 +1508,7 @@ newUninterpreted st uiName mbArgNames t uiCode = do
                             UIADT      o -> case o of
                                            ADTConstructor n _ -> (True, T.unpack n)
                                            ADTTester      n _ -> (True, T.unpack n)
-                                           ADTAccessor    n _ -> (True, T.unpack n)
+                                           ADTAccessor    n _ _ -> (True, T.unpack n)
 
   -- determine the final name. We leave constructors alone.
   let nm = case () of
@@ -1593,7 +1593,8 @@ newUninterpreted st uiName mbArgNames t uiCode = do
               UIInternal{}               -> Uninterpreted tnm
               UIADT (ADTConstructor _ k) -> ADTOp (ADTConstructor tnm k)
               UIADT (ADTTester      _ k) -> ADTOp (ADTTester      tnm k)
-              UIADT (ADTAccessor    _ k) -> ADTOp (ADTAccessor    tnm k)
+              -- Keep call sites distinct in C, but never let them affect SMT sharing.
+              UIADT (ADTAccessor _ k loc) -> ADTOp (ADTAccessor tnm k (if stForCodeGen st then loc else Nothing))
 
 -- | Add a new sAssert based constraint
 addAssertion :: State -> Maybe CallStack -> String -> SV -> IO ()
@@ -1816,7 +1817,7 @@ getTableIndex st at rt elts = do
 -- | Create a new expression; hash-cons as necessary
 newExpr :: State -> Kind -> SBVExpr -> IO SV
 newExpr st k app = do
-   let e = reorder (stShortCircuit st && k == KBool) app
+   let e = reorder (stForCodeGen st && k == KBool) app
    exprMap <- readIORef (rexprMap st)
    case e `Map.lookup` exprMap of
      -- NB. Check to make sure that the kind of the hash-consed value
@@ -2119,7 +2120,7 @@ mkNewState cfg currentRunMode = liftIO $ do
      pure $ State { sbvContext            = ctx
                   , runMode               = rm
                   , stCfg                 = cfg
-                  , stShortCircuit        = case currentRunMode of
+                  , stForCodeGen          = case currentRunMode of
                                               SMTMode{}   -> False
                                               CodeGen     -> True
                                               LambdaGen{} -> False
