@@ -1,0 +1,2 @@
+guardedCase.c:135: SBV: sCase: no alternative matched
+  at SBVTestSuite/TestSuite/CodeGeneration/SelectorExamples.hs:51

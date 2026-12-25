@@ -38,6 +38,8 @@
 
       - Replace `maxBVWith` and `minBVWith` with `maxBV` and `minBV` inside `runSMTWith`.
 
+      - Removed `symWithKind` from `SMTDefinable`. It was an internal helper for `sCase`.
+
       - SBV reserves `Unicode` as a sort name and `sbv.`, `sN`, `lN_sN` and `argsN` for
         internal names. SBV rejects names containing `|`, `\` or control characters,
         conflicting declarations and distinct `mkSymbolic` types sharing an unqualified
@@ -119,6 +121,7 @@
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
     Reading a field of the wrong constructor reports both constructors and the
     source location, then exits.
+    Nested `sCase` patterns now compile to C and report an error if no alternative matches.
 
   * Fixed `toSFloat` rounding, NaN ranges, rotations and signed `IntN` arithmetic. Dynamic
     `svQuot` and `svDivide` follow SMT-LIB for bit-vector division by zero.

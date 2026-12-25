@@ -227,6 +227,7 @@ data Op = Plus
         | LkUp (Int, Kind, Kind, Int) !SV !SV   -- (table-index, arg-type, res-type, length of the table) index out-of-bounds-value
         | KindCast Kind Kind
         | Uninterpreted T.Text
+        | UnmatchedSCase T.Text FilePath Int    -- C only. Keep the free symbol for rendering lambda bodies.
         | QuantifiedBool T.Text                 -- When we generate a forall/exists (nested etc.) boolean value. NB. This used to be "QuantifiedBool [Op] String", keeping track of Ops. That turned out to cause memory leaks. So avoid that.
         | SpecialRelOp Kind SpecialRelOp        -- Generate the equality to the internal operation
         | Label String                          -- Essentially no-op; useful for code generation to emit comments.
@@ -674,6 +675,8 @@ instance Show Op where
   show (Uninterpreted i)    = "[uninterpreted] " ++ T.unpack i
   show (QuantifiedBool i)   = "[quantified boolean] " ++ T.unpack i
   show (SpecialRelOp _ op)  = show op
+
+  show (UnmatchedSCase _ file line) = "unmatched sCase at " ++ file ++ ":" ++ show line
 
   show (Label s)            = "[label] " ++ s
 
@@ -1469,9 +1472,10 @@ data UICodeKind = UINone Bool     -- no code. If bool is true, then curried.
                 | UISMT  SMTDef   -- SMTLib, first argument are the free-variables in it
                 | UICgC  [String] -- Code-gen, currently only C
 
--- | A newtype wrapper for uninterpreted function names. We distinguish between user names and those of constructors
+-- | The origin of an uninterpreted symbol determines its naming and C translation.
 data UIName = UIGiven    String -- ^ Full name, given by the user. Cannot start with @sbvPrefix@.
             | UIInternal String -- ^ Full name, of something SBV itself defines. Must start with @sbvPrefix@.
+            | UISCase    String FilePath Int -- ^ Free fallback for an sCase, with the location of the quotation.
             | UIADT      ADTOp  -- ^ The name of an ADT operation based on the constructor
 
 -- | Uninterpreted constants and functions. An uninterpreted constant is
@@ -1503,9 +1507,10 @@ newUninterpreted st uiName mbArgNames t uiCode = do
   let rootState = getRootState st
 
       (adtOp, candName) = case uiName of
-                            UIGiven    n -> (False, n)
-                            UIInternal n -> (False, n)
-                            UIADT      o -> case o of
+                            UIGiven    n  -> (False, n)
+                            UIInternal n  -> (False, n)
+                            UISCase n _ _ -> (False, n)
+                            UIADT      o  -> case o of
                                            ADTConstructor n _ -> (True, T.unpack n)
                                            ADTTester      n _ -> (True, T.unpack n)
                                            ADTAccessor    n _ _ -> (True, T.unpack n)
@@ -1515,26 +1520,27 @@ newUninterpreted st uiName mbArgNames t uiCode = do
              () | adtOp                                   -> candName        -- ADT names go thru
                 | True                                    -> barify candName -- surround with bars if not legitimate in SMTLib
 
-      extraComment = case uiName of
-                      UIGiven    n | nm /= n -> " (Given: " ++ n ++ ")"
-                      UIInternal n | nm /= n -> " (Given: " ++ n ++ ")"
-                      _                    -> ""
+      extraComment | nm == candName = ""
+                   | otherwise      = " (Given: " ++ candName ++ ")"
+
+      checkInternal n = unless (hasSBVPrefix n) $
+        error $ unlines [ ""
+                        , "*** Data.SBV: Impossible happened: Internal name " ++ show n ++ " does not start with " ++ show sbvPrefix ++ "."
+                        , "*** Please report this as a bug."
+                        ]
 
   -- The names SBV uses and the names users pick must be kept apart:
   case uiName of
-    UIGiven n    | hasSBVPrefix n
-                 -> error $ unlines [ ""
-                                    , "*** Data.SBV: User given name " ++ show n ++ " starts with " ++ show sbvPrefix ++ "."
-                                    , "***"
-                                    , "*** Names starting with " ++ show sbvPrefix ++ " are reserved for the functions and values SBV itself defines."
-                                    , "*** Please use a different name to avoid collisions."
-                                    ]
-    UIInternal n | not (hasSBVPrefix n)
-                 -> error $ unlines [ ""
-                                    , "*** Data.SBV: Impossible happened: Internal name " ++ show n ++ " does not start with " ++ show sbvPrefix ++ "."
-                                    , "*** Please report this as a bug."
-                                    ]
-    _            -> pure ()
+    UIGiven n     -> when (hasSBVPrefix n) $
+      error $ unlines [ ""
+                      , "*** Data.SBV: User given name " ++ show n ++ " starts with " ++ show sbvPrefix ++ "."
+                      , "***"
+                      , "*** Names starting with " ++ show sbvPrefix ++ " are reserved for the functions and values SBV itself defines."
+                      , "*** Please use a different name to avoid collisions."
+                      ]
+    UIInternal n  -> checkInternal n
+    UISCase n _ _ -> checkInternal n
+    UIADT{}       -> pure ()
 
   -- Check if reserved:
   when (isReserved nm) $
@@ -1591,6 +1597,9 @@ newUninterpreted st uiName mbArgNames t uiCode = do
          in case uiName of
               UIGiven{}                  -> Uninterpreted tnm
               UIInternal{}               -> Uninterpreted tnm
+              UISCase _ file line
+                | stForCodeGen st          -> UnmatchedSCase tnm file line
+                | otherwise                -> Uninterpreted tnm
               UIADT (ADTConstructor _ k) -> ADTOp (ADTConstructor tnm k)
               UIADT (ADTTester      _ k) -> ADTOp (ADTTester      tnm k)
               -- Keep call sites distinct in C, but never let them affect SMT sharing.

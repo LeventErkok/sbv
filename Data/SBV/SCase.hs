@@ -36,7 +36,7 @@ import qualified Language.Haskell.Exts as E
 import Control.Monad (unless, when, zipWithM)
 
 import Data.SBV.Core.TH    (getConstructors, sbvName)
-import Data.SBV.Core.Model (ite, symWithKind)
+import Data.SBV.Core.Model (ite, sCaseFallback)
 import Data.SBV.Core.Data  (sTrue, sNot, (.&&), (.||), (.==), (.===), (.:), literal)
 
 import Data.Char  (isDigit)
@@ -702,6 +702,16 @@ sCase = QuasiQuoter
         Right _  -> fail Unknown "sCase: Parse error, cannot extract a case-expression."
         Left err -> handleParseError "sCase" err
 
+-- | Keep the location of the quotation, including for cases nested in its RHS.
+unmatchedCase :: String -> ExpQ
+unmatchedCase typ = do
+  uniq <- newName "u"
+  loc  <- location
+  let nm   = "unmatched_sCase_" ++ typ ++ "_" ++ drop 2 (show uniq)
+      file = loc_filename loc
+      line = fst (loc_start loc)
+  pure $ foldl AppE (VarE 'sCaseFallback) [LitE (StringL file), LitE (IntegerL (toInteger line)), LitE (StringL nm)]
+
 -- | Core sCase pipeline: given a scrutinee and matches (already in TH AST form),
 -- run type inference, match conversion, validation, and code generation.
 -- Factored out of 'sCase' so that 'transformNestedCases' can call it for
@@ -722,9 +732,7 @@ processCaseExp offsets scrut0 matches0 = do
         let wilds = [(mbG, rhs) | CWild _ mbG rhs <- allCases]
             -- An unguarded wildcard is the base case (no ite wrapper needed).
             -- checkWildcard guarantees an unguarded wildcard is last if present.
-            iteChain []                       = do uniq <- newName "u"
-                                                   let suffix = drop 2 (show uniq)
-                                                   pure $ AppE (VarE 'symWithKind) (LitE (StringL ("unmatched_sCase_wildcard_" ++ suffix)))
+            iteChain []                       = unmatchedCase "wildcard"
             iteChain ((Nothing, rhs) : _)     = pure rhs
             iteChain ((Just g,  rhs) : rest)  = do r <- iteChain rest
                                                    pure $ foldl AppE (VarE 'ite) [g, rhs, r]
@@ -753,11 +761,8 @@ processCaseExp offsets scrut0 matches0 = do
     buildCase _    (Just caseFunc) s (Left  cases) = pure $ AppE (foldl AppE caseFunc cases) s
     buildCase _    Nothing         _     (Left  _)     = error "sCase: impossible: Strategy A without case function"
     buildCase typ  _               _scrut (Right cases) = do
-        uniq <- newName "u"
-        let suffix = drop 2 (show uniq)
-            fallback  = AppE (VarE 'symWithKind) (LitE (StringL ("unmatched_sCase_" ++ typ ++ "_" ++ suffix)))
-
-            iteChain []              = pure fallback
+        fallback <- unmatchedCase typ
+        let iteChain []              = pure fallback
             iteChain ((t, e) : rest)
               -- Last branch with a trivially-true guard (e.g., unguarded wildcard, or the last
               -- constructor in a complete match): use its rhs directly as the default,

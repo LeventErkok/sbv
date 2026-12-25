@@ -2581,6 +2581,14 @@ ppExpr :: CRenderEnv
        -> (Doc, Doc)
        -> Bool
        -> (Doc, Set.Set CRequirement, [Doc])
+-- The scheduler emits this statement only on the path that reaches the
+-- fallback. Exit before any use of the result, regardless of its C type.
+ppExpr _ _ _ (SBVApp (UnmatchedSCase _ file line) _) _ _ _ _
+  = ( text "fprintf(stderr," <+> cStringLiteral "%s:%d: SBV: sCase: no alternative matched\n  at %s\n"
+         P.<> text ", __FILE__, __LINE__," <+> cStringLiteral (file ++ ":" ++ show line) P.<> text ");"
+      $$ text "exit(EXIT_FAILURE);"
+    , Set.empty, []
+    )
 ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (typ, var) declareResult
   = ( vcat $ declarations
           ++ loweringSetup selected

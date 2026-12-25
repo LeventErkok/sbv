@@ -35,7 +35,7 @@ module Data.SBV.Core.Model (
     Mergeable(..), Equality(..), EqSymbolic(..), OrdSymbolic(..)
   , Zero(..), MeasureOf, Measure(..), MeasureHelper(..)
   , ContractOf, smtFunction, smtFunctionWithMeasure, smtFunctionWithContract, smtProductiveFunction, smtFunctionNoTermination
-  , sbvFunction, sbvFunctionWithMeasure, sbvProductiveFunction, sbvHOFunction, sbvSome, sbvUninterpret
+  , sbvFunction, sbvFunctionWithMeasure, sbvProductiveFunction, sbvHOFunction, sbvSome, sbvUninterpret, sCaseFallback
   , checkMutualGroup
   , SDivisible(..), SMTDefinable(..), QSaturate, qSaturateSavingObservables
   , Metric(..), minimize, maximize, assertWithPenalty, SIntegral, SFiniteBits(..)
@@ -2650,6 +2650,7 @@ replayDAG cfg st recFuncNames definedFuncs startMap dag = do
                       -- For everything else that's Uninterpreted (free functions, sentinels, etc.),
                       -- create fresh values since they aren't defined in the proveWith session
                       Uninterpreted{} -> newInternalVariable st (kindOf sv)
+                      UnmatchedSCase{} -> newInternalVariable st (kindOf sv)
                       -- For all other operations (arithmetic, list ops, etc.), replay properly
                       _ -> do let mappedOp = mapOpSVs (\a -> Map.findWithDefault a a svMap') op
                               newExpr st (kindOf sv) (SBVApp mappedOp mappedArgs)
@@ -4322,11 +4323,6 @@ class SMTDefinable a where
   -- having to call 'free' explicitly, i.e., without being in the symbolic monad.
   sym :: String -> a
 
-  -- | Like 'sym', but appends the type's kind to the name, ensuring uniqueness across
-  -- different type instantiations of the same polymorphic definition. Used internally by sCase.
-  symWithKind :: String -> a
-  symWithKind nm = sbvDefineValue (UIInternal (sbvName nm)) Nothing $ UIFree True
-
   -- | Render an uninterpreted value as an SMTLib definition
   sbv2smt :: ExtractIO m => a -> m String
 
@@ -4536,6 +4532,10 @@ sbvFunctionWithMeasure nm (mf, helpers) = smtFunctionDef UIInternal (sbvName nm)
 sbvProductiveFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
 sbvProductiveFunction nm = smtFunctionDef UIInternal (sbvName nm) Productive
 
+-- | Keep the original free value in proofs and identify the failure path in C.
+sCaseFallback :: SMTDefinable a => FilePath -> Int -> String -> a
+sCaseFallback file line nm = sbvDefineValue (UISCase (sbvName nm) file line) Nothing $ UIFree True
+
 -- | Kind of uninterpretation
 data UIKind a = UIFree  Bool                            -- ^ completely uninterpreted. If Bool is true, then this is curried.
               | UIFun   (a, State -> Kind -> IO SMTDef) -- ^ has code for SMTLib, with final type of kind (note this is the result
@@ -4550,6 +4550,7 @@ retrieveUICode (UIADT _) _  _  _          = pure $ UINone True
 retrieveUICode uiName    st fk uiKind     = retrieveNamedUICode (uiGivenName uiName) st fk uiKind
   where uiGivenName (UIGiven    n) = n
         uiGivenName (UIInternal n) = n
+        uiGivenName (UISCase n _ _) = n
         uiGivenName (UIADT      _) = error "Data.SBV.retrieveUICode: Impossible happened: ADT name"
 
 -- Same as 'retrieveUICode', for the names the user gave, or we picked.
@@ -4659,7 +4660,7 @@ instance SymVal a => SMTDefinable (SBV a) where
                                  ]
   sbvFun2smt fn = defs2smt (\args -> fn args .== fn args)
 
-  sbvDefineValueFun nm mbArgs insts uiKind args
+  sbvDefineValueFun name mbArgs insts uiKind args
     | Just v <- retrieveConstCode uiKind
     , foldlSymSBVs (\r x -> r && isConcrete x) True insts args
     = v args
@@ -4674,12 +4675,13 @@ instance SymVal a => SMTDefinable (SBV a) where
                                           svs <- rlist2list <$> mapMSBVs (sbvToSV st) args
                                           mapM_ forceSVArg svs
                                           newExpr st ka $ SBVApp op svs
+    where -- Give each result kind of a polymorphic sCase its own fallback symbol.
+          nm | UISCase n file line <- name, SymValsNil <- insts
+             = UISCase (n ++ "_" ++ show (kindOf (Proxy @a))) file line
+             | otherwise = name
 
   registerFunction x = do st <- symbolicEnv
                           liftIO $ sbvToSV st x >>= forceSVArg
-
-  symWithKind nm = sbvDefineValue (UIInternal (sbvName (nm ++ "_" ++ show (kindOf (Proxy @a))))) Nothing $ UIFree True
-
 
 instance (SymVal a, SMTDefinable b) => SMTDefinable (SBV a -> b) where
   sbvFun2smt (fn :: SBVs as -> SBV a -> b) =

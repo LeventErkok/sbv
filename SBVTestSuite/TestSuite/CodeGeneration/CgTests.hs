@@ -12,6 +12,7 @@
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE FlexibleInstances   #-}
 {-# LANGUAGE OverloadedStrings   #-}
+{-# LANGUAGE QuasiQuotes        #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TemplateHaskell     #-}
 {-# LANGUAGE TypeApplications    #-}
@@ -30,7 +31,9 @@ import Data.SBV.Internals
 import Data.SBV.Tools.CodeGen (compileToC, compileToCLib)
 import qualified Data.SBV.Char as SC
 import qualified Data.SBV.Dynamic as D
+import qualified Data.SBV.Either as SE
 import qualified Data.SBV.List as SL
+import qualified Data.SBV.Maybe as SM
 import qualified Data.SBV.Set as SS
 import Data.SBV.Tuple (tuple, untuple)
 import qualified Data.SBV.Tools.CodeGen.Legacy as PublicLegacy
@@ -44,7 +47,7 @@ import qualified System.Timeout as Timeout
 
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
-import TestSuite.CodeGeneration.SelectorExamples (projectField)
+import TestSuite.CodeGeneration.SelectorExamples (guardedCase, projectField)
 import Utils.SBVTestFramework
 import Utils.CCodeGen (generatedMakeOptions)
 
@@ -186,6 +189,10 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "Boolean ite guards recursive calls" guardedBooleanRecursion
   , testCase "Boolean ite guards external calls" guardedBooleanCalls
   , goldenString "cgWrongConstructor" wrongConstructor
+  , testCase "exhaustive nested sCase" nestedSCase
+  , goldenString "cgUnmatchedSCase" unmatchedSCase
+  , testCase "unmatched sCase stays free in SMT" $
+      forM_ [0, 42] $ \v -> assertIsSat $ \m -> m .== SM.sJust 2 .&& guardedCase m .== v
   , testCase "retain checks as demand-driven evaluation roots" guardedRuntimeChecks
   , testCase "preserve sharing across guarded evaluation diamonds" guardedEvaluationSharing
   , testCase "evaluate shared external calls at most once on each path" guardedExternalSharing
@@ -834,6 +841,52 @@ wrongConstructor = withSystemTempDirectory "sbv-wrong-constructor" $ \dir -> do
     (rc, _, err) <- readProcessWithExitCode (dir </> "projectField") [show mode] ""
     assertEqual (scenario ++ ": " ++ err) (ExitFailure 1) rc
     pure (scenario ++ ": " ++ err)
+
+-- | Exercise all three paths of an exhaustive match on nested constructors.
+nestedSCase :: Assertion
+nestedSCase = withSystemTempDirectory "sbv-nested-scase" $ \dir -> do
+  compileToC (Just dir) "nestedCase" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddDecl [ "int main(void) {"
+              , "  const long expected[] = {-1, 9, 101};"
+              , "  mpz_t result;"
+              , "  mpz_init(result);"
+              , "  for (int i = 0; i < 3; ++i) {"
+              , "    nestedCase(i, result);"
+              , "    if (mpz_cmp_si(result, expected[i]) != 0) return i + 1;"
+              , "  }"
+              , "  mpz_clear(result);"
+              , "  return 0;"
+              , "}"
+              ]
+    x <- cgInput "x" :: SBVCodeGen SWord8
+    let e  = ite (x .== 1) (SE.sLeft 9) (SE.sRight (sFromIntegral x - 1))
+        mm = ite (x .== 0) SM.sNothing (SM.sJust e) :: SMaybe (Either Word8 Integer)
+    cgReturn [sCase| mm of
+                       Just (Left a)  -> sFromIntegral a
+                       Just (Right b) -> b + 100
+                       Nothing        -> (-1 :: SInteger) |]
+  runEmbeddedCaller dir "nestedCase"
+
+-- | The unmatched branch must terminate the program only for Just 2.
+unmatchedSCase :: IO String
+unmatchedSCase = withSystemTempDirectory "sbv-unmatched-scase" $ \dir -> do
+  compileToC (Just dir) "guardedCase" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddDecl [ "int main(int argc, char **argv) {"
+              , "  (void)argv;"
+              , "  if (argc == 2) { (void)guardedCase(2); return 0; }"
+              , "  return guardedCase(0) != 0 || guardedCase(1) != 1 || guardedCase(3) != 3;"
+              , "}"
+              ]
+    x <- cgInput "x" :: SBVCodeGen SWord8
+    cgReturn $ guardedCase (ite (x .== 0) SM.sNothing (SM.sJust x))
+  runEmbeddedCaller dir "guardedCase"
+  (rc, _, err) <- readProcessWithExitCode (dir </> "guardedCase") ["unmatched"] ""
+  assertEqual err (ExitFailure 1) rc
+  pure err
 
 -- | Instrument an external function: a branch-local demand followed by an
 -- unconditional demand must not repeat the call, and a dead arm must not call it.

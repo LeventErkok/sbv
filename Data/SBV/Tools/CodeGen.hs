@@ -303,6 +303,11 @@ This includes failed executable preconditions and enabled assertions, detected
 invalid descriptors or missing required callback hooks, and allocation or
 resource-limit failures. There is no recoverable status-returning API.
 
+If execution reaches an 'Data.SBV.sCase' fallback because no alternative
+matched, the program reports the generated C location and the location of
+the Haskell quotation, then exits with failure. In a proof, the same
+fallback remains an unconstrained value.
+
 Callers must still satisfy the generated header's ABI and ownership requirements;
 runtime checks cannot validate arbitrary pointers or detect every malformed
 value. Outputs and cleanup are not guaranteed after failure. Intercepting

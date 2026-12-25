@@ -6,17 +6,17 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- The selector diagnostics in cgWrongConstructor.gold include source line
--- numbers. Append new examples below the existing ones.
+-- Gold files pin source lines. Append new examples below the existing ones.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE FlexibleInstances #-}
+{-# LANGUAGE QuasiQuotes       #-}
 {-# LANGUAGE TemplateHaskell   #-}
 {-# LANGUAGE TypeApplications  #-}
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module TestSuite.CodeGeneration.SelectorExamples (projectField) where
+module TestSuite.CodeGeneration.SelectorExamples (projectField, guardedCase) where
 
 import Data.SBV
 import qualified Data.SBV.Maybe as SM
@@ -45,3 +45,10 @@ projectField = do
                     , isLeaf (getNode_1 tree)
                     , readArray (SM.fromJust array) 0 .== 7
                     ] sFalse mode
+
+-- | The two guards leave Just 2 unmatched.
+guardedCase :: SMaybe Word8 -> SWord8
+guardedCase m = [sCase| m of
+                         Just y | y .< 2 -> y
+                         Just y | y .> 2 -> y
+                         Nothing         -> 0 |]
