@@ -96,9 +96,45 @@ tests = testGroup "Queries.Registration"
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
   , queryModelReads
+  , testGroup "large input model" [largeModel "z3" z3, largeModel "cvc5" cvc5, largeModel "cvc4" cvc4]
+  , goldenString "queryModelRequests" $ withSystemTempDirectory "sbv-model" $ \dir -> do
+      let logFile = dir </> "solver.smt2"
+      runSMTWith z3{transcript = Just logFile} $ do
+        _ <- sWord8s ["w" ++ show i | i <- [1..8 :: Int]]
+        query $ do
+          ensureSat
+          m <- getModel
+          t <- timeout 2000000 getModel
+          io $ modelAssocs m == modelAssocs t @? "Timed and untimed reads disagree"
+      unlines . filter (isPrefixOf "(get-value") . lines <$> readFile logFile
+  , testGroup "malformed model reply"
+      [ badModel "missing binding" "s0 s1 s2 s3 s4 s5 s6"
+      , badModel "swapped bindings" "s1 s0 s2 s3 s4 s5 s6 s7"
+      ]
   , queryUnsatReads
   , queryRawChecks
   , querySMTQuoting
+  , testGroup "initial commands" [initialCommands "z3" z3, initialCommands "cvc5" cvc5, initialCommands "cvc4" cvc4]
+  , testCase "solver numerals" $ do
+      let number tok n width = case parseSExpr tok of
+            Right (ENum v) -> v == (n, width, False) @? show (tok, v)
+            other          -> assertFailure $ show (tok, other)
+      number "#b000101" 5 (Just 6)
+      number "0b0000" 0 (Just 4)
+      number "#x00Fe" 254 (Just 16)
+      number ("#b" ++ replicate 64 '1') 18446744073709551615 (Just 64)
+      number ("#b1" ++ replicate 64 '0') 18446744073709551616 (Just 65)
+      number "#xffffffffffffffff" 18446744073709551615 (Just 64)
+      number "#x10000000000000000" 18446744073709551616 (Just 68)
+      number "9999999999999999999" 9999999999999999999 Nothing
+      number "18446744073709551616" 18446744073709551616 Nothing
+      number ("#b1" ++ replicate 256 '0') (2 ^ (256 :: Int)) (Just 257)
+      number "bv123" 123 Nothing
+      number "-123456789012345678901234567890" (-123456789012345678901234567890) Nothing
+      forM_ ["#x", "#b", "0b", "#x1g", "#b012", "0b2", "1-2", "#b" ++ replicate 64 '1' ++ "2"] $ \tok ->
+        case parseSExpr tok of
+          Left{}  -> pure ()
+          Right v -> assertFailure $ show (tok, v)
   , goldenString "queryTimeoutUnits" $ withSystemTempDirectory "sbv-timeout" $ \dir -> do
       let logFile = dir </> "verbose.log"
       runSMTWith z3{verbose = True, redirectVerbose = Just logFile} $ query $
@@ -108,6 +144,69 @@ tests = testGroup "Queries.Registration"
   , tableTests
   , fallbackTests
   ]
+
+initialCommands :: String -> SMTConfig -> TestTree
+initialCommands nm cfg = testGroup nm
+  [ testCase "error points at the failed declaration" $ do
+      let backend = solver cfg
+          target  = "(declare-fun s5 "
+          change cmd | T.pack target `T.isPrefixOf` cmd = T.pack "(assert missing)"
+                     | True                             = preprocess backend cmd
+      result <- C.try $ runSMTWith cfg{solver = backend{preprocess = change}} $ do
+        _ <- sIntegers ["v" ++ show i | i <- [1..32 :: Int]]
+        query ensureSat
+      case result of
+        Left e   -> do sbvExceptionDescription e == "Unexpected solver error" @? show e
+                       maybe False (isPrefixOf target) (sbvExceptionSent e) @? show e
+        Right () -> assertFailure "A failed declaration went unnoticed"
+  , testCase "long command between short ones" $ do
+      let val = concat (replicate 200 "a;(b)\"")
+      r <- runSMTWith cfg $ do
+        x <- sString "x"
+        xs <- sIntegers ["v" ++ show i | i <- [1..128 :: Int]]
+        constrain $ x .== literal val
+        forM_ (zip xs [1..]) $ \(v, i) -> constrain $ v .== literal i
+        query $ ensureSat >> (,) <$> getValue x <*> getValue (last xs)
+      r == (val, 128) @? show r
+  ]
+
+-- Interleave constraints with declarations so that input positions and SV
+-- indices differ. Check both the public model and the validation bindings.
+largeModel :: String -> SMTConfig -> TestTree
+largeModel nm cfg = testCase nm $ do
+  let values = [-68 .. 68] :: [Integer]
+      key i  = "input " ++ show i
+  m <- runSMTWith cfg{validateModel = True} $ do
+    b <- sBool "flag"
+    w <- sWord8 "word"
+    forM_ values $ \i -> do
+      x <- sInteger (key i)
+      constrain $ x .== literal i
+    s <- sString "text"
+    constrain $ b .&& w .== 255 .&& s .== literal "end"
+    query $ ensureSat >> getModel
+  let assocs = modelAssocs m
+      xs     = take (length values) (drop 2 assocs)
+  map fst xs == map key values @? show m
+  map (fromCV @Integer . snd) xs == values @? show m
+  (fromCV @Bool   <$> lookup "flag" assocs) == Just True  @? show m
+  (fromCV @Word8  <$> lookup "word" assocs) == Just 255   @? show m
+  (fromCV @String <$> lookup "text" assocs) == Just "end" @? show m
+  (map snd <$> modelBindings m) == Just (map snd assocs) @? show m
+
+-- Change the request on the wire so the reply disagrees with the inputs
+-- SBV expects. A positional zip alone would silently accept either reply.
+badModel :: String -> String -> TestTree
+badModel nm names = testCase nm $ do
+  let change cmd | T.pack "(get-value " `T.isPrefixOf` cmd = T.pack $ "(get-value (" ++ names ++ "))"
+                 | True                                    = cmd
+      cfg = z3{solver = (solver z3){preprocess = change}}
+  result <- C.try $ runSMTWith cfg $ do
+    _ <- sWord8s ["w" ++ show i | i <- [1..8 :: Int]]
+    query $ ensureSat >> getModel
+  case result of
+    Left e  -> sbvExceptionExpected e == Just "one binding per input in request order" @? show e
+    Right m -> assertFailure $ "Accepted a mismatched model: " ++ show m
 
 -- Keep the problematic commands inside the query timeout. A truncated
 -- command and a misread reply both leave SBV waiting for another line.
@@ -136,9 +235,8 @@ querySMTQuoting = testGroup "querySMTQuoting"
   , multilineError "escaped quote before a parenthesis" "first line\nnear \\\")\n; last line"
   , multilineError "doubled quote before a parenthesis" "near \"\")\n; last line"
   , testCase "Z3 error with a backslash-escaped quote" $
-      expectSolverError "unknown constant" $ runSMT $ query $ do
-        sendStringToSolver "(assert |x\"y|)"
-        checkSat
+      expectSolverError "unknown constant" $ runSMT $ query $
+        sendRequestToSolver "(assert |x\"y|)"
   , testCase "CVC4 error with truncated source" $
       expectSolverError "Parse Error" $ satWith cvc4 $ \(x :: SList String) ->
         x .== literal ["a b", "mid", "a b"]
@@ -158,25 +256,23 @@ querySMTQuoting = testGroup "querySMTQuoting"
             Left e  -> sbvExceptionStdErr e == Just msg @? show e
             Right r -> assertFailure $ "Expected a solver error, received " ++ show r
 
+        -- CVC can exit on a parse error. Read the diagnostic directly,
+        -- since a subsequent check-sat can race with the solver's exit.
         cvcErrors nm cfg = testGroup (nm ++ " errors")
           [ testCase "equation inside a multiline error" $
-              expectSolverError "Type 2: String" $ runSMTWith cfg $ query $ do
-                sendStringToSolver "(assert (= 1 \"a\"))"
-                checkSat
+              expectSolverError "Type 2: String" $ runSMTWith cfg $ query $
+                sendRequestToSolver "(assert (= 1 \"a\"))"
           , testCase "quoted symbol inside the equation" $
               expectSolverError "Type 2: String" $ runSMTWith cfg $ query $ do
                 _ <- sendRequestToSolver "(declare-fun |x\"y| () Int)"
-                sendStringToSolver "(assert (= |x\"y| \"a\"))"
-                checkSat
+                sendRequestToSolver "(assert (= |x\"y| \"a\"))"
           , testCase "quoted symbol on the final line" $
               expectSolverError "in term" $ runSMTWith cfg $ query $ do
                 _ <- sendRequestToSolver "(declare-fun |f\"g| (Int) Bool)"
-                sendStringToSolver "(assert (|f\"g| \"a\"))"
-                checkSat
+                sendRequestToSolver "(assert (|f\"g| \"a\"))"
           , testCase "unescaped quote in a name" $
-              expectSolverError "x\"y" $ runSMTWith cfg $ query $ do
-                sendStringToSolver "(assert |x\"y|)"
-                checkSat
+              expectSolverError "x\"y" $ runSMTWith cfg $ query $
+                sendRequestToSolver "(assert |x\"y|)"
           ]
 
         -- A misread diagnostic costs a full five-second continuation timeout.

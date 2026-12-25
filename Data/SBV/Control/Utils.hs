@@ -68,7 +68,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , QueryState(..), SVal(..), cache
                               , newExpr, SBVExpr(..), Op(..), SBV(..)
                               , SolverContext(..), SBool, Objective(..), SolverCapabilities(..), capabilities
-                              , Result(..), SMTProblem(..), trueSV, SymVal(..), SBVPgm(..), SMTSolver(..), SBVRunMode(..)
+                              , Result(..), SMTProblem(..), trueSV, SymVal(..), SBVPgm(..), Solver(..), SMTSolver(..), SBVRunMode(..)
                               , SBVType(..), forceSVArg, (.=>)
                               , RCSet(..), QuantifiedBool(..), ArrayModel(..), SInfo(..), getSInfo
                               , GeneralizedCV(..), ExtCV(..)
@@ -2426,6 +2426,46 @@ getObjectiveInfo = do
 getModel :: (MonadIO m, MonadQuery m) => m SMTModel
 getModel = requireModel "getModel" >> getModelAtIndex Nothing
 
+-- Request up to 64 scalar inputs in one round trip. Keep small groups on
+-- the single-value path, as well as indexed models and queries with explicit
+-- per-command timeouts. The solvers below return bindings in request order.
+getModelInputs :: (MonadIO m, MonadQuery m) => Maybe Int -> UserInputs -> m (S.Seq (NamedSymVar, CV))
+getModelInputs mbi inputs = do
+  QueryState{queryConfig, queryTimeOutValue} <- getQueryState
+  if isNothing mbi && isNothing queryTimeOutValue && batched (name (solver queryConfig))
+     then join <$> mapM readGroup (S.chunksOf 64 inputs)
+     else mapM single inputs
+  where single i = (i,) <$> getValueCV mbi (getSV i)
+
+        batched Z3        = True
+        batched CVC5      = True
+        batched CVC4      = True
+        batched ABC       = False
+        batched Boolector = False
+        batched Bitwuzla  = False
+        batched DReal     = False
+        batched MathSAT   = False
+        batched Yices     = False
+        batched OpenSMT   = False
+
+        scalar (getSV -> s) = isBoolean s || isBounded s || isUnbounded s
+
+        readGroup group
+          | S.length group < 8 || not (all scalar group) = mapM single group
+          | True = do
+            let named = [(i, show (getSV i)) | i <- F.toList group]
+                cmd   = "(get-value (" <> T.unwords (map (T.pack . snd) named) <> "))"
+                bad   = unexpected "get-value" cmd "one binding per input in request order" Nothing
+            r  <- ask cmd
+            si <- queryState >>= getSInfo
+            let decode (i, nm) (EApp [ECon v, val])
+                  | unBar v == nm = (i,) <$> recoverKindedValue si (kindOf (getSV i)) val
+                decode _ _        = Nothing
+            parse r bad $ \case
+              EApp pairs | length pairs == length named
+                         , Just values <- zipWithM decode named pairs -> pure (S.fromList values)
+              _ -> bad r Nothing
+
 -- | Get a model stored at an index. This is likely very Z3 specific!
 getModelAtIndex :: (MonadIO m, MonadQuery m) => Maybe Int -> m SMTModel
 getModelAtIndex mbi = do
@@ -2442,13 +2482,13 @@ getModelAtIndex mbi = do
           allModelInputs <- getTopLevelInputs
           obsvs          <- getObservablesAtIndex mbi
 
-          inputAssocs <- let grab (NamedSymVar sv nm) = let wrap !c = (sv, (nm, c)) in wrap <$> getValueCV mbi sv
-                         in mapM grab allModelInputs
+          inputAssocs <- getModelInputs mbi allModelInputs
 
-          let name     = fst . snd
-              removeSV = snd
-              prepare  = S.unstableSort . S.filter (not . mustIgnoreVar cfg . name)
-              assocs   = removeSV <$> prepare inputAssocs
+          -- Validation needs every input in its original order. Reuse the
+          -- pairs we just read before filtering and sorting for display.
+          let prepare  = S.unstableSort . S.filter (not . mustIgnoreVar cfg . getUserName . fst)
+              assocs   = first getUserName <$> prepare inputAssocs
+              bindings = if validationRequested cfg then Just (F.toList inputAssocs) else Nothing
 
           -- collect UIs, and UI functions if requested
           let uiFuns = [ui | ui@(nm, (_, _, SBVType as)) <- uis, length as >  1, allSatTrackUFs cfg, not (mustIgnoreVar cfg (T.pack nm))] -- functions have at least two things in their type!
@@ -2460,15 +2500,6 @@ getModelAtIndex mbi = do
              let solverCaps = capabilities (solver cfg)
              in F.for_ (supportsFlattenedModels solverCaps) (mapM_ (send True . T.pack))
 
-          bindings <- let get i@(getSV -> sv) = case lookupInput fst sv inputAssocs of
-                                                  Just (_, (_, cv)) -> pure (i, cv)
-                                                  Nothing           -> do cv <- getValueCV mbi sv
-                                                                          pure (i, cv)
-
-                      in if validationRequested cfg
-                         then Just <$> mapM get allModelInputs
-                         else pure Nothing
-
           uiFunVals <- mapM (\ui@(nm, (c, _, t)) -> (\a -> (nm, (c, t, a))) <$> getUIFunCVAssoc mbi ui) uiFuns
 
           uiVals    <- mapM (\ui@(nm, (_, _, _)) -> (nm,) <$> getUICVal mbi ui) uiRegs
@@ -2479,7 +2510,7 @@ getModelAtIndex mbi = do
               (inps, consts, obs) = modelValues (unpack <$> F.toList assocs) (first unBar <$> uiVals) (unpack <$> sortOn fst obsvs)
 
           pure $ unBarModel $ SMTModel { modelObjectives = []
-                                       , modelBindings   = F.toList <$> bindings
+                                       , modelBindings   = bindings
                                        , modelAssocs     = consts ++ inps ++ obs
                                        , modelUIFuns     = uiFunVals
                                        , modelUIBindings = uiBindings

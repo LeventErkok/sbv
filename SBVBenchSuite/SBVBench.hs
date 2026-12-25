@@ -44,6 +44,7 @@ import qualified BenchSuite.BitPrecise.BitTricks
 -- Queries
 import qualified BenchSuite.Queries.AllSat
 import qualified BenchSuite.Queries.CaseSplit
+import qualified BenchSuite.Queries.Communication
 -- import qualified BenchSuite.Queries.Concurrency
 import qualified BenchSuite.Queries.Enums
 import qualified BenchSuite.Queries.FourFours
@@ -220,6 +221,7 @@ bitPrecise = bgroup "BitPrecise" $ runBenchmark <$> bitPreciseBenchmarks
 queryBenchmarks :: [Runner]
 queryBenchmarks = [ BenchSuite.Queries.AllSat.benchmarks
                   , BenchSuite.Queries.CaseSplit.benchmarks
+                  , BenchSuite.Queries.Communication.benchmarks
                   -- The concurrency demo has STM blocking when benchmarking
                   -- , BenchSuite.Queries.Concurrency.benchmarks
                   , BenchSuite.Queries.Enums.benchmarks

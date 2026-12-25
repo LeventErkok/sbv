@@ -608,6 +608,7 @@ Benchmark SBVBench
                   , BenchSuite.BitPrecise.PrefixSum
                   , BenchSuite.Queries.AllSat
                   , BenchSuite.Queries.CaseSplit
+                  , BenchSuite.Queries.Communication
                   , BenchSuite.Queries.Concurrency
                   , BenchSuite.Queries.Enums
                   , BenchSuite.Queries.FourFours

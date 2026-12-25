@@ -47,7 +47,7 @@ import qualified Control.Exception as C
 import Control.Concurrent (newEmptyMVar, takeMVar, putMVar, forkIO)
 import Control.DeepSeq    (NFData(..))
 import Control.Monad      (zipWithM, mplus)
-import Data.Char          (isSpace)
+import Data.Char          (isAscii, isSpace)
 import Data.Maybe         (isJust, isNothing, mapMaybe)
 import Data.Int           (Int8, Int16, Int32, Int64)
 import Data.List          (intercalate, isPrefixOf, isSuffixOf, transpose, isInfixOf, unsnoc)
@@ -842,17 +842,19 @@ runSolver cfg ctx execPath opts pgm continuation
                              , sbvExceptionHint        = Nothing
                              }
 
-      (send, ask, getResponseFromSolver, terminateSolver, cleanUp, pid) <- do
+      (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp, pid) <- do
                 (inh, outh, errh, pid) <- runInteractiveProcess execPath opts Nothing Nothing
 
-                let send :: Maybe Int -> T.Text -> IO ()
+                let writeBatch commands = TIO.hPutStr inh (T.unlines commands) >> hFlush inh
+
+                    send :: Maybe Int -> T.Text -> IO ()
                     send mbTimeOut command = do TIO.hPutStrLn inh (clean command)
                                                 hFlush inh
                                                 recordTranscript (transcript cfg) $ SentMsg command mbTimeOut
 
                     -- is this a set-command? Then we expect faster response; except for the heartbeat
                     isSetCommand = maybe False chk
-                      where chk cmd = cmd /= heartbeat && "(set-option :" `isPrefixOf` cmd
+                      where chk cmd = "(set-option :" `T.isPrefixOf` cmd && cmd /= heartbeat
 
                     -- Send one command and read its complete response.
                     ask :: Maybe Int -> T.Text -> IO String
@@ -864,16 +866,18 @@ runSolver cfg ctx execPath opts pgm continuation
                                   in if T.null cmd || ";" `T.isPrefixOf` cmd
                                      then pure "success"
                                      else do send mbTimeOut command
-                                             getResponseFromSolver (Just (T.unpack command)) mbTimeOut
+                                             getResponseFromSolver (Just command) mbTimeOut
 
                     -- Get a response from the solver, with an optional time-out on how long
                     -- to wait. Note that there's *always* a time-out once we get the
                     -- first line of response, as while the solver might take its time to respond,
                     -- once it starts responding successive lines should come quickly.
-                    getResponseFromSolver :: Maybe String -> Maybe Int -> IO String
+                    getResponseFromSolver :: Maybe T.Text -> Maybe Int -> IO String
                     getResponseFromSolver mbCommand mbTimeOut = do
                                 response <- go startSExpr []
-                                let collated = intercalate "\n" $ reverse response
+                                let collated = case response of
+                                                 [line] -> line
+                                                 ls     -> intercalate "\n" (reverse ls)
                                 -- A solver error can itself contain a multiline string.
                                 -- As before, callers using a timeout inspect replies directly.
                                 if isNothing (timeOutToUse True) && "(error" `isPrefixOf` collated
@@ -963,7 +967,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                 SolverTimeout   e  -> do
                                   terminateProcess pid -- Do not wait for the process.
                                   C.throwIO (solverException ("Timeout! " ++ e))
-                                            { sbvExceptionSent     = mbCommand
+                                            { sbvExceptionSent     = T.unpack <$> mbCommand
                                             , sbvExceptionReceived = Just $ unlines (reverse sofar)
                                             , sbvExceptionHint     = if not (verbose cfg)
                                                                      then Just ["Run with 'verbose=True' for further information"]
@@ -973,7 +977,7 @@ runSolver cfg ctx execPath opts pgm continuation
                             failed e sofar = do
                               terminateProcess pid
                               C.throwIO (solverException e)
-                                        { sbvExceptionSent     = mbCommand
+                                        { sbvExceptionSent     = T.unpack <$> mbCommand
                                         , sbvExceptionReceived = Just $ unlines (reverse sofar)
                                         , sbvExceptionHint     = if "hGetLine: end of file" `isInfixOf` e
                                                                  then Just [ "Solver process prematurely ended communication."
@@ -1025,18 +1029,19 @@ runSolver cfg ctx execPath opts pgm continuation
                                                                                                                                 else Nothing
                                                                                                       }
 
-                pure (send, ask, getResponseFromSolver, terminateSolver, cleanUp, pid)
+                pure (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp, pid)
 
       let executeSolver = do let sendAndGetSuccess :: Maybe Int -> T.Text -> IO ()
                                  sendAndGetSuccess mbTimeOut l
-                                   -- The pathetic case when the solver doesn't support queries, so we pretend it responded "success"
-                                   -- Currently ABC is the only such solver.
+                                   -- Backends without query support don't acknowledge commands.
                                    | not (supportsCustomQueries (capabilities (solver cfg)))
                                    = do send mbTimeOut l
                                         debug cfg ["[ISSUE] " `alignPlain` l]
                                    | True
-                                   = do r <- ask mbTimeOut l
-                                        case words r of
+                                   = ask mbTimeOut l >>= checkSuccess l
+
+                                 checkSuccess :: T.Text -> String -> IO ()
+                                 checkSuccess l r = case words r of
                                           ["success"] -> debug cfg ["[GOOD] " `alignPlain` l]
                                           _           -> do debug cfg ["[FAIL] " `alignPlain` l]
 
@@ -1082,9 +1087,9 @@ runSolver cfg ctx execPath opts pgm continuation
                              let backend = name $ solver cfg
                              if not (supportsCustomQueries (capabilities (solver cfg)))
                                 then debug cfg ["** Skipping heart-beat for the solver " <> showText backend]
-                                else do r <- ask defaultLineTO (T.pack heartbeat)
+                                else do r <- ask defaultLineTO heartbeat
                                         case words r of
-                                          ["success"]     -> debug cfg ["[GOOD] " <> T.pack heartbeat]
+                                          ["success"]     -> debug cfg ["[GOOD] " <> heartbeat]
                                           ["unsupported"] -> error $ unlines [ ""
                                                                              , "*** Backend solver (" ++  show backend ++ ") does not support the command:"
                                                                              , "***"
@@ -1096,7 +1101,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                           _               -> error $ unlines [ ""
                                                                              , "*** Data.SBV: Failed to initiate contact with the solver!"
                                                                              , "***"
-                                                                             , "***   Sent    : " ++ heartbeat
+                                                                             , "***   Sent    : " ++ T.unpack heartbeat
                                                                              , "***   Expected: success"
                                                                              , "***   Received: " ++ r
                                                                              , "***"
@@ -1111,8 +1116,38 @@ runSolver cfg ctx execPath opts pgm continuation
                                                ]
                                 else sendAndGetSuccess Nothing "(set-option :global-declarations true)"
 
-                             -- Now dump the program!
-                             mapM_ (sendAndGetSuccess Nothing) (mergeSExpr (T.lines pgm))
+                             -- Options have their own timeout. Keep the original send/receive
+                             -- order for transcripts and send individually without acknowledgments
+                             -- on backends that don't support custom queries.
+                             let commands = mergeSExpr (T.lines pgm)
+                                 single   = sendAndGetSuccess Nothing
+                                 maxBatch = 512
+
+                                 -- Pair each response with the original, unprocessed command.
+                                 flush []      = pure ()
+                                 flush pending = do
+                                   let batch = reverse pending
+                                   writeBatch (map snd batch)
+                                   mapM_ (\(l, _) -> getResponseFromSolver (Just l) Nothing >>= checkSuccess l) batch
+
+                                 -- Fit the entire write in even a minimum-size POSIX pipe
+                                 -- (512 bytes), so a long diagnostic on the first command
+                                 -- cannot deadlock the writer. Allow two bytes for CRLF.
+                                 submit _ pending [] = flush pending
+                                 submit room pending (l:ls)
+                                   | any (`T.isPrefixOf` l) ["(declare-fun ", "(define-fun ", "(assert "]
+                                   , T.compareLength l maxBatch /= GT
+                                   , size <= maxBatch, T.all (\c -> isAscii c && c /= '\n' && c /= '\r') line
+                                   = if size <= room
+                                        then submit (room - size) ((l, line) : pending) ls
+                                        else flush pending >> submit (maxBatch - size) [(l, line)] ls
+                                   | True = flush pending >> single l >> submit maxBatch [] ls
+                                   where line = clean l
+                                         size = T.length line + 2
+
+                             if isNothing (transcript cfg) && supportsCustomQueries (capabilities (solver cfg))
+                                then submit maxBatch [] commands
+                                else mapM_ single commands
 
                              -- The program we just sent accounts for everything we know of so far
                              pInfo <- readIORef (rProgInfo ctx)

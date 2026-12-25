@@ -21,10 +21,10 @@ module Data.SBV.Utils.SExpr ( SExpr(..), parseSExpr
                             ) where
 
 import Data.Bits   (setBit, testBit)
-import Data.Char   (isDigit, ord, isSpace)
+import Data.Char   (digitToInt, isDigit, isHexDigit, isSpace)
 import Data.Either (partitionEithers)
 import Data.List   (isPrefixOf, nubBy, intercalate)
-import Data.Maybe  (fromMaybe, listToMaybe)
+import Data.Maybe  (fromMaybe)
 import Data.Word   (Word32, Word64)
 
 import qualified Data.List       as L
@@ -33,7 +33,7 @@ import qualified Data.Text       as T
 
 import Control.Monad (foldM)
 
-import Numeric    (readInt, readSigned, readDec, readHex, fromRat)
+import Numeric    (readInt, fromRat)
 
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.SizedFloats
@@ -135,24 +135,32 @@ tokenizeWith retain inp = go inp []
 
        go src@(':':':':cs) sofar = go cs (retain "::" src cs : sofar)
 
-       go src@(':':cs) sofar = case break stopper cs of
+       go src@(':':cs) sofar = case atom cs of
                                 (pre, rest) -> go rest (retain (':':pre) src rest : sofar)
 
        go src@(c:cs) sofar = case nextMode Normal c of
          Comment       -> go (dropWhile (/= '\n') cs) sofar
          QuotedSymbol  -> quoted QuotedSymbol
          StringLiteral -> quoted StringLiteral
-         Normal        -> let (tok, rest) = break stopper src in go rest (retain tok src rest : sofar)
-         where quoted mode = let (body, rest) = grab mode cs []
-                             in go rest (retain (c : body ++ [c]) src rest : sofar)
+         Normal        -> let (tok, rest) = atom src in go rest (retain tok src rest : sofar)
+         where quoted mode = let (tok, rest) = grab mode cs []
+                             in go rest (retain tok src rest : sofar)
 
-       grab _             []           acc = (reverse acc, [])
-       grab StringLiteral ('"':'"':cs) acc = grab StringLiteral cs ('"':acc)
-       grab mode          (c:cs)       acc
-         | nextMode mode c == Normal = (reverse acc, cs)
-         | True                      = grab mode cs (c:acc)
+               -- Include the closing delimiter in the reversal, avoiding
+               -- a second copy of the entire string or quoted symbol.
+               finish acc rest = (c : reverse (c:acc), rest)
 
-       stopper c = isSpace c || c `elem` "():" || nextMode Normal c /= Normal
+               grab _             []           acc = finish acc []
+               grab StringLiteral ('"':'"':xs) acc = grab StringLiteral xs ('"':acc)
+               grab mode          (x:xs)       acc
+                 | nextMode mode x == Normal = finish acc xs
+                 | True                      = grab mode xs (x:acc)
+
+       -- Locate the end first so that we only copy the token itself.
+       atom src = walk 0 src
+         where walk !n (c:cs)
+                 | not (isSpace c || c `elem` "():" || nextMode Normal c /= Normal) = walk (n+1) cs
+               walk n rest = (take n src, rest)
 
 -- | Parse a string into an SExpr, potentially failing with an error message
 parseSExpr :: String -> Either String SExpr
@@ -187,24 +195,36 @@ parseSExpr inp = do (sexp, extras) <- parse inpToks
         pTok "false" = pure $ ENum (0, Nothing, True)
         pTok "true"  = pure $ ENum (1, Nothing, True)
 
-        pTok ('0':'b':r)                                 = mkNum (Just (length r))     $ readInt 2 (`elem` "01") (\c -> ord c - ord '0') r
-        pTok ('b':'v':r) | not (null r) && all isDigit r = mkNum Nothing               $ readDec (takeWhile (/= '[') r)
-        pTok ('#':'b':r)                                 = mkNum (Just (length r))     $ readInt 2 (`elem` "01") (\c -> ord c - ord '0') r
-        pTok ('#':'x':r)                                 = mkNum (Just (4 * length r)) $ readHex r
+        pTok ('0':'b':r)                                 = binary r
+        pTok ('#':'b':r)                                 = binary r
+        pTok ('#':'x':r)                                 = numeral 16 isHexDigit id (Just 4) r
+        pTok ('b':'v':r) | not (null r) && all isDigit r = decimal id r
+        pTok n@(c:_)         | isDigit c                 = if all intChar n then decimal id n     else getReal n
+        pTok n@('-':r@(c:_)) | isDigit c                 = if all intChar r then decimal negate r else getReal n
+        pTok n                                           = pure $ ECon (constantMap n)
 
-        pTok n | possiblyNum n = if all intChar n then mkNum Nothing $ readSigned readDec n else getReal n
-        pTok n                 = pure $ ECon (constantMap n)
+        intChar c    = c == '-' || isDigit c
+        binary       = numeral 2 (\c -> c == '0' || c == '1') id (Just 1)
+        decimal sign = numeral 10 isDigit sign Nothing
 
-        -- crude, but effective!
-        possiblyNum s = case s of
-                          ""        -> False
-                          ('-':c:_) -> isDigit c
-                          (c:_)     -> isDigit c
+        -- Accumulate directly when every value of this width fits in a Word64.
+        -- Use readInt for larger values. Leading zeros count toward the width
+        -- of a bit-vector, including floating-point components.
+        numeral base valid sign bits digits
+          | null digits                                       = bad
+          | maybe (len <= 19) (<= 64) width                   = go 0 digits
+          | [(n, "")] <- readInt base valid digitToInt digits = number n
+          | True                                              = bad
+          where len      = length digits
+                width    = (* len) <$> bits
+                number n = pure $ ENum (sign n, width, False)
+                bad      = die "cannot read number"
 
-        intChar c = c == '-' || isDigit c
-
-        mkNum l [(n, "")] = pure $ ENum (n, l, False)
-        mkNum _ _         = die "cannot read number"
+                go :: Word64 -> String -> Either String SExpr
+                go !n [] = number (toInteger n)
+                go !n (c:cs)
+                  | valid c = go (n * fromInteger base + fromIntegral (digitToInt c)) cs
+                  | True    = bad
 
         getReal n = pure $ EReal $ mkPolyReal (Left (exact, n'))
           where exact = not ("?" `isPrefixOf` reverse n)
@@ -354,13 +374,17 @@ getTripleDouble s e m = wordToDouble w64
 -- | Special constants of SMTLib2 and their internal translation. Mainly
 -- rounding modes for now.
 constantMap :: String -> String
-constantMap n = fromMaybe n (listToMaybe [to | (from, to) <- special, n `elem` from])
- where special = [ (["RNE", "roundNearestTiesToEven"], show RoundNearestTiesToEven)
-                 , (["RNA", "roundNearestTiesToAway"], show RoundNearestTiesToAway)
-                 , (["RTP", "roundTowardPositive"],    show RoundTowardPositive)
-                 , (["RTN", "roundTowardNegative"],    show RoundTowardNegative)
-                 , (["RTZ", "roundTowardZero"],        show RoundTowardZero)
-                 ]
+constantMap "RNE"                    = show RoundNearestTiesToEven
+constantMap "roundNearestTiesToEven" = show RoundNearestTiesToEven
+constantMap "RNA"                    = show RoundNearestTiesToAway
+constantMap "roundNearestTiesToAway" = show RoundNearestTiesToAway
+constantMap "RTP"                    = show RoundTowardPositive
+constantMap "roundTowardPositive"    = show RoundTowardPositive
+constantMap "RTN"                    = show RoundTowardNegative
+constantMap "roundTowardNegative"    = show RoundTowardNegative
+constantMap "RTZ"                    = show RoundTowardZero
+constantMap "roundTowardZero"        = show RoundTowardZero
+constantMap n                        = n
 
 -- | Parse a function like value. These come in two flavors: Either in the form of
 -- a store-expression or a lambda-expression. So we handle both here.
