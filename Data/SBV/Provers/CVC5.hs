@@ -9,18 +9,13 @@
 -- The connection to the CVC5 SMT solver
 -----------------------------------------------------------------------------
 
-{-# LANGUAGE OverloadedStrings #-}
-
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.Provers.CVC5(cvc5) where
 
-import Data.Char (isSpace)
-
-import qualified Data.Text as T
-
 import Data.SBV.Core.Data
 import Data.SBV.SMT.SMT
+import Data.SBV.Utils.SExpr (flattenSExpr)
 
 -- | The description of the CVC5 SMT solver
 -- The default executable is @\"cvc5\"@, which must be in your path. You can use the @SBV_CVC5@ environment variable to point to the executable on your system.
@@ -29,7 +24,7 @@ cvc5 :: SMTSolver
 cvc5 = SMTSolver {
            name         = CVC5
          , executable   = "cvc5"
-         , preprocess   = clean
+         , preprocess   = flattenSExpr
          , options      = const ["--lang", "smt", "--incremental", "--nl-cov", "--arrays-exp"]
          , engine       = standardEngine "SBV_CVC5" "SBV_CVC5_OPTIONS"
          , capabilities = SolverCapabilities {
@@ -56,16 +51,3 @@ cvc5 = SMTSolver {
                               , supportsFlattenedModels = Nothing
                               }
          }
-  where -- CVC5 wants all input on one line
-        clean = T.map simpleSpace . noComment
-
-        noComment t
-          | T.null t  = T.empty
-          | True      = case T.break (== ';') t of
-                          (before, rest)
-                            | T.null rest -> before
-                            | True        -> before <> noComment (T.dropWhile (/= '\n') (T.tail rest))
-
-        simpleSpace c
-          | isSpace c = ' '
-          | True      = c

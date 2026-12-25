@@ -13,7 +13,8 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.Utils.SExpr ( SExpr(..), parenDeficit, parseSExpr
+module Data.SBV.Utils.SExpr ( SExpr(..), parseSExpr
+                            , startSExpr, scanCommandLine, scanReplyLine, completeSExpr, inQuotedToken, flattenSExpr
                             , parseSExprFunction, makeHaskellFunction, formatFunctionResponse
                             , unQuote, simplifyECon
                             , nameSupply
@@ -26,7 +27,9 @@ import Data.List   (isPrefixOf, nubBy, intercalate)
 import Data.Maybe  (fromMaybe, listToMaybe)
 import Data.Word   (Word32, Word64)
 
+import qualified Data.List       as L
 import qualified Data.Map.Strict as Map
+import qualified Data.Text       as T
 
 import Control.Monad (foldM)
 
@@ -51,7 +54,69 @@ data SExpr = ECon           String
            | EApp           [SExpr]
            deriving Show
 
--- | Extremely simple minded tokenizer, good for our use model.
+-- The command splitter, reply reader, comment filter and tokenizer must
+-- agree on where punctuation has syntax. In particular, " is ordinary
+-- inside |...|, and | and ; are ordinary inside a string. A doubled "
+-- closes and immediately reopens string mode. Only the tokenizer needs
+-- to decode the pair as a single character.
+data Mode = Normal | QuotedSymbol | StringLiteral | Comment deriving Eq
+
+nextMode :: Mode -> Char -> Mode
+nextMode Normal        '|'  = QuotedSymbol
+nextMode Normal        '"'  = StringLiteral
+nextMode Normal        ';'  = Comment
+nextMode QuotedSymbol  '|'  = Normal
+nextMode StringLiteral '"'  = Normal
+nextMode Comment       '\n' = Normal
+nextMode mode          _    = mode
+
+-- | Carry open parentheses and quoted tokens across physical lines.
+data SExprState = SExprState !Int !Mode
+
+startSExpr :: SExprState
+startSExpr = SExprState 0 Normal
+
+-- Scan commands and replies in their original representations. Both
+-- T.lines and hGetLine remove the newline which terminates a comment.
+scanCommandLine :: SExprState -> T.Text -> SExprState
+scanCommandLine st line = step (T.foldl' step st line) '\n'
+
+scanReplyLine :: SExprState -> String -> SExprState
+scanReplyLine st line = step (L.foldl' step st line) '\n'
+
+step :: SExprState -> Char -> SExprState
+step (SExprState n Normal) '(' = SExprState (n + 1) Normal
+step (SExprState n Normal) ')' = SExprState (n - 1) Normal
+step (SExprState n mode)   c   = SExprState n (nextMode mode c)
+
+inQuotedToken :: SExprState -> Bool
+inQuotedToken (SExprState _ mode) = mode == QuotedSymbol || mode == StringLiteral
+
+-- Return malformed input with excess closing parentheses to the parser
+-- instead of waiting for a continuation that cannot correct it.
+completeSExpr :: SExprState -> Bool
+completeSExpr (SExprState n mode) = n <= 0 && mode == Normal
+
+-- | CVC4 and cvc5 take one command per line. Remove comments and flatten
+-- whitespace only outside quoted tokens. Keep the newline after a comment
+-- as a space so that adjacent tokens cannot run together.
+flattenSExpr :: T.Text -> T.Text
+flattenSExpr = T.concat . chunks
+  where -- Keep the original text until a comment or whitespace needs editing.
+        chunks input
+          | T.null input = []
+          | True         = go Normal 0 input
+          where go mode !n t = case T.uncons t of
+                  Nothing        -> [input]
+                  Just (c, rest) -> case nextMode mode c of
+                    Comment       -> T.take n input : chunks (T.dropWhile (/= '\n') rest)
+                    Normal
+                      | c /= ' ' && isSpace c -> T.take n input : T.singleton ' ' : chunks rest
+                      | True                  -> go Normal (n+1) rest
+                    QuotedSymbol  -> go QuotedSymbol  (n+1) rest
+                    StringLiteral -> go StringLiteral (n+1) rest
+
+-- | Tokenize a solver reply.
 tokenize :: String -> [String]
 tokenize = tokenizeWith (\tok _ _ -> tok)
 
@@ -70,41 +135,24 @@ tokenizeWith retain inp = go inp []
 
        go src@(':':':':cs) sofar = go cs (retain "::" src cs : sofar)
 
-       go src@(':':cs) sofar = case break (`elem` stopper) cs of
+       go src@(':':cs) sofar = case break stopper cs of
                                 (pre, rest) -> go rest (retain (':':pre) src rest : sofar)
 
-       go src@('|':r) sofar = let wrap s = '|' : s ++ "|"
-                              in case span (/= '|') r of
-                                   (pre, '|':rest) -> go rest (retain (wrap pre) src rest : sofar)
-                                   (pre, rest)     -> go rest (retain (wrap pre) src rest : sofar)
+       go src@(c:cs) sofar = case nextMode Normal c of
+         Comment       -> go (dropWhile (/= '\n') cs) sofar
+         QuotedSymbol  -> quoted QuotedSymbol
+         StringLiteral -> quoted StringLiteral
+         Normal        -> let (tok, rest) = break stopper src in go rest (retain tok src rest : sofar)
+         where quoted mode = let (body, rest) = grab mode cs []
+                             in go rest (retain (c : body ++ [c]) src rest : sofar)
 
-       go (';':r) sofar = go (drop 1 (dropWhile (/= '\n') r)) sofar
+       grab _             []           acc = (reverse acc, [])
+       grab StringLiteral ('"':'"':cs) acc = grab StringLiteral cs ('"':acc)
+       grab mode          (c:cs)       acc
+         | nextMode mode c == Normal = (reverse acc, cs)
+         | True                      = grab mode cs (c:acc)
 
-       go src@('"':r) sofar = go rest (retain finalStr src rest : sofar)
-           where grabString []             acc = (reverse acc, [])         -- Strictly speaking, this is the unterminated string case; but let's ignore
-                 grabString ('"' :'"':cs)  acc = grabString cs ('"' : acc)
-                 grabString ('"':cs)       acc = (reverse acc, cs)
-                 grabString (c:cs)         acc = grabString cs (c:acc)
-
-                 (str, rest) = grabString r []
-                 finalStr    = '"' : str ++ "\""
-
-       go cs sofar = case span (`notElem` stopper) cs of
-                            (pre, post) -> go post (retain pre cs post : sofar)
-
-       -- characters that can stop the current token
-       -- it is *crucial* that this list contains every character
-       -- we can match in one of the previous cases!
-       stopper = " \t\n():|\";"
-
--- | The balance of parens in this string. If 0, this means it's a legit line!
-parenDeficit :: String -> Int
-parenDeficit = go 0 . tokenize
-  where go :: Int -> [String] -> Int
-        go !balance []           = balance
-        go !balance ("(" : rest) = go (balance+1) rest
-        go !balance (")" : rest) = go (balance-1) rest
-        go !balance (_   : rest) = go balance     rest
+       stopper c = isSpace c || c `elem` "():" || nextMode Normal c /= Normal
 
 -- | Parse a string into an SExpr, potentially failing with an error message
 parseSExpr :: String -> Either String SExpr

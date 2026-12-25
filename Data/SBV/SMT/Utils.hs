@@ -40,6 +40,7 @@ import Data.SBV.Core.Data
 import Data.SBV.Core.Symbolic (QueryContext, CnstMap, SMTDef, ResultInp(..), ProgInfo(..), startTime)
 
 import Data.SBV.Utils.Lib   (joinArgs, showText)
+import Data.SBV.Utils.SExpr (startSExpr, scanCommandLine, completeSExpr)
 import Data.SBV.Utils.TDiff (Timing(..), showTDiff)
 
 import Data.IORef (writeIORef)
@@ -103,7 +104,7 @@ showTimeoutValue i
   | (s,  0) <- i `quotRem` 1000000 = showText s <> "s"
   | (hs, 0) <- i `quotRem` 500000  = showText (fromIntegral hs / (2 :: Double)) <> "s"
   | (ms, 0) <- i `quotRem` 1000    = showText ms <> "ms"
-  | otherwise                      = showText i <> "us"
+  | True                           = showText i <> "us"
 
 -- | Nicely align a potentially multi-line message with some tag, but prefix with three stars
 alignDiagnostic :: Text -> Text -> Text
@@ -124,42 +125,19 @@ debug cfg
   | Just f <- redirectVerbose cfg = liftIO . mapM_ (\t -> TIO.appendFile f (t <> "\n"))
   | True                          = liftIO . mapM_ TIO.putStrLn
 
--- | In case the SMT-Lib solver returns a response over multiple lines, compress them so we have
--- each S-Expression spanning only a single line.
+-- | Group the lines of each SMT-LIB command, preserving their spelling.
 mergeSExpr :: [Text] -> [Text]
-mergeSExpr []       = []
+mergeSExpr []     = []
 mergeSExpr (x:xs)
- | d == 0 = x : mergeSExpr xs
- | True   = let (f, r) = grab d xs in T.unlines (x:f) : mergeSExpr r
- where d = parenDiff x
+  | completeSExpr first = x : mergeSExpr xs
+  | True                = let (more, rest) = grab first xs in T.unlines (x:more) : mergeSExpr rest
+  where first = scanCommandLine startSExpr x
 
-       parenDiff :: Text -> Int
-       parenDiff = go 0
-         where go i t = case T.uncons t of
-                 Nothing       -> i
-                 Just ('(', r) -> let i' = i+1 in i' `seq` go i' r
-                 Just (')', r) -> let i' = i-1 in i' `seq` go i' r
-                 Just ('"', r) -> go i (skipString r)
-                 Just ('|', r) -> go i (skipBar r)
-                 Just (';', r) -> go i (T.drop 1 (T.dropWhile (/= '\n') r))
-                 Just (_,   r) -> go i r
-
-       grab i ls
-         | i <= 0    = ([], ls)
-       grab _ []     = ([], [])
-       grab i (l:ls) = let (a, b) = grab (i+parenDiff l) ls in (l:a, b)
-
-       skipString t = case T.uncons t of
-         Nothing       -> T.empty             -- Oh dear, line finished, but the string didn't. We're in trouble. Ignore!
-         Just ('"', r) -> case T.uncons r of
-           Just ('"', r') -> skipString r'    -- escaped quote
-           _              -> r                -- end of string
-         Just (_,   r) -> skipString r
-
-       skipBar t = case T.uncons t of
-         Nothing       -> T.empty             -- Oh dear, line finished, but the bar didn't. We're in trouble. Ignore!
-         Just ('|', r) -> r
-         Just (_,   r) -> skipBar r
+        grab _  []     = ([], [])
+        grab st (l:ls)
+          | completeSExpr next = ([l], ls)
+          | True               = let (more, rest) = grab next ls in (l:more, rest)
+          where next = scanCommandLine st l
 
 -- | An exception thrown from SBV. If the solver ever responds with a non-success value for a command,
 -- SBV will throw an t'SBVException', it so the user can process it as required. The provided 'Show' instance

@@ -9,7 +9,6 @@
 -- Abstraction of SMT solvers
 -----------------------------------------------------------------------------
 
-{-# LANGUAGE BangPatterns               #-}
 {-# LANGUAGE FlexibleInstances          #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE NamedFieldPuns             #-}
@@ -49,9 +48,9 @@ import Control.Concurrent (newEmptyMVar, takeMVar, putMVar, forkIO)
 import Control.DeepSeq    (NFData(..))
 import Control.Monad      (zipWithM, mplus)
 import Data.Char          (isSpace)
-import Data.Maybe         (isJust, mapMaybe)
+import Data.Maybe         (isJust, isNothing, mapMaybe)
 import Data.Int           (Int8, Int16, Int32, Int64)
-import Data.List          (intercalate, isPrefixOf, transpose, isInfixOf, unsnoc)
+import Data.List          (intercalate, isPrefixOf, isSuffixOf, transpose, isInfixOf, unsnoc)
 import Data.Word          (Word8, Word16, Word32, Word64)
 
 import GHC.TypeLits
@@ -84,7 +83,7 @@ import Data.SBV.SMT.Utils     ( showTimeoutValue, alignPlain, debug, mergeSExpr,
 
 import Data.SBV.Utils.PrettyNum
 import Data.SBV.Utils.Lib       (joinArgs, splitArgs, needsBars, showText, unQuote)
-import Data.SBV.Utils.SExpr     (parenDeficit, nameSupply)
+import Data.SBV.Utils.SExpr     (startSExpr, scanReplyLine, completeSExpr, inQuotedToken, nameSupply)
 
 import qualified System.Timeout as Timeout (timeout)
 
@@ -201,10 +200,10 @@ instance Show AllSatResult where
                           | c == 0               = "No solutions found."
                           | c == 1 && null notes = "This is the only solution."
                           | c == 1               = "Found one solution."
-                          | otherwise            = many
+                          | True                 = many
                   found | c == 0    = ""
                         | c == 1    = "Found one solution. "
-                        | otherwise = many ++ " "
+                        | True      = many ++ " "
                   many = "Found " ++ show c ++ " different solutions."
 
           sh i c = (ok, showSMTResult "Unsatisfiable"
@@ -855,7 +854,7 @@ runSolver cfg ctx execPath opts pgm continuation
                     isSetCommand = maybe False chk
                       where chk cmd = cmd /= heartbeat && "(set-option :" `isPrefixOf` cmd
 
-                    -- Send a line, get a whole s-expr. We ignore the pathetic case that there might be a string with an unbalanced parentheses in it in a response.
+                    -- Send one command and read its complete response.
                     ask :: Maybe Int -> T.Text -> IO String
                     ask mbTimeOut command =
                                   let -- solvers don't respond to empty lines or comments; we just pass back
@@ -873,34 +872,23 @@ runSolver cfg ctx execPath opts pgm continuation
                     -- once it starts responding successive lines should come quickly.
                     getResponseFromSolver :: Maybe String -> Maybe Int -> IO String
                     getResponseFromSolver mbCommand mbTimeOut = do
-                                response <- go True 0 []
+                                response <- go startSExpr []
                                 let collated = intercalate "\n" $ reverse response
-                                recordTranscript (transcript cfg) $ RecvMsg collated
-                                pure collated
+                                -- A solver error can itself contain a multiline string.
+                                -- As before, callers using a timeout inspect replies directly.
+                                if isNothing (timeOutToUse True) && "(error" `isPrefixOf` collated
+                                   then failed collated []
+                                   else do recordTranscript (transcript cfg) $ RecvMsg collated
+                                           pure collated
 
-                      where safeGetLine isFirst h =
-                                         let timeOutToUse | isSetCommand mbCommand = setCommandTO
-                                                          | isFirst                = mbTimeOut
-                                                          | True                   = defaultLineTO
-                                             timeOutMsg t | isFirst = "User specified timeout of " ++ T.unpack (showTimeoutValue t) ++ " exceeded"
+                      where timeOutToUse isFirst
+                              | isSetCommand mbCommand = setCommandTO
+                              | isFirst                = mbTimeOut
+                              | True                   = defaultLineTO
+
+                            safeGetLine isFirst h =
+                                         let timeOutMsg t | isFirst = "User specified timeout of " ++ T.unpack (showTimeoutValue t) ++ " exceeded"
                                                           | True    = "A multiline complete response wasn't received before " ++ T.unpack (showTimeoutValue t) ++ " exceeded"
-
-                                             -- Like hGetLine, except it keeps getting lines if inside a string.
-                                             getFullLine :: IO String
-                                             getFullLine = intercalate "\n" . reverse <$> collect False []
-                                                where collect inString sofar = do ln <- hGetLine h
-
-                                                                                  let walk inside []           = inside
-                                                                                      walk inside ('"':cs)     = walk (not inside) cs
-                                                                                      walk inside (_:cs)       = walk inside       cs
-
-                                                                                      stillInside = walk inString ln
-
-                                                                                      sofar' = ln : sofar
-
-                                                                                  if stillInside
-                                                                                     then collect True sofar'
-                                                                                     else pure sofar'
 
                                              -- Carefully grab things as they are ready. But don't block!
                                              collectH handle = reverse <$> coll ""
@@ -913,13 +901,9 @@ runSolver cfg ctx execPath opts pgm continuation
                                              grab handle = do mbCts <- (Just <$> collectH handle) `C.catch` (\(_ :: C.SomeException) -> pure Nothing)
                                                               pure $ dropWhile isSpace <$> mbCts
 
-                                         in case timeOutToUse of
-                                              Nothing -> do l <- getFullLine
-                                                            -- If we see the line starting with error, we're about to die, so give up:
-                                                            pure $ if "(error" `isPrefixOf` l
-                                                                      then SolverException l
-                                                                      else SolverRegular   l
-                                              Just t  -> do r <- Timeout.timeout t getFullLine
+                                         in case timeOutToUse isFirst of
+                                              Nothing -> SolverRegular <$> hGetLine h
+                                              Just t  -> do r <- Timeout.timeout t (hGetLine h)
                                                             case r of
                                                               Just l  -> pure $ SolverRegular l
                                                               Nothing -> do out <- grab outh
@@ -929,45 +913,78 @@ runSolver cfg ctx execPath opts pgm continuation
                                                                               Just x | not (null x) -> pure $ SolverRegular x
                                                                               _                     -> pure $ SolverTimeout (timeOutMsg t)
 
-                            go isFirst i sofar = do
-                                            errln <- safeGetLine isFirst outh `C.catch` (\(e :: C.SomeException) -> handleAsync e (pure (SolverException (show e))))
-                                            case errln of
-                                              SolverRegular ln -> let !need = i + parenDeficit ln
-                                                                      -- make sure we get *something*
-                                                                      empty = case dropWhile isSpace ln of
-                                                                                []      -> True
-                                                                                (';':_) -> True   -- yes this does happen! I've seen z3 print out comments on stderr.
-                                                                                _       -> False
-                                                                  in case (empty, need <= 0) of
-                                                                        (True, _)      -> do debug cfg ["[SKIP] " `alignPlain` T.pack ln]
-                                                                                             go isFirst need sofar
-                                                                        (False, False) -> go False   need (ln:sofar)
-                                                                        (False, True)  -> pure (ln:sofar)
+                            blank ln = case dropWhile isSpace ln of
+                                         []      -> True
+                                         (';':_) -> True
+                                         _       -> False
 
-                                              SolverException e -> do terminateProcess pid
-                                                                      C.throwIO (solverException e)
-                                                                                { sbvExceptionSent     = mbCommand
-                                                                                , sbvExceptionReceived = Just $ unlines (reverse sofar)
-                                                                                , sbvExceptionHint     = if "hGetLine: end of file" `isInfixOf` e
-                                                                                                         then Just [ "Solver process prematurely ended communication."
-                                                                                                                   , ""
-                                                                                                                   , "It is likely it was terminated because of a seg-fault."
-                                                                                                                   , "Run with 'transcript=Just \"bad.smt2\"' option, and feed"
-                                                                                                                   , "the generated \"bad.smt2\" file directly to the solver"
-                                                                                                                   , "outside of SBV for further information."
-                                                                                                                   ]
-                                                                                                         else Nothing
-                                                                                }
+                            go st sofar = readLine sofar >>= collect st sofar
 
-                                              SolverTimeout e -> do terminateProcess pid -- NB. Do not *wait* for the process, just quit.
+                            -- A blank or comment-looking line inside a quoted token is data.
+                            collect st sofar ln
+                              | null sofar, "(error \"" `isPrefixOf` ln = diagnostic False [] ln
+                              | not (inQuotedToken st), blank ln        = do debug cfg ["[SKIP] " `alignPlain` T.pack ln]
+                                                                             go st sofar
+                              | completeSExpr next                      = pure (ln:sofar)
+                              | True                                    = go next (ln:sofar)
+                              where next = scanReplyLine st ln
 
-                                                                    C.throwIO (solverException ("Timeout! " ++ e))
-                                                                              { sbvExceptionSent     = mbCommand
-                                                                              , sbvExceptionReceived = Just $ unlines (reverse sofar)
-                                                                              , sbvExceptionHint     = if not (verbose cfg)
-                                                                                                       then Just ["Run with 'verbose=True' for further information"]
-                                                                                                       else Nothing
-                                                                              }
+                            -- An equation printed inside a diagnostic can itself end
+                            -- in "). Keep reading while the outer string is open.
+                            diagnostic inside sofar ln
+                              | not stillInside || cvcFallback
+                              , "\")" `isSuffixOf` ln
+                              = pure (ln:sofar)
+                              | True
+                              = readLine (ln:sofar) >>= diagnostic stillInside (ln:sofar)
+                              where stillInside = quotes inside ln
+                                    -- CVC can print an unescaped quote in a name on
+                                    -- one line, or a truncated source excerpt followed
+                                    -- by a closing delimiter on its own line.
+                                    cvcFallback = dropWhile isSpace ln == "\")"
+                                               || (null sofar && "(error \"Parse Error:" `isPrefixOf` ln)
+
+                            -- Doubled quotes cancel in pairs. Z3 also backslash-escapes
+                            -- quotes. CVC prints SMT terms verbatim inside diagnostics,
+                            -- so a quote inside an embedded |symbol| does not count.
+                            quotes inside []             = inside
+                            quotes inside ('\\':'"':cs)  = quotes inside cs
+                            quotes inside ('\\':'\\':cs) = quotes inside cs
+                            quotes True   ('|':cs)
+                              | '|':rest <- dropWhile (/= '|') cs = quotes True rest
+                            quotes inside ('"':cs)       = quotes (not inside) cs
+                            quotes inside (_:cs)         = quotes inside cs
+
+                            readLine sofar = do
+                              result <- safeGetLine (null sofar) outh `C.catch` (\(e :: C.SomeException) -> handleAsync e (pure (SolverException (show e))))
+                              case result of
+                                SolverRegular   ln -> pure ln
+                                SolverException e  -> failed e sofar
+                                SolverTimeout   e  -> do
+                                  terminateProcess pid -- Do not wait for the process.
+                                  C.throwIO (solverException ("Timeout! " ++ e))
+                                            { sbvExceptionSent     = mbCommand
+                                            , sbvExceptionReceived = Just $ unlines (reverse sofar)
+                                            , sbvExceptionHint     = if not (verbose cfg)
+                                                                     then Just ["Run with 'verbose=True' for further information"]
+                                                                     else Nothing
+                                            }
+
+                            failed e sofar = do
+                              terminateProcess pid
+                              C.throwIO (solverException e)
+                                        { sbvExceptionSent     = mbCommand
+                                        , sbvExceptionReceived = Just $ unlines (reverse sofar)
+                                        , sbvExceptionHint     = if "hGetLine: end of file" `isInfixOf` e
+                                                                 then Just [ "Solver process prematurely ended communication."
+                                                                           , ""
+                                                                           , "It is likely it was terminated because of a seg-fault."
+                                                                           , "Run with 'transcript=Just \"bad.smt2\"' option, and feed"
+                                                                           , "the generated \"bad.smt2\" file directly to the solver"
+                                                                           , "outside of SBV for further information."
+                                                                           ]
+                                                                 else Nothing
+                                        }
 
                     terminateSolver = do hClose inh
                                          outMVar <- newEmptyMVar

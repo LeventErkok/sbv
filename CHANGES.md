@@ -112,6 +112,9 @@
   * Fixed unsafe quoting in labels, observations, objectives and soft assertion groups,
     and accidental reuse of conflicting `smtFunction` definitions.
 
+  * Fixed hangs on double quotes in SMT names and, with CVC4 and cvc5, semicolons
+    in strings and quoted names.
+
   * Fixed false proofs from `select` with signed indices and wraparound in
     `Mergeable.select`. Fixed `distinctExcept` on literals and floats, and strong equality
     for `Maybe`.

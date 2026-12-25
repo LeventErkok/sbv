@@ -25,8 +25,10 @@ import qualified Control.Exception as C
 import Data.List (isInfixOf, isPrefixOf, sort)
 import Data.Maybe (fromMaybe)
 import Data.Proxy
+import qualified Data.Text as T
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
+import qualified System.Timeout as Timeout
 
 import Data.SBV.Control
 import Data.SBV.Internals ( QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
@@ -96,6 +98,7 @@ tests = testGroup "Queries.Registration"
   , queryModelReads
   , queryUnsatReads
   , queryRawChecks
+  , querySMTQuoting
   , goldenString "queryTimeoutUnits" $ withSystemTempDirectory "sbv-timeout" $ \dir -> do
       let logFile = dir </> "verbose.log"
       runSMTWith z3{verbose = True, redirectVerbose = Just logFile} $ query $
@@ -105,6 +108,120 @@ tests = testGroup "Queries.Registration"
   , tableTests
   , fallbackTests
   ]
+
+-- Keep the problematic commands inside the query timeout. A truncated
+-- command and a misread reply both leave SBV waiting for another line.
+querySMTQuoting :: TestTree
+querySMTQuoting = testGroup "querySMTQuoting"
+  [ forSolver "z3"   z3
+  , forSolver "cvc5" cvc5
+  , forSolver "cvc4" cvc4
+  , goldenString "querySMTQuoting_commands" $ do
+      let cmd = "(assert\t(= |x\";(\t| ; ignore \" | )\n\"a\"\";|\tb\")) ; end"
+      pure $ unlines [show (preprocess (solver cfg) (T.pack cmd)) | cfg <- [cvc4, cvc5]]
+  , testCase "multiline reply" $ do
+      -- Only the first semicolon starts a comment.
+      let body = "((|f\"1\n;name| \"a;\"\"b\n; )\nend\"))"
+      reply <- runSMTWith rawZ3 $ query $ timeout 3000000 $ do
+        r <- replyWith ("; comment \" ( |\n" ++ body)
+        ensureSat
+        pure r
+      reply == body @? show reply
+      case parseSExpr reply of
+        Right (EApp [EApp [ECon symbolName, ECon str]]) -> do
+          symbolName == "|f\"1\n;name|" @? show symbolName
+          str == "\"a;\"b\n; )\nend\"" @? show str
+        other -> assertFailure $ show other
+  , multilineError "multiline solver error" "first line\n; last line"
+  , multilineError "escaped quote before a parenthesis" "first line\nnear \\\")\n; last line"
+  , multilineError "doubled quote before a parenthesis" "near \"\")\n; last line"
+  , testCase "Z3 error with a backslash-escaped quote" $
+      expectSolverError "unknown constant" $ runSMT $ query $ do
+        sendStringToSolver "(assert |x\"y|)"
+        checkSat
+  , testCase "CVC4 error with truncated source" $
+      expectSolverError "Parse Error" $ satWith cvc4 $ \(x :: SList String) ->
+        x .== literal ["a b", "mid", "a b"]
+  , cvcErrors "cvc4" cvc4
+  , cvcErrors "cvc5" cvc5
+  ]
+  where -- Outside strict mode Z3 echoes the contents verbatim, so we can
+        -- supply a particular reply without depending on solver formatting.
+        rawZ3          = z3{smtLib2Compliant = False}
+        replyWith body = sendRequestToSolver ("(echo \"" ++ concatMap escape body ++ "\")")
+        escape '"'     = "\"\""
+        escape c       = [c]
+
+        multilineError nm msg = testCase nm $ do
+          result <- C.try $ runSMTWith rawZ3 $ query $ replyWith ("(error \"" ++ msg ++ "\")")
+          case result of
+            Left e  -> sbvExceptionStdErr e == Just msg @? show e
+            Right r -> assertFailure $ "Expected a solver error, received " ++ show r
+
+        cvcErrors nm cfg = testGroup (nm ++ " errors")
+          [ testCase "equation inside a multiline error" $
+              expectSolverError "Type 2: String" $ runSMTWith cfg $ query $ do
+                sendStringToSolver "(assert (= 1 \"a\"))"
+                checkSat
+          , testCase "quoted symbol inside the equation" $
+              expectSolverError "Type 2: String" $ runSMTWith cfg $ query $ do
+                _ <- sendRequestToSolver "(declare-fun |x\"y| () Int)"
+                sendStringToSolver "(assert (= |x\"y| \"a\"))"
+                checkSat
+          , testCase "quoted symbol on the final line" $
+              expectSolverError "in term" $ runSMTWith cfg $ query $ do
+                _ <- sendRequestToSolver "(declare-fun |f\"g| (Int) Bool)"
+                sendStringToSolver "(assert (|f\"g| \"a\"))"
+                checkSat
+          , testCase "unescaped quote in a name" $
+              expectSolverError "x\"y" $ runSMTWith cfg $ query $ do
+                sendStringToSolver "(assert |x\"y|)"
+                checkSat
+          ]
+
+        -- A misread diagnostic costs a full five-second continuation timeout.
+        expectSolverError fragment action = do
+          result <- Timeout.timeout 3000000 (C.try action)
+          case result of
+            Nothing        -> assertFailure "Timed out waiting for a solver error"
+            Just (Right _) -> assertFailure "Expected a solver error"
+            Just (Left e)  -> do
+              sbvExceptionDescription e == "Unexpected solver error" @? show e
+              maybe False (isInfixOf fragment) (sbvExceptionStdErr e) @? show e
+
+        forSolver nm cfg = testGroup nm
+          [ testCase "quote in a model name" $ do
+              m <- runSMTWith cfg $ do
+                constrain $ (uninterpret "f\"" :: SInteger) .== 42
+                query $ timeout 3000000 $ ensureSat >> getModel
+              (fromCV @Integer <$> lookup "f\"" (modelAssocs m)) == Just 42 @? show m
+          , testCase "quote in an unsat core" $ do
+              core <- runSMTWith cfg $ do
+                setOption $ ProduceUnsatCores True
+                x <- sInteger "x"
+                namedConstraint "c\"1" $ x .> 0
+                namedConstraint "other" $ x .< 0
+                query $ timeout 3000000 $ checkSat >> getUnsatCore
+              sort core == ["c\"1", "other"] @? show core
+          , testCase "semicolon in a string" $ do
+              let str = "a;\"|b("
+              value <- runSMTWith cfg $ do
+                setLogic Logic_ALL
+                s <- sString "s"
+                query $ timeout 3000000 $ do
+                  constrain $ s .== literal str
+                  ensureSat
+                  getValue s
+              value == str @? show value
+          , testCase "semicolon in a symbol" $ do
+              m <- runSMTWith cfg $ do
+                setLogic Logic_ALL
+                query $ timeout 3000000 $ do
+                  constrain $ (uninterpret "n;(" :: SInteger) .== 17
+                  ensureSat
+                  getModel
+              (fromCV @Integer <$> lookup "n;(" (modelAssocs m)) == Just 17 @? show m
+          ]
 
 -- Initializing a table requires an assertion. A hidden check-sat here used
 -- to switch (x, y) from (10, 0) to (0, 10) in the middle of reading a model.
