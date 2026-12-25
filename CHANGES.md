@@ -117,6 +117,8 @@
     extrema, folds with captured variables, and `null` in generated C.
 
   * Fixed variable capture in `sCase` and `pCase` when patterns reuse an outer name.
+    Fixed `sCase` treating the last pattern on a tuple or single-constructor ADT as
+    a catch-all.
 
   * Fixed `complement` on `SWord 1` in both C backends.
 

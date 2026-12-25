@@ -1,0 +1,3 @@
+Solution #1:
+  s0 = (Just 2,3) :: (Maybe Integer, Integer)
+This is the only solution.

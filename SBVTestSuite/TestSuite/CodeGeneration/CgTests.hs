@@ -47,7 +47,7 @@ import qualified System.Timeout as Timeout
 
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
-import TestSuite.CodeGeneration.SelectorExamples (guardedCase, projectField)
+import TestSuite.CodeGeneration.SelectorExamples (guardedCase, projectField, tupleCase)
 import Utils.SBVTestFramework
 import Utils.CCodeGen (generatedMakeOptions)
 
@@ -190,9 +190,32 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "Boolean ite guards external calls" guardedBooleanCalls
   , goldenString "cgWrongConstructor" wrongConstructor
   , testCase "exhaustive nested sCase" nestedSCase
-  , goldenString "cgUnmatchedSCase" unmatchedSCase
+  , goldenString "cgUnmatchedSCase" $
+      unmatchedSCase "guardedCase" (\x -> guardedCase (ite (x .== 0) SM.sNothing (SM.sJust x)))
+        [ "  if (argc == 2) { (void)guardedCase(2); return 0; }"
+        , "  return guardedCase(0) != 0 || guardedCase(1) != 1 || guardedCase(3) != 3;"
+        ]
   , testCase "unmatched sCase stays free in SMT" $
       forM_ [0, 42] $ \v -> assertIsSat $ \m -> m .== SM.sJust 2 .&& guardedCase m .== v
+  , goldenString "cgUnmatchedTuple" $
+      unmatchedSCase "tupleCase" (\k -> tupleCase (tuple (k, 10)))
+        [ "  if (argc == 2) { (void)tupleCase(7); return 0; }"
+        , "  return tupleCase(0) != 10 || tupleCase(1) != 11;"
+        ]
+  , testCase "unmatched tuple fields stay free in SMT" $
+      forM_ [11, 42] $ \v -> assertIsSat $ \k -> k .== 7 .&& tupleCase (tuple (k, 10)) .== v
+  , testCase "tuple patterns must cover combinations of list fields" $ do
+      let diagonal :: STuple [Integer] [Integer] -> SBool
+          diagonal t = [sCase| t of
+                              ([], [])       -> sFalse
+                              (_ : _, _ : _) -> sTrue |]
+      assertIsSat $ sNot $ diagonal $ tuple (SL.nil, SL.singleton 1)
+  , testCase "unmatched single-constructor ADT fields stay free in SMT" $ do
+      let size :: SCodeGenNativeCollections -> SWord8
+          size c = [sCase| c of
+                           CGNativeCollections []  _ -> 0
+                           CGNativeCollections [_] _ -> 1 |]
+      assertIsSat $ \c -> c .== sCGNativeCollections (literal [1,2]) SS.empty .&& size c .== 42
   , testCase "retain checks as demand-driven evaluation roots" guardedRuntimeChecks
   , testCase "preserve sharing across guarded evaluation diamonds" guardedEvaluationSharing
   , testCase "evaluate shared external calls at most once on each path" guardedExternalSharing
@@ -869,22 +892,18 @@ nestedSCase = withSystemTempDirectory "sbv-nested-scase" $ \dir -> do
                        Nothing        -> (-1 :: SInteger) |]
   runEmbeddedCaller dir "nestedCase"
 
--- | The unmatched branch must terminate the program only for Just 2.
-unmatchedSCase :: IO String
-unmatchedSCase = withSystemTempDirectory "sbv-unmatched-scase" $ \dir -> do
-  compileToC (Just dir) "guardedCase" $ do
+-- | Exercise the matching inputs first, then run the failing input separately
+-- so we can check both the exit status and the diagnostic.
+unmatchedSCase :: String -> (SWord8 -> SWord8) -> [String] -> IO String
+unmatchedSCase fn f body = withSystemTempDirectory "sbv-unmatched-scase" $ \dir -> do
+  compileToC (Just dir) fn $ do
     cgOverwriteFiles True
     cgGenerateDriver False
-    cgAddDecl [ "int main(int argc, char **argv) {"
-              , "  (void)argv;"
-              , "  if (argc == 2) { (void)guardedCase(2); return 0; }"
-              , "  return guardedCase(0) != 0 || guardedCase(1) != 1 || guardedCase(3) != 3;"
-              , "}"
-              ]
-    x <- cgInput "x" :: SBVCodeGen SWord8
-    cgReturn $ guardedCase (ite (x .== 0) SM.sNothing (SM.sJust x))
-  runEmbeddedCaller dir "guardedCase"
-  (rc, _, err) <- readProcessWithExitCode (dir </> "guardedCase") ["unmatched"] ""
+    cgAddDecl $ ["int main(int argc, char **argv) {", "  (void)argv;"] ++ body ++ ["}"]
+    x <- cgInput "x"
+    cgReturn $ f x
+  runEmbeddedCaller dir fn
+  (rc, _, err) <- readProcessWithExitCode (dir </> fn) ["unmatched"] ""
   assertEqual err (ExitFailure 1) rc
   pure err
 

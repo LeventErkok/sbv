@@ -708,9 +708,71 @@ checkArities label typ cstrs = mapM_ chk1
                              , "        Must be one of: " ++ intercalate ", " (map (pprint . fst) cstrs)
                              ]
 
+-- | Patterns needed to check coverage. A constructor carries its complete
+-- family and the arity of each member. Literals and other restrictions do
+-- not establish coverage.
+data CoverPat = AnyField | ByConstructor Name [(Name, Int)] [CoverPat] | Restricted
+
+-- | A tuple or single-constructor ADT can split on several fields at once.
+-- Check the unguarded rows as a pattern matrix. For instance, ([], []) and
+-- (_:_, _:_) cover each column separately but miss the two mixed cases.
+coversFields :: [Match] -> Q Bool
+coversFields matches = do
+  pats <- mapM classify [p | Match p NormalB{} _ <- matches]
+  pure $ covers [[p] | p <- pats]
+  where covers :: [[CoverPat]] -> Bool
+        covers [] = False
+        covers rows
+          | any null rows = True
+          | True          = case [cs | ByConstructor _ cs _ : _ <- rows] of
+                              []     -> covers defaults
+                              cs : _ | all (\(c, _) -> Map.member c branches) cs -> all specialize cs
+                                     | True -> covers defaults
+          where defaults = [ps | AnyField : ps <- rows]
+                branches = Map.fromListWith (++) [(c, [fields ++ ps]) | ByConstructor c _ fields : ps <- rows]
+
+                -- Split on the first column. A wildcard matches every
+                -- constructor, including all its fields. If a constructor
+                -- is missing, only wildcard rows can cover it.
+                specialize (c, arity) = covers $ Map.findWithDefault [] c branches
+                                              ++ [replicate arity AnyField ++ ps | ps <- defaults]
+
+        classify :: Pat -> Q CoverPat
+        classify WildP          = pure AnyField
+        classify VarP{}         = pure AnyField
+        classify (ParensP p)    = classify p
+        classify (AsP _ p)      = classify p
+        classify (TupP ps)      = let n = tupleDataName (length ps)
+                                  in ByConstructor n [(n, length ps)] <$> mapM classify ps
+        classify (ListP ps)     = foldr cons nil <$> mapM classify ps
+        classify (InfixP h n t)  | nameBase n == ":" = cons <$> classify h <*> classify t
+        classify (UInfixP h n t) | nameBase n == ":" = cons <$> classify h <*> classify t
+        classify (ConP n _ ps)  = constructor n (Just ps)
+        classify (RecP n [])    = constructor n Nothing
+        classify _              = pure Restricted
+
+        nil        = ByConstructor '[]  listFamily []
+        cons h t   = ByConstructor '(:) listFamily [h, t]
+        listFamily = [('[], 0), ('(:), 2)]
+
+        -- Use the resolved constructor identity, including for Maybe and
+        -- Either. If we cannot recover the family, keep the fallback.
+        constructor :: Name -> Maybe [Pat] -> Q CoverPat
+        constructor n args = recover (pure Restricted) $ do
+          con <- getReference Unknown n
+          DataConI _ _ parent <- reify con
+          (_, cs) <- getConstructors parent
+          let family = [(c, length fs) | (c, fs) <- cs]
+          case lookup con family of
+            Nothing    -> pure Restricted
+            Just arity -> ByConstructor con family <$> maybe (pure (replicate arity AnyField)) (mapM classify) args
+
 -- * sCase
 
--- | Quasi-quoter for symbolic case expressions.
+-- | Quasi-quoter for symbolic case expressions. Exhaustiveness checking
+-- is conservative for nested patterns. If no alternative matches, the
+-- result is unspecified in SMT and generated C reports a runtime error.
+-- Use a final wildcard to give unmatched inputs an explicit result.
 sCase :: QuasiQuoter
 sCase = QuasiQuoter
   { quoteExp  = extract
@@ -777,8 +839,7 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
                                                             , "             mkSymbolic [''" <> typ <> "]"
                                                             , "        In a template-haskell context."
                                                             ]
-        let anyUserGuards = any (\(Match _ grhs _) -> case grhs of { GuardedB{} -> True; _ -> False }) matches
-        cases <- zipWithM (matchToPair scrut) (offsets ++ repeat Unknown) matches >>= checkCase scrut typ mbt anyUserGuards . concat
+        cases <- zipWithM (matchToPair scrut) (offsets ++ repeat Unknown) matches >>= checkCase scrut typ mbt . concat
         buildCase typ mbFnName scrut cases
   where
     buildCase :: String -> Maybe Exp -> Exp -> Either [Exp] [(Exp, Exp)] -> ExpQ
@@ -801,8 +862,8 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
         iteChain cases
 
     -- Make sure things are in good-shape and decide if we have guards
-    checkCase :: Exp -> String -> Maybe BuiltinType -> Bool -> [Case] -> Q (Either [Exp] [(Exp, Exp)])
-    checkCase s typ mbt anyUserGuards cases = do
+    checkCase :: Exp -> String -> Maybe BuiltinType -> [Case] -> Q (Either [Exp] [(Exp, Exp)])
+    checkCase s typ mbt cases = do
         loc   <- location
         cstrs <- getCstrs mbt typ
 
@@ -978,18 +1039,14 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
 
                    pairs <- mapM collect cases
 
-                   -- When every constructor has at least one unguarded match, the pattern
-                   -- is exhaustive. The last entry's tester is then redundant — replace it
-                   -- with sTrue so buildCase uses it as the default, avoiding an unreachable
-                   -- fallback variable.
-                   -- For single-constructor types (tuples), all branches match the sole
-                   -- constructor, with guards from nested patterns only. When there are no
-                   -- user-provided guards, the nested patterns partition the space and the
-                   -- last branch is the default.
-                   let allCovered = all hasUnguarded cstrs
-                                 || (length cstrs == 1 && not anyUserGuards)
-                       hasUnguarded (cstr, _) = any (\case CMatch _ nm _ Nothing _ _ -> sameBase nm cstr; _ -> False) cases
-                       optimize ps | allCovered, not (null ps)
+                   -- Even a sole constructor can have refutable fields. Only drop
+                   -- the last test if the patterns cover every possible input.
+                   let unguarded = [nm | CMatch _ nm _ Nothing _ _ <- cases]
+                   allCovered <- if length cstrs == 1 && all isGuarded cases
+                                 then coversFields matches0
+                                 else pure $ all (\(c, _) -> any (sameBase c) unguarded) cstrs
+
+                   let optimize ps | allCovered, not (null ps)
                                    = init ps ++ [(VarE 'sTrue, snd (last ps))]
                                    | True      = ps
 

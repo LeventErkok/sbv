@@ -16,7 +16,7 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module TestSuite.CodeGeneration.SelectorExamples (projectField, guardedCase) where
+module TestSuite.CodeGeneration.SelectorExamples (projectField, guardedCase, tupleCase) where
 
 import Data.SBV
 import qualified Data.SBV.Maybe as SM
@@ -52,3 +52,9 @@ guardedCase m = [sCase| m of
                          Just y | y .< 2 -> y
                          Just y | y .> 2 -> y
                          Nothing         -> 0 |]
+
+-- | Both alternatives match a pair, but only the keys 0 and 1 are covered.
+tupleCase :: STuple Word8 Word8 -> SWord8
+tupleCase t = [sCase| t of
+                       (0, x) -> x
+                       (1, x) -> x + 1 |]
