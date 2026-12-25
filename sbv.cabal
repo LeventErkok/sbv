@@ -423,6 +423,7 @@ Test-Suite SBVTest
                   , TestSuite.Basics.Assert
                   , TestSuite.Basics.BarrelRotate
                   , TestSuite.Basics.BasicTests
+                  , TestSuite.Basics.CaseCapture
                   , TestSuite.Basics.DynSign
                   , TestSuite.Basics.EqSym
                   , TestSuite.Basics.Exceptions

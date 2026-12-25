@@ -116,6 +116,8 @@
   * Added `Data.SBV.List.delete`. Fixed list difference, floating-point comparisons and
     extrema, folds with captured variables, and `null` in generated C.
 
+  * Fixed variable capture in `sCase` and `pCase` when patterns reuse an outer name.
+
   * Fixed `complement` on `SWord 1` in both C backends.
 
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.

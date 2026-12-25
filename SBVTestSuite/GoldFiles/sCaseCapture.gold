@@ -1,0 +1,10 @@
+nestedField 1     = 103 :: SInteger
+directTuple 1     = 103 :: SInteger
+second [1,2,3,4]  = 4 :: SInteger
+second [1]        = 0 :: SInteger
+guarded 4         = 0 :: SInteger
+guarded 5         = 6 :: SInteger
+whole (Just 7)    = Just 7 :: Maybe Integer
+whole Nothing     = Nothing :: Maybe Integer
+inner (Just 7)    = 8 :: SInteger
+inner Nothing     = 0 :: SInteger

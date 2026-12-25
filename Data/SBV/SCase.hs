@@ -33,7 +33,7 @@ import qualified Language.Haskell.Meta.Syntax.Translate as Meta
 
 import qualified Language.Haskell.Exts as E
 
-import Control.Monad (unless, when, zipWithM)
+import Control.Monad (mapAndUnzipM, unless, when, zipWithM)
 
 import Data.SBV.Core.TH    (getConstructors, sbvName)
 import Data.SBV.Core.Model (ite, sCaseFallback)
@@ -46,7 +46,7 @@ import Data.Maybe (isJust, fromMaybe, catMaybes)
 import Prelude hiding (fail)
 import qualified Prelude as P(fail)
 
-import Data.Generics (everywhereM, mkM)
+import Data.Generics (everywhereM, listify, mkM)
 import qualified Data.Map.Strict as Map
 import qualified Data.Set as Set
 import Data.Set (Set)
@@ -410,6 +410,34 @@ addLocals :: [Dec] -> Exp -> Exp
 addLocals [] e = e
 addLocals ds e = LetE ds e
 
+-- | Accessors can occur under a pattern lambda or in a recursive let.
+-- Bind their input outside those scopes, so e.g. matching xs against
+-- x : xs never generates the recursive binding xs = tail xs.
+withScrutinee :: (Exp -> ExpQ) -> Exp -> [Match] -> (Exp -> [Match] -> ExpQ) -> ExpQ
+withScrutinee transform input alternatives build = do
+  matches <- transformMatchesWith transform alternatives
+  scrut   <- transform input
+  -- builtinAccessor projects a direct tuple without constructing a symbolic
+  -- tuple. In that case each component needs its own outer binding.
+  (ref, bindings) <- case scrut of
+    AppE f@(VarE n) (TupE fields)
+      | nameBase n == "tuple", n `Set.notMember` patternNames
+      , Just es <- sequence fields -> do
+          (refs, ds) <- mapAndUnzipM bind es
+          pure (AppE f (TupE (map Just refs)), concat ds)
+    _ -> bind scrut
+  body <- build ref matches
+  -- Wildcards can discard the entire input or individual tuple components.
+  let used = Set.fromList (listify (const True) body)
+  pure $ addLocals [ValD (VarP v) (NormalB e) [] | (v, e) <- bindings, v `Set.member` used] body
+  where patternNames = Set.fromList (listify (const True) [p | Match p _ _ <- alternatives])
+
+        -- Keep the original splice when no pattern can capture the input.
+        bind :: Exp -> Q (Exp, [(Name, Exp)])
+        bind e | null (listify (`Set.member` patternNames) e) = pure (e, [])
+               | True = do v <- newName "scrut"
+                           pure (VarE v, [(v, e)])
+
 -- | Given an occurrence of a name, find what it refers to
 getReference :: Offset -> Name -> Q Name
 getReference off refName = do mbN <- lookupValueName (nameBase refName)
@@ -717,11 +745,7 @@ unmatchedCase typ = do
 -- Factored out of 'sCase' so that 'transformNestedCases' can call it for
 -- inner @case@ expressions.
 processCaseExp :: [Offset] -> Exp -> [Match] -> Q Exp
-processCaseExp offsets scrut0 matches0 = do
-    -- Transform any nested case expressions in the RHS/guards of each match.
-    -- This ensures inner cases become symbolic before the outer case processes them.
-    matches <- transformMatches matches0
-    scrut   <- transformNestedCases scrut0
+processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scrut0 matches0 $ \scrut matches -> do
     mbTypeInfo <- inferType "sCase" matches
     case mbTypeInfo of
       Nothing -> do
@@ -990,16 +1014,6 @@ transformNestedCasesProof = everywhereM (mkM go)
         go (CaseE s ms) = processProofCaseExp s ms
         go e            = pure e
 
--- | Transform the matches of an outer sCase expression, resolving any nested
--- @case@ expressions in the RHS and guards before the outer case processes them.
-transformMatches :: [Match] -> Q [Match]
-transformMatches = transformMatchesWith transformNestedCases
-
--- | Transform the matches of an outer pCase expression, resolving any nested
--- @case@ expressions in the RHS and guards as proof case-splits.
-transformMatchesProof :: [Match] -> Q [Match]
-transformMatchesProof = transformMatchesWith transformNestedCasesProof
-
 -- | Generic match transformer parameterized by the nested-case handler.
 transformMatchesWith :: (Exp -> Q Exp) -> [Match] -> Q [Match]
 transformMatchesWith xform = mapM transformMatch
@@ -1036,10 +1050,7 @@ transformMatchesWith xform = mapM transformMatch
 -- 'processCaseExp', used by 'transformNestedCasesProof' to handle inner @case@
 -- expressions inside @[pCase| ... |]@.
 processProofCaseExp :: Exp -> [Match] -> Q Exp
-processProofCaseExp scrut0 matches0 = do
-    -- Recursively transform any nested case expressions as proof case-splits.
-    matches <- transformMatchesProof matches0
-    scrut   <- transformNestedCasesProof scrut0
+processProofCaseExp scrut0 matches0 = withScrutinee transformNestedCasesProof scrut0 matches0 $ \scrut matches -> do
     mbTypeInfo <- inferType "pCase" matches
     let offsets = repeat Unknown
     case mbTypeInfo of
@@ -1092,12 +1103,7 @@ pCase = QuasiQuoter
       let fullCase = "case " <> src
           offsets  = findOffsets src
       case metaParse fullCase of
-        Right (CaseE scrut0 matches0) -> do
-          -- Transform any nested case expressions in the RHS/guards of each match.
-          -- Inner case expressions become proof case-splits (cases [...]),
-          -- just like inner cases in sCase become symbolic ite-chains.
-          matches <- transformMatchesProof matches0
-          scrut   <- transformNestedCasesProof scrut0
+        Right (CaseE scrut0 matches0) -> withScrutinee transformNestedCasesProof scrut0 matches0 $ \scrut matches -> do
           mbTypeInfo <- inferType "pCase" matches
           case mbTypeInfo of
             Nothing -> do

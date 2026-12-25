@@ -1,0 +1,10 @@
+Lemma: rebuild
+  Step: 1 (2 way case split)
+    Step: 1.1                   Q.E.D.
+    Step: 1.2 (2 way case split)
+      Step: 1.2.1               Q.E.D.
+      Step: 1.2.2               Q.E.D.
+      Step: 1.2.Completeness    Q.E.D.
+    Step: 1.Completeness        Q.E.D.
+  Result:                       Q.E.D.
+[Proven] rebuild :: Ɐxs ∷ [Integer] → Bool
