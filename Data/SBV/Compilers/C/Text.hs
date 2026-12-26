@@ -175,6 +175,8 @@ textConst _ = Nothing
 -- by the list runtime.
 textExpr :: CgConfig -> Op -> [SV] -> Kind -> [Doc] -> Maybe CLowering
 textExpr cfg op svs resultKind args
+  -- A list operation can take or return a string, e.g. indexing [String].
+  | SeqOp{} <- op, not (isTextOp op) = Nothing
   | not touchesText = Nothing
   | True            = case (op, args) of
       (ADTOp{}                   , _        ) -> Nothing

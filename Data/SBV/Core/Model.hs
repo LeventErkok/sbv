@@ -1063,9 +1063,14 @@ class (Mergeable a, EqSymbolic a) => OrdSymbolic a where
   (.>)  :: a -> a -> SBool
   -- | Symbolic greater than or equal to.
   (.>=) :: a -> a -> SBool
-  -- | Symbolic minimum.
+  -- | Symbolic minimum. For Haskell lists, if the comparison is symbolic,
+  -- both lists must have the same length. For example, choosing between
+  -- @[x]@ and @[y, 0]@ would require the length of the result to depend on
+  -- the solver's choice. A Haskell list has a fixed spine, even when its
+  -- elements are symbolic. See also 'smax'.
   smin  :: a -> a -> a
-  -- | Symbolic maximum.
+  -- | Symbolic maximum. The same length restriction as for 'smin' applies
+  -- to Haskell lists when the comparison is symbolic.
   smax  :: a -> a -> a
   -- | Is the value within the allowed /inclusive/ range?
   inRange    :: a -> (a, a) -> SBool

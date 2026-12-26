@@ -30,6 +30,16 @@ tests :: TestTree
 tests = testGroup "Basics.ArbFloats"
   [ testCase "integral conversion rounding" integralConversionRounding
   , testCase "integral conversion format widths" integralConversionWidths
+  , testCase "sized IEEE conversion rounding" $ do
+      assertEqual "round up" (Just 2050) (unliteral (toSFloatingPoint sRTP (2049 :: SWord 12) :: SFPHalf))
+      assertEqual "round down" (Just (-2050)) (unliteral (toSFloatingPoint sRTN (-2049 :: SInt 13) :: SFPHalf))
+  , testCase "sized IEEE conversion round trips" $
+      assertIsThm $ \(w :: SWord 7) (i :: SInt 9) ->
+        let check x = sAnd [ fromSFloat sRNE (toSFloat sRNE x) .== x
+                           , fromSDouble sRNE (toSDouble sRNE x) .== x
+                           , fromSFloatingPoint sRNE (toSFloatingPoint sRNE x :: SFPHalf) .== x
+                           ]
+        in check w .&& check i
   , testCase "symbolic integral conversion rounding" symbolicIntegralConversionRounding
   , testCase "sFromIntegral to sized floats" $ do
       assertIsThm $ \(x :: SWord 4) -> x .== 15 .=> (sFromIntegral x :: SFPHalf) .== 15

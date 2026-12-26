@@ -16,7 +16,7 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions, trailingComment) where
+module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions, smtAssert, trailingComment) where
 
 import Control.Monad (mapAndUnzipM)
 import Data.Char  (isPrint)
@@ -323,8 +323,8 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
 
         finalAssert
           | noConstraints = []
-          | True          =    map (\(attr, v) -> "(assert "      <> addAnnotations attr (mkLiteral v) <> ")") hardAsserts
-                            <> map (\(attr, v) -> "(assert-soft " <> addAnnotations attr (mkLiteral v) <> ")") softAsserts
+          | True          =    map (\(attr, v) -> smtAssert cfg False attr (mkLiteral v)) hardAsserts
+                            <> map (\(attr, v) -> smtAssert cfg True  attr (mkLiteral v)) softAsserts
           where mkLiteral (Left  v) =            cvtSV v
                 mkLiteral (Right v) = "(not " <> cvtSV v <> ")"
 
@@ -510,6 +510,14 @@ declRationals = [ "(define-fun sbv.rat.isRational ((x Real)) Bool"
                 , ")"
                 ]
 
+-- | Emit assertions the same way during setup and in a query.
+smtAssert :: SMTConfig -> Bool -> [(String, String)] -> Text -> Text
+smtAssert cfg isSoft attrs expr
+  | isSoft, not (supportsOptimization (capabilities (solver cfg)))
+  = error $ "Data.SBV: " ++ show (name (solver cfg)) ++ " does not support soft constraints."
+  | True
+  = (if isSoft then "(assert-soft " else "(assert ") <> addAnnotations attrs expr <> ")"
+
 -- | Convert in a query context.
 -- NB. We do not store everything in @newKs@ below, but only what we need
 -- to do as an extra in the incremental context. See `Data.SBV.Core.Symbolic.registerKind`
@@ -544,7 +552,7 @@ cvtInc curProgInfo inps newKs (allConsts, consts) tbls uis defs (SBVPgm asgnsSeq
             -- table setups
             <> concat tableAssigns
             -- extra constraints
-            <> map (\(isSoft, attr, v) -> "(assert" <> (if isSoft then "-soft " else " ") <> addAnnotations attr (cvtSV v) <> ")") (F.toList cstrs)
+            <> map (\(isSoft, attr, v) -> smtAssert cfg isSoft attr (cvtSV v)) (F.toList cstrs)
   where newKinds = Set.toList newKs
 
         -- Earlier constants can reappear in a polynomial in this batch.

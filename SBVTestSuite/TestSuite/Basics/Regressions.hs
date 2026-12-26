@@ -205,6 +205,15 @@ valueOf f = show <$> satWith z3 f
 tests :: TestTree
 tests = testGroup "Basics.Regressions"
    [ concreteTests
+   , testCase "smin and smax on Haskell lists" $ do
+       let x = uninterpret "x" :: SInteger
+           y = uninterpret "y" :: SInteger
+       forM_ [smin, smax] $ \pick -> do
+         expectSBVError ["Cannot merge instances of lists", "same length"] $
+           evaluate (pick [x] [y, 0])
+         assertEqual "equal lengths" 1 (length (pick [x] [y]))
+       assertEqual "known minimum" 1 (length (smin [0] [1, x]))
+       assertEqual "known maximum" 2 (length (smax [0] [1, y]))
      -- A backslash in a string is a character like any other, it does not start an escape sequence
    , run "regress_strBackslash"   $ show <$> proveWith z3 (\(s :: SString) -> s .== literal "\\u{41}" .=> s .== literal "A")
    , run "regress_regexBackslash" $ show <$> satWith   z3 (\(s :: SString) -> s `R.match` R.Literal "\\u{41}" .&& L.length s .== 1)

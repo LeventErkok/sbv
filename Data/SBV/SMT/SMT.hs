@@ -46,7 +46,7 @@ import qualified Control.Exception as C
 
 import Control.Concurrent (newEmptyMVar, takeMVar, putMVar, forkIO)
 import Control.DeepSeq    (NFData(..))
-import Control.Monad      (zipWithM, mplus)
+import Control.Monad      (zipWithM, mplus, unless)
 import Data.Char          (isAscii, isSpace)
 import Data.Maybe         (isJust, isNothing, mapMaybe)
 import Data.Int           (Int8, Int16, Int32, Int64)
@@ -56,7 +56,7 @@ import Data.Word          (Word8, Word16, Word32, Word64)
 import GHC.TypeLits
 import Data.Proxy
 
-import Data.IORef (readIORef, writeIORef)
+import Data.IORef (newIORef, readIORef, writeIORef)
 
 import System.Directory   (findExecutable)
 import System.Environment (getEnv, lookupEnv)
@@ -808,9 +808,19 @@ data SolverLine = SolverRegular   String -- ^ All is well
 runSolver :: SMTConfig -> State -> FilePath -> [String] -> T.Text -> (State -> IO a) -> IO a
 runSolver cfg ctx execPath opts pgm continuation
  = do scaler <- commTimeOutScaler
+      finished <- newIORef False
 
       let nm  = show (name (solver cfg))
           msg = debug cfg . map ("*** " <>)
+
+          -- On a query exception the handler below runs before queryTerminate.
+          -- Finish there, since even closing the solver's input can fail.
+          finish ec = do
+            done <- readIORef finished
+            unless done $ do
+              finalizeTranscript (transcript cfg) ec
+              writeIORef finished True
+              recordEndTime cfg ctx
 
           clean = preprocess (solver cfg)
 
@@ -1012,8 +1022,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                 <> [ "Std-out  : " <> T.pack (intercalate "\n           " (lines out)) | not (null out)]
                                 <> [ "Std-err  : " <> T.pack (intercalate "\n           " (lines err)) | not (null err)]
 
-                           finalizeTranscript (transcript cfg) ex
-                           recordEndTime cfg ctx
+                           finish ex
 
                            case (ex, maybeForwardedException) of
                              (_,           Just forwardedException) -> C.throwIO forwardedException
@@ -1182,12 +1191,12 @@ runSolver cfg ctx execPath opts pgm continuation
       let launchSolver = do startTranscript (transcript cfg) cfg
                             executeSolver
 
-      launchSolver `C.catch` (\(e :: C.SomeException) -> handleAsync e $ do terminateProcess pid
-                                                                            ec <- waitForProcess pid
-                                                                            recordException    (transcript cfg) (show e)
-                                                                            finalizeTranscript (transcript cfg) ec
-                                                                            recordEndTime cfg ctx
-                                                                            C.throwIO e)
+      launchSolver `C.catch` \(e :: C.SomeException) -> handleAsync e $ do
+        terminateProcess pid
+        ec <- waitForProcess pid
+        recordException (transcript cfg) (show e)
+        finish ec
+        C.throwIO e
 
 -- We should not be catching/processing asynchronous exceptions.
 -- See http://github.com/LeventErkok/sbv/issues/410

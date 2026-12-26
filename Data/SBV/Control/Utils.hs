@@ -93,9 +93,9 @@ import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqua
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), allSatTracksFunction, allSatFunctionNotes, OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
-import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions)
+import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions, smtAssert)
 import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
-import Data.SBV.SMT.Utils   ( showTimeoutValue, addAnnotations, alignPlain, debug
+import Data.SBV.SMT.Utils   ( showTimeoutValue, alignPlain, debug
                             , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
                             )
 
@@ -137,13 +137,13 @@ instance MonadIO m => SolverContext (QueryT m) where
 -- | Adding a constraint, possibly with attributes and possibly soft. Only used internally.
 -- Use 'constrain' and 'namedConstraint' from user programs.
 addQueryConstraint :: (MonadIO m, MonadQuery m) => Bool -> [(String, String)] -> SBool -> m ()
-addQueryConstraint isSoft atts b = do sv <- inNewContext (\st -> liftIO $ do mapM_ (registerLabel "Constraint" st) [nm | (":named", nm) <- atts]
-                                                                             sbvToSV st b)
-
-                                      unless (null atts && sv == trueSV) $
-                                             send True $ "(" <> T.pack asrt <> " " <> addAnnotations atts (showText sv) <> ")"
-   where asrt | isSoft = "assert-soft"
-              | True   = "assert"
+addQueryConstraint isSoft atts b = do
+  (cfg, sv) <- inNewContext $ \st -> do
+    mapM_ (registerLabel "Constraint" st) [nm | (":named", nm) <- atts]
+    v <- sbvToSV st b
+    pure (stCfg st, v)
+  unless (null atts && sv == trueSV) $
+    send True $ smtAssert cfg isSoft atts (showText sv)
 
 -- | Get the current configuration
 getConfig :: (MonadIO m, MonadQuery m) => m SMTConfig

@@ -134,6 +134,31 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "execute IEEE native floating-point remainders" nativeFloatingRemainders
   , testCase "strong scalar equality" strongScalarEquality
   , testCase "cons and transform strings" stringCons
+  , goldenString "cgStringListIndex" $ withSystemTempDirectory "sbv-string-index" $ \dir -> do
+      result <- compileProgramAndRunGenerated dir "stringListIndex" $ do
+        cgSetDriverValues [7, 1]
+        xs <- cgInput "xs" :: SBVCodeGen (SList String)
+        i  <- cgInput "i"  :: SBVCodeGen SInteger
+        cgOutput "first"     (xs SL.!! 0)
+        cgOutput "lastValue" (xs SL.!! 2)
+        cgOutput "singleton" (SL.singleton (xs SL.!! i))
+        cgReturn (xs SL.!! i)
+      -- Omit the driver's byte-by-byte initializer for the input strings.
+      pure $ "selected " ++ dropWhile (/= '=') result
+  , goldenString "cgDistinctADT" $ withSystemTempDirectory "sbv-distinct-adt" $ \dir ->
+      compileProgramAndRunGenerated dir "distinctADT" $ do
+        cgSetDriverValues [7, 7]
+        x <- cgInput "x" :: SBVCodeGen SWord8
+        y <- cgInput "y" :: SBVCodeGen SWord8
+        let a = sCGOne x
+            b = sCGOne y
+            c = sCGOne (x + 1)
+        cgOutput "different" (distinct [a, c, sCGPair x 0])
+        cgOutput "firstPair" (distinct [a, b, c])
+        cgOutput "outerPair" (distinct [a, c, b])
+        cgOutput "lastPair" (distinct [c, a, b])
+        cgOutput "trees" (distinct [sCGLeaf x, sCGLeaf (x + 1), sCGNode (sCGLeaf x) (sCGLeaf y)])
+        cgReturn (distinct [a, c, sCGPair x 0, b])
   , testCase "declare rounding modes in nested collections" collectionRoundingModes
   , testCase "relink library drivers after component changes" libraryDriverDependencies
   , testCase "compare lists and strings with nil by length" emptySequenceComparisons

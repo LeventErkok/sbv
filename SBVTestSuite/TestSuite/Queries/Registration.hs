@@ -128,6 +128,44 @@ tests = testGroup "Queries.Registration"
         Left e  -> "Expected a binding for" `isInfixOf` show (e :: SBVException) @? show e
         Right m -> assertFailure $ "Accepted a mismatched name: " ++ show m
   , testGroup "large input model" [largeModel "z3" z3, largeModel "cvc5" cvc5, largeModel "cvc4" cvc4]
+  , testGroup "soft constraints"
+      [ testCase "cvc5 before query" $ expectSBVError ["CVC5", "does not support soft constraints"] $
+          runSMTWith cvc5 $ do x <- sBool "x"
+                               softConstrain x
+                               query checkSat
+      , testCase "cvc5 in query" $ expectSBVError ["CVC5", "does not support soft constraints"] $
+          runSMTWith cvc5 $ do x <- sBool "x"
+                               query $ softConstrain x >> checkSat
+      , testCase "z3 honors both phases" $ do
+          result <- runSMT $ do
+            x <- sBool "x"
+            y <- sBool "y"
+            softConstrain x
+            query $ do softConstrain y
+                       ensureSat
+                       (,) <$> getValue x <*> getValue y
+          result == (True, True) @? show result
+      ]
+  , goldenString "queryTranscriptEnd" $ withSystemTempDirectory "sbv-transcript" $ \dir -> do
+      let traceEnd scenario action = do
+            let path = dir </> scenario
+            _ <- action z3{transcript = Just path}
+            entries <- lines <$> readFile path
+            pure $ scenario : [event | line <- entries, (prefix, event) <- events, prefix `isPrefixOf` line]
+          events = [(";;; SBV: Caught an exception", "exception"), (";;; SBV: Finished at", "finished"), (";;; Exit code:", "exit code")]
+      normal <- traceEnd "normal" $ \cfg -> runSMTWith cfg $ query ensureSat
+      setup <- traceEnd "setup exception" $ \cfg -> expectSBVError ["deliberate setup failure"] $
+                 runSMTWith cfg{solver = (solver cfg){preprocess = const (error "deliberate setup failure")}} $ query ensureSat
+      failed <- traceEnd "query exception" $ \cfg -> expectSBVError ["deliberate failure"] $
+                  runSMTWith cfg $ query $ ensureSat >> io (C.throwIO (C.ErrorCall "deliberate failure"))
+      exited <- traceEnd "solver exit" $ \cfg -> do
+        -- Depending on when Z3 exits we can see EOF or a broken pipe.
+        result <- C.try @C.SomeException $ runSMTWith cfg $ query $ sendStringToSolver "(exit)" >> checkSat
+        case result of
+          Left e | Just (_ :: C.SomeAsyncException) <- C.fromException e -> C.throwIO e
+                 | True -> pure ()
+          Right r -> assertFailure $ "Unexpected result after solver exit: " ++ show r
+      pure $ unlines (normal ++ setup ++ failed ++ exited)
   , goldenString "queryModelRequests" $ withSystemTempDirectory "sbv-model" $ \dir -> do
       let logFile = dir </> "solver.smt2"
       runSMTWith z3{transcript = Just logFile} $ do

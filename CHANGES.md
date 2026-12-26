@@ -114,6 +114,9 @@
 
   * Queries now reject symbolic variables from a different solver run.
 
+  * `softConstrain` reports unsupported solvers directly. Solver transcripts now
+    have a single footer when a query throws an exception.
+
   * Fixed nested timeouts and lost definitions, tables and restrictions across `pop` and
     `resetAssertions`. The latter also preserves objectives.
 
@@ -140,6 +143,8 @@
   * Fixed `.===` and `./==` on Booleans and native bit-vectors in generated C,
     along with `(.:)`, `map` and `filter` on strings.
 
+  * Generated C supports indexing an `SList String` and `distinct` on ADTs.
+
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
     Reading a field of the wrong constructor reports both constructors and the
     source location, then exits.
@@ -150,6 +155,8 @@
 
   * Fixed `sFromIntegral` to `SFloatingPoint` and heap exhaustion in `sSetBitTo`
     with out-of-bounds indices.
+
+  * Added `IEEEFloatConvertible` instances for `WordN n` and `IntN n`.
 
   * Fixed dynamic `svFPMin` and `svFPMax` on opposite signed zeros, and `negate`
     and `abs` on algebraic roots.

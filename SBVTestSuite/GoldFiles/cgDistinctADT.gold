@@ -1,0 +1,6 @@
+distinctADT(7, 7, &different, &firstPair, &outerPair, &lastPair, &trees) = 0
+  different = 1
+  firstPair = 0
+  outerPair = 0
+  lastPair = 0
+  trees = 1

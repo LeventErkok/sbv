@@ -39,7 +39,7 @@ module Data.SBV.Compilers.C.ADT
   ) where
 
 import qualified Data.Graph as DG
-import Data.List                       (find, nub)
+import Data.List                       (find, nub, tails)
 import qualified Data.Set as Set
 import qualified Data.Text as T
 
@@ -680,9 +680,11 @@ adtExpr cfg adts op svs resultSV args
       (Equal strong, [left, right], [renderedLeft, renderedRight])
         | kindOf left == kindOf right
         -> lower $ adtEqual cfg adts strong (kindOf left) renderedLeft renderedRight
-      (NotEqual, [left, right], [renderedLeft, renderedRight])
-        | kindOf left == kindOf right
-        -> lower $ text "!" P.<> parens (adtEqual cfg adts False (kindOf left) renderedLeft renderedRight)
+      (NotEqual, arg : rest, rendered)
+        | all ((== kindOf arg) . kindOf) rest
+        -> lower $ andExpressions
+             [text "!" P.<> parens (adtEqual cfg adts False (kindOf arg) a b)
+             | (a:bs) <- tails rendered, b <- bs]
       (comparison, [left, right], [renderedLeft, renderedRight])
         | adtIsEnumeration adts (kindOf left)
         , kindOf left == kindOf right

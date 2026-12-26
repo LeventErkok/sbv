@@ -276,6 +276,8 @@ instance IEEEFloatConvertible Word8
 instance IEEEFloatConvertible Word16
 instance IEEEFloatConvertible Word32
 instance IEEEFloatConvertible Word64
+instance (KnownNat n, BVIsNonZero n) => IEEEFloatConvertible (IntN n)
+instance (KnownNat n, BVIsNonZero n) => IEEEFloatConvertible (WordN n)
 instance IEEEFloatConvertible Integer
 
 -- For float and double, skip the conversion if the same and do the constant folding, unlike all others.
