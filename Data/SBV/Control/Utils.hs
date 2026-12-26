@@ -985,20 +985,19 @@ getFunction f = do ((nm, args), isCurried) <- smtFunName f
 
                    si <- contextState >>= getSInfo
 
-                   parse r bad $ \case EApp [EApp [ECon o, e]] | unBar o == unBar nm -> do
-                                          mbAssocs <- sexprToFun f nm (formatFunctionResponse e r nm isCurried args, e)
-                                          case mbAssocs of
-                                            Right assocs -> pure $ Right assocs
-                                            Left  raw    -> do
-                                               let rawRes = Left (raw, (isCurried, args, e))
-                                               mbPVS <- pointWiseExtract nm (smtFunType f)
-                                               case mbPVS of
-                                                 Just ps -> do rs <- convert si ps
-                                                               case rs of
-                                                                  Just x  -> pure $ Right x
-                                                                  Nothing -> pure rawRes
-                                                 Nothing -> pure rawRes
-                                       _ -> bad r Nothing
+                   e <- parseBinding nm r bad
+                   mbAssocs <- sexprToFun f nm (formatFunctionResponse e r nm isCurried args, e)
+                   case mbAssocs of
+                     Right assocs -> pure $ Right assocs
+                     Left  raw    -> do
+                        let rawRes = Left (raw, (isCurried, args, e))
+                        mbPVS <- pointWiseExtract nm (smtFunType f)
+                        case mbPVS of
+                          Just ps -> do rs <- convert si ps
+                                        case rs of
+                                           Just x  -> pure $ Right x
+                                           Nothing -> pure rawRes
+                          Nothing -> pure rawRes
     where convert si (vs, d) = do ps <- mapM (sexprPoint si) vs
                                   pure $ (,) <$> sequenceA ps <*> sexprToVal si d
 
@@ -1260,10 +1259,12 @@ recoverKindedValue si k e =
              else bad ["Mismatching field count: " ++ show (fs, ks)]
            | True
            = bad ["Cannot find constructor in the kind: " ++ show (cstr, adtK)]
-          where (cstr, fs) = case removeAS expr of
-                               ECon c             -> (c, [])
-                               EApp (ECon c : cs) -> (c, cs)
-                               _                  -> bad ["Unexpected expression value; does not start with a constructor."]
+          where cstr | isRoundingMode adtK = roundingModeName raw
+                     | True                = raw
+                (raw, fs) = case removeAS expr of
+                              ECon c             -> (c, [])
+                              EApp (ECon c : cs) -> (c, cs)
+                              _                  -> bad ["Unexpected expression value; does not start with a constructor."]
 
                 -- Drop the "as" annotation off the constructor, if we have one. Note that we
                 -- only strip in the head position: The fields are recovered by a recursive
@@ -1374,9 +1375,7 @@ extractValue mbi nm k = do
                            Just cv -> pure cv
                            Nothing -> bad r Nothing
 
-       -- A solver can omit optional quotes, e.g., cvc5 returns thing.name for |thing.name|.
-       parse r bad $ \case EApp [EApp [ECon v, val]] | unBar v == unBar nm -> recover val
-                           _                                               -> bad r Nothing
+       parseBinding nm r bad >>= recover
 
 -- | Generalization of 'Data.SBV.Control.getUICVal'
 getUICVal :: forall m. (MonadIO m, MonadQuery m) => Maybe Int -> (String, (Bool, Maybe [String], SBVType)) -> m CV
@@ -1421,16 +1420,15 @@ getUIFunCVAssoc mbi (nm, (isCurried, mbArgs, typ)) = do
                             Nothing     -> pure $ Left $ fallBack e
                             Just sExprs -> pure $ maybe (Left $ fallBack e) Right (convert sExprs)
 
-  parse r bad $ \case
-    EApp [EApp [ECon o, e]] | unBar o == unBar nm -> case parseSExprFunction e of
-      Just (Right assocs)
-        | Just res <- convert assocs -> pure (Right res)
-        | True                       -> tryPointWise e
-      Just (Left nm')
-        | unBar nm == unBar nm'       -> pure (Right ([], defaultKindedValue rt))
-        | True                       -> bad r Nothing
-      Nothing                        -> tryPointWise e
-    _ -> bad r Nothing
+  e <- parseBinding nm r bad
+  case parseSExprFunction e of
+    Just (Right assocs)
+      | Just res <- convert assocs -> pure (Right res)
+      | True                       -> tryPointWise e
+    Just (Left nm')
+      | unBar nm == unBar nm'       -> pure (Right ([], defaultKindedValue rt))
+      | True                       -> bad r Nothing
+    Nothing                        -> tryPointWise e
 
 -- | Generalization of 'Data.SBV.Control.checkSat'
 checkSat :: (MonadIO m, MonadQuery m) => m CheckSatResult
@@ -2062,9 +2060,6 @@ getUnsatAssumptions originals proxyMap = do
                                   , "and that there is a model by first issuing a 'checkSat' call."
                                   ]
 
-            fromECon (ECon s) = Just s
-            fromECon _        = Nothing
-
         r <- ask cmd
 
         -- If unsat-cores are enabled, z3 might end-up printing an assumption that wasn't
@@ -2083,9 +2078,9 @@ getUnsatAssumptions originals proxyMap = do
                                                            ]
                                                 walk as sofar
 
-        parse r bad $ \case
-           EApp es | Just xs <- mapM fromECon es -> walk xs []
-           _                                     -> bad r Nothing
+        case parseSymbolList r of
+          Just xs -> walk xs []
+          Nothing -> bad r Nothing
 
 -- | Timeout a query action, typically a command call to the underlying SMT solver.
 -- The duration is in microseconds (@1\/10^6@ seconds). If the duration
@@ -2114,6 +2109,10 @@ timeout n q = do QueryState{queryTimeOutValue = prev} <- getQueryState
                  -- Restore what was in effect before: We might be running inside another call to timeout.
                  modifyQueryState (\qs -> qs {queryTimeOutValue = prev})
                  pure r
+
+-- | Read the value of a single named term, checking the echoed name.
+parseBinding :: Monad m => String -> String -> (String -> Maybe [String] -> m SExpr) -> m SExpr
+parseBinding nm r bad = either (\err -> bad r (Just [err])) pure (parseSExprBinding nm r)
 
 -- | Bail out if a parse goes bad
 parse :: String -> (String -> Maybe [String] -> a) -> (SExpr -> a) -> a

@@ -1039,12 +1039,12 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
 
                    pairs <- mapM collect cases
 
-                   -- Even a sole constructor can have refutable fields. Only drop
-                   -- the last test if the patterns cover every possible input.
+                   -- Nested patterns introduce guards. If the unguarded cases
+                   -- alone do not suffice, check the original pattern matrix.
                    let unguarded = [nm | CMatch _ nm _ Nothing _ _ <- cases]
-                   allCovered <- if length cstrs == 1 && all isGuarded cases
-                                 then coversFields matches0
-                                 else pure $ all (\(c, _) -> any (sameBase c) unguarded) cstrs
+                   allCovered <- if all (\(c, _) -> any (sameBase c) unguarded) cstrs
+                                 then pure True
+                                 else coversFields matches0
 
                    let optimize ps | allCovered, not (null ps)
                                    = init ps ++ [(VarE 'sTrue, snd (last ps))]

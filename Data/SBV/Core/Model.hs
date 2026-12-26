@@ -123,7 +123,7 @@ import qualified Data.Map.Strict as Map
 import qualified Data.Text as T
 
 import Data.SBV.Core.Concrete (checkedChar, checkedString, canonicalSetElements)
-import Data.SBV.SMT.SMTLibNames (sbvName)
+import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Sized
 import Data.SBV.Core.SizedFloats
@@ -4525,9 +4525,10 @@ sbvFunctionWithMeasure nm (mf, helpers) = smtFunctionDef UIInternal (sbvName nm)
 sbvProductiveFunction :: (SMTDefinable a, Typeable a, Lambda Symbolic a) => String -> a -> a
 sbvProductiveFunction nm = smtFunctionDef UIInternal (sbvName nm) Productive
 
--- | Keep the original free value in proofs and identify the failure path in C.
+-- | Keep unmatched results free in SMT, but out of models and allSat blocking
+-- clauses. In C, identify the failure path by the location of the quotation.
 sCaseFallback :: SMTDefinable a => FilePath -> Int -> String -> a
-sCaseFallback file line nm = sbvDefineValue (UISCase (sbvName nm) file line) Nothing $ UIFree True
+sCaseFallback file line nm = sbvDefineValue (UISCase (sbvHiddenName nm) file line) Nothing $ UIFree True
 
 -- | Kind of uninterpretation
 data UIKind a = UIFree  Bool                            -- ^ completely uninterpreted. If Bool is true, then this is curried.

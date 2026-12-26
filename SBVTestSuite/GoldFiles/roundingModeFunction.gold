@@ -1,0 +1,3 @@
+Satisfiable. Model:
+  f :: RoundingMode -> Word8
+  f x = ite (RoundTowardZero == x) 2 (ite (RoundNearestTiesToEven == x) 1 0)

@@ -72,7 +72,7 @@ import Control.Monad.State.Lazy    (MonadState)
 import Control.Monad.Trans         (MonadIO(liftIO), MonadTrans(lift))
 import Control.Monad.Trans.Maybe   (MaybeT)
 import Control.Monad.Writer.Strict (MonadWriter)
-import Data.IORef                  (IORef, newIORef, readIORef)
+import Data.IORef                  (IORef, newIORef, readIORef, writeIORef)
 import Data.List                   (intercalate)
 import Data.Maybe                  (fromMaybe, isJust)
 import Data.String                 (IsString(fromString))
@@ -1990,42 +1990,30 @@ svMkSymVarGen isTracker varContext k mbNm st = do
           (Just EX, LambdaGen{})         -> disallow "Existentially quantified variables"
           (_,       LambdaGen{})         -> mkS ALL
 
-          -- Model validation:
-          (_      , Concrete (Just (_isSat, env))) -> do
-                        let bad why conc = error $ unlines [ ""
-                                                           , "*** Data.SBV: " ++ why
-                                                           , "***"
-                                                           , "***   To turn validation off, use `cfg{validateModel = False}`"
-                                                           , "***"
-                                                           , "*** " ++ conc
-                                                           ]
-
-                            report = "Please report this as a bug in SBV!"
-
-                        (NamedSymVar sv internalName) <- newSV st k
-
-                        let nm = maybe internalName T.pack mbNm
-                            nsv = NamedSymVar sv nm
-
-                            -- Ignore the context equivalence check here. When validating, we are in a different
-                            -- context; so they won't match
-                            same (NamedSymVar (SV _ (NodeId (_, ll1, li1))) _)
-                                 (NamedSymVar (SV _ (NodeId (_, ll2, li2))) _) = (ll1, li1) == (ll2, li2)
-
-                            cv = case [v | (nsv', v) <- env, nsv `same` nsv'] of
-                                   []    -> if isTracker
-                                            then  -- The sole purpose of a tracker variable is to send the optimization
-                                                  -- directive to the solver, so we can name "expressions" that are minimized
-                                                  -- or maximized. There will be no constraints on these when we are doing
-                                                  -- the validation; in fact they will not even be used anywhere during a
-                                                  -- validation run. So, simply push a zero value that inhabits all metrics.
-                                                  mkConstCV k (0::Integer)
-                                            else bad ("Cannot locate variable: " ++ show (nsv, k)) report
-                                   [c]  -> c
-                                   r    -> bad (   "Found multiple matching values for variable: " ++ show nsv
-                                                ++ "\n*** " ++ show r) report
-
-                        mkC cv
+          -- During validation the same inputs are declared in the same order,
+          -- but constant folding changes node numbers (and anonymous names).
+          -- Consume one binding per input. Internal witnesses, e.g. the bits
+          -- of a float, can disappear entirely during concrete replay.
+          (_      , Concrete (Just (isSat, env))) -> do
+                -- Keep input slots in the numbering used by diagnostics.
+                _ <- incrementInternalCounter st
+                let internal (NamedSymVar _ nm, _) = T.pack sbvHiddenPrefix `T.isPrefixOf` nm
+                                                  && Just nm /= fmap T.pack mbNm
+                    bad why = error $ unlines [ ""
+                                              , "*** Data.SBV: Cannot validate the model. " ++ varInfo
+                                              , "*** " ++ why
+                                              , "*** To turn validation off, use `cfg{validateModel = False}`"
+                                              ]
+                -- Objective trackers follow the user inputs in the model. Their
+                -- values are irrelevant when validating just the constraints.
+                if isTracker
+                   then mkC $ mkConstCV k (0 :: Integer)
+                   else case dropWhile internal env of
+                          [] -> bad "No input binding remains."
+                          (nsv, cv) : rest
+                            | kindOf cv /= k -> bad $ "Expected " ++ show k ++ ", got " ++ show (nsv, kindOf cv)
+                            | True           -> do writeIORef (runMode st) $ Concrete (Just (isSat, rest))
+                                                   mkC cv
 
 -- | Introduce a new user name. We simply append a suffix if we have seen this variable before.
 introduceUserName :: State -> (Bool, Bool) -> Text -> Kind -> Quantifier -> SV -> IO SVal

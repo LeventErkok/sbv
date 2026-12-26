@@ -1,0 +1,16 @@
+Satisfiable. Model:
+  pair  =   (-5,200) :: (Int8, Word8)
+  list  =      [1,2] :: [Word8]
+  char  =        'a' :: Char
+  set   =        {7} :: {Word8}
+  rat   =      1 % 2 :: Rational
+  array =    ([], 9) :: Array Word8 Word8
+  word  = 0b00001111 :: Word8
+Satisfiable. Model:
+  pair  = (-5,200) :: (Int8, Word8)
+  list  =    [1,2] :: [Word8]
+  char  =      'a' :: Char
+  set   =      {7} :: {Word8}
+  rat   =    1 % 2 :: Rational
+  array =  ([], 9) :: Array Word8 Word8
+  word  =     0x0f :: Word8

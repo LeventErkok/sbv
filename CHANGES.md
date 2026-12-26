@@ -97,7 +97,11 @@
     character sets and rationals read after reals. Duplicate model names now get suffixes
     such as `_0` and `_1` so dictionary lookups retain every value.
 
-  * Fixed model lookup when cvc5 omits optional quotes. `modelExists` recognizes
+  * Fixed model lookup when solvers omit optional quotes. Numeric-looking names now
+    work in models, unsat cores and assignments. Fixed decoding of ADT constructors
+    named like rounding modes. Binary and hex output handle composite values.
+
+  * `validateModel` handles constraints between input declarations. `modelExists` recognizes
     `DeltaSat`, and query diagnostics explain why `Unsat` has no model.
 
   * `getOptimizeResult` supports all optimization styles in queries. Pareto searches
@@ -124,7 +128,8 @@
 
   * Fixed variable capture in `sCase` and `pCase` when patterns reuse an outer name.
     Fixed `sCase` treating the last pattern on a tuple or single-constructor ADT as
-    a catch-all.
+    a catch-all. Internal fallback values no longer appear in models or multiply
+    `allSat` solutions.
 
   * Fixed `complement` on `SWord 1` in both C backends.
 

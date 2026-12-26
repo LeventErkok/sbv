@@ -13,10 +13,10 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.Utils.SExpr ( SExpr(..), parseSExpr
+module Data.SBV.Utils.SExpr ( SExpr(..), parseSExpr, parseSExprBinding, parseSymbolList, parseAssignments
                             , startSExpr, scanCommandLine, scanReplyLine, completeSExpr, inQuotedToken, flattenSExpr
                             , parseSExprFunction, makeHaskellFunction, formatFunctionResponse
-                            , unQuote, simplifyECon
+                            , unQuote, simplifyECon, roundingModeName
                             , nameSupply
                             ) where
 
@@ -162,15 +162,57 @@ tokenizeWith retain inp = go inp []
                  | not (isSpace c || c `elem` "():" || nextMode Normal c /= Normal) = walk (n+1) cs
                walk n rest = (take n src, rest)
 
+-- | Unsat cores and assumption lists contain names, never values. Keep
+-- the original tokens so that e.g. -01 and -1 remain distinct.
+parseSymbolList :: String -> Maybe [String]
+parseSymbolList input = case tokenize input of
+  "(" : rest -> names rest
+  _          -> Nothing
+  where names [")"]                  = Just []
+        names (n:ns) | isSymbol n    = (unBar n :) <$> names ns
+        names _                      = Nothing
+
+        isSymbol ('"':_) = False
+        isSymbol n       = n /= "(" && n /= ")"
+
+-- | Only the second item in each get-assignment pair is a value.
+parseAssignments :: String -> Maybe [(String, Bool)]
+parseAssignments input = case tokenize input of
+  "(" : rest -> pairs rest
+  _          -> Nothing
+  where pairs [")"] = Just []
+        pairs ("(" : n : v : ")" : rest)
+          | n /= "(", n /= ")", Just b <- lookup v bools
+          = ((unBar (unQuote n), b) :) <$> pairs rest
+        pairs _ = Nothing
+
+        bools = [("true", True), ("false", False), ("1", True), ("0", False)]
+
 -- | Parse a string into an SExpr, potentially failing with an error message
 parseSExpr :: String -> Either String SExpr
-parseSExpr inp = do (sexp, extras) <- parse inpToks
-                    if null extras
-                       then case sexp of
-                              EApp [ECon "error", ECon er] -> Left $ "Solver returned an error: " ++ er
-                              _                            -> pure sexp
+parseSExpr = parseReply Nothing
 
-                       else die "Extra tokens after valid input"
+-- | Parse a single get-value binding. Compare its name before interpreting
+-- any numeric tokens: a solver may print |-01| as -01, and bv123 is a
+-- perfectly good name here even though it denotes a number in (_ bv123 8).
+parseSExprBinding :: String -> String -> Either String SExpr
+parseSExprBinding nm = parseReply (Just nm)
+
+parseReply :: Maybe String -> String -> Either String SExpr
+parseReply expected inp = case expected of
+  Nothing -> do (sexp, extras) <- parse inpToks
+                if null extras
+                   then case sexp of
+                          EApp [ECon "error", ECon er] -> Left $ "Solver returned an error: " ++ er
+                          _                            -> pure sexp
+                   else die "Extra tokens after valid input"
+  Just nm
+    | "(" : "(" : actual : toks <- inpToks, unBar actual == unBar nm
+    -> do (values, rest) <- parseApp toks []
+          case (values, rest) of
+            ([v], [")"]) -> pure v
+            _            -> die "Expected a single value binding"
+    | True -> die $ "Expected a binding for " ++ nm
   where inpToks = tokenize inp
 
         die w = Left $  "SBV.Provers.SExpr: Failed to parse S-Expr: " ++ w
@@ -201,7 +243,7 @@ parseSExpr inp = do (sexp, extras) <- parse inpToks
         pTok ('b':'v':r) | not (null r) && all isDigit r = decimal id r
         pTok n@(c:_)         | isDigit c                 = if all intChar n then decimal id n     else getReal n
         pTok n@('-':r@(c:_)) | isDigit c                 = if all intChar r then decimal negate r else getReal n
-        pTok n                                           = pure $ ECon (constantMap n)
+        pTok n                                           = pure $ ECon n
 
         intChar c    = c == '-' || isDigit c
         binary       = numeral 2 (\c -> c == '0' || c == '1') id (Just 1)
@@ -370,21 +412,6 @@ getTripleDouble s e m = wordToDouble w64
         mantissa  = [m `testBit` i | i <- [51, 50 .. 0]]
         positions = [i | (i, b) <- zip [63, 62 .. 0] (sign ++ expt ++ mantissa), b]
         w64       = foldr (flip setBit) (0::Word64) positions
-
--- | Special constants of SMTLib2 and their internal translation. Mainly
--- rounding modes for now.
-constantMap :: String -> String
-constantMap "RNE"                    = show RoundNearestTiesToEven
-constantMap "roundNearestTiesToEven" = show RoundNearestTiesToEven
-constantMap "RNA"                    = show RoundNearestTiesToAway
-constantMap "roundNearestTiesToAway" = show RoundNearestTiesToAway
-constantMap "RTP"                    = show RoundTowardPositive
-constantMap "roundTowardPositive"    = show RoundTowardPositive
-constantMap "RTN"                    = show RoundTowardNegative
-constantMap "roundTowardNegative"    = show RoundTowardNegative
-constantMap "RTZ"                    = show RoundTowardZero
-constantMap "roundTowardZero"        = show RoundTowardZero
-constantMap n                        = n
 
 -- | Parse a function like value. These come in two flavors: Either in the form of
 -- a store-expression or a lambda-expression. So we handle both here.
@@ -711,6 +738,25 @@ formatFunctionResponse value response nm isCurried mbArgs
   = raw response
   where raw s = nm ++ " = fromSMTLib " ++ s
 
+-- | Only expand abbreviations when decoding a known RoundingMode.
+-- In a function body without type information, RNE could be a user
+-- constructor. The lowercase long names have no such ambiguity.
+roundingModeName :: String -> String
+roundingModeName "RNE" = show RoundNearestTiesToEven
+roundingModeName "RNA" = show RoundNearestTiesToAway
+roundingModeName "RTP" = show RoundTowardPositive
+roundingModeName "RTN" = show RoundTowardNegative
+roundingModeName "RTZ" = show RoundTowardZero
+roundingModeName n     = longRoundingModeName n
+
+longRoundingModeName :: String -> String
+longRoundingModeName "roundNearestTiesToEven" = show RoundNearestTiesToEven
+longRoundingModeName "roundNearestTiesToAway" = show RoundNearestTiesToAway
+longRoundingModeName "roundTowardPositive"    = show RoundTowardPositive
+longRoundingModeName "roundTowardNegative"    = show RoundTowardNegative
+longRoundingModeName "roundTowardZero"        = show RoundTowardZero
+longRoundingModeName n                        = n
+
 -- | z3 prints uninterpreted values like this: T!val!4 or T_val_4. Turn that into T_4
 simplifyECon :: String -> String
 simplifyECon "" = ""
@@ -724,7 +770,7 @@ hprint :: [(String, String)] -> SExpr -> String
 hprint env = go (0 :: Int)
   where go p e = case e of
                    ECon n | Just a <- n `lookup` env -> a
-                          | True                     -> simplifyECon n
+                          | True                     -> simplifyECon (longRoundingModeName n)
                    ENum (1, _, True) -> "True"
                    ENum (0, _, True) -> "False"
                    ENum (i, _, _)    -> cnst i

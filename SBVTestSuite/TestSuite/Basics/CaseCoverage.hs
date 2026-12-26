@@ -19,6 +19,7 @@
 module TestSuite.Basics.CaseCoverage (tests) where
 
 import Data.List (isInfixOf)
+import qualified Data.Map.Strict as Map
 import Data.SBV.Tuple (tuple)
 import Test.Tasty.HUnit (assertBool)
 import Utils.SBVTestFramework
@@ -34,6 +35,15 @@ tests = testGroup "Basics.CaseCoverage"
   , complete "list in a single-constructor ADT" packet
   , complete "Either and user constructors" choice
   , complete "wildcards cover the remaining pairs" mixed
+  , complete "nested Either inside Maybe" nested
+  , goldenVsStringShow "sCaseGuardedModel" $ sat guardedModel
+  , testGroup "hidden fallback" [fallback "z3" z3, fallback "cvc5" cvc5]
+  , testCase "unmatched values remain free" $ do
+      let f m = guardedMaybe m .== 42
+      assertIsSat $ f (literal (Just 2))
+      assertIsSat $ sNot (f (literal (Just 2)))
+      r <- satWith z3{validateModel = True} $ f (literal (Just 2))
+      assertBool (show r) $ modelExists r && Map.null (getModelDictionary r)
   , goldenVsStringShow "sCaseExhaustive" $ allSatWith z3{allSatMaxModelCount = Just 4} fixed
   , testCase "cvc5 reads the tuple model" $ do
       result <- satWith cvc5 fixed
@@ -43,7 +53,30 @@ tests = testGroup "Basics.CaseCoverage"
   , testCase "guarded constructor leaves a value unmatched" $
       assertIsSat $ guarded (tuple (literal (Just 2), 3)) .== 42
   ]
-  where complete :: SymVal a => String -> (SBV a -> SInteger) -> TestTree
+  where fallback nm cfg = testCase nm $ do
+          r <- allSatWith cfg{allSatMaxModelCount = Just 4} guardedModel
+          assertBool (show r) $ not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r)
+          case allSatResults r of
+            [m] -> do Map.keys (getModelDictionary m) == ["m"] @? show r
+                      getModelValue "m" m == Just (Just (1 :: Word8)) @? show r
+            _   -> assertFailure (show r)
+
+        guardedModel = do m <- free "m"
+                          pure $ m .== literal (Just 1) .&& guardedMaybe m .== 1
+
+        guardedMaybe :: SMaybe Word8 -> SWord8
+        guardedMaybe m = [sCase| m of
+                                Just y | y .< 2 -> y
+                                Just y | y .> 2 -> y
+                                Nothing         -> 0 |]
+
+        nested :: SMaybe (Either Integer Integer) -> SInteger
+        nested m = [sCase| m of
+                          Just (Left x)  -> x
+                          Just (Right y) -> y + 100
+                          Nothing        -> -1 |]
+
+        complete :: SymVal a => String -> (SBV a -> SInteger) -> TestTree
         complete desc f = testCase desc $ do
           smt <- generateSMTBenchmarkSat $ \p -> f p .== 5
           assertBool smt $ not ("unmatched_sCase" `isInfixOf` smt)

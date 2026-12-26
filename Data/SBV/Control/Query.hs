@@ -65,11 +65,6 @@ import Data.SBV.Utils.PrettyNum (showNegativeNumber)
 -- | An Assignment of a model binding
 data Assignment = Assign SVal CV
 
--- Is this a string? If so, return it, otherwise fail in the Maybe monad.
-fromECon :: SExpr -> Maybe String
-fromECon (ECon s) = Just s
-fromECon _        = Nothing
-
 -- Collect strings appearing, used in 'getOption' only
 stringsOf :: SExpr -> [String]
 stringsOf (ECon s)           = [s]
@@ -570,9 +565,7 @@ getUnsatCore = do
 
         r <- ask cmd
 
-        parse r bad $ \case
-           EApp es | Just xs <- mapM fromECon es -> pure $ map unBar xs
-           _                                     -> bad r Nothing
+        maybe (bad r Nothing) pure (parseSymbolList r)
 
 -- | Retrieve the unsat core if it was asked for in the configuration
 getUnsatCoreIfRequested :: (MonadIO m, MonadQuery m) => m (Maybe [String])
@@ -703,15 +696,8 @@ getAssignment = do
                                   , "and that there is a model by first issuing a 'checkSat' call."
                                   ]
 
-            -- we're expecting boolean assignment to labels, essentially
-            grab (EApp [ECon s, ENum (0, _, _)]) = Just (unQuote s, False)
-            grab (EApp [ECon s, ENum (1, _, _)]) = Just (unQuote s, True)
-            grab _                               = Nothing
-
         r <- ask cmd
-
-        parse r bad $ \case EApp ps | Just vs <- mapM grab ps -> pure vs
-                            _                                 -> bad r Nothing
+        maybe (bad r Nothing) pure (parseAssignments r)
 
 -- | Make an assignment. The type 'Assignment' is abstract, the result is typically passed
 -- to 'mkSMTResult':

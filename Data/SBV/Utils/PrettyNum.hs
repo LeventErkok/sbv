@@ -188,7 +188,6 @@ cvPretty :: Bool              -- ^ isHex (True) or isBin (False)
          -> (Double -> Text)  -- ^ Double formatter
          -> CV -> Text
 cvPretty isHex shType shPre shKind fmtF fmtD cv
-  | isADT           cv                         = T.pack (showCV shKind cv)
   | isBoolean       cv                         = (if isHex then hexS else binS) (cvToBool cv) <> knd
   | isFloat         cv, CFloat   f <- cvVal cv = fmtF f <> knd
   | isDouble        cv, CDouble  d <- cvVal cv = fmtD d <> knd
@@ -197,7 +196,7 @@ cvPretty isHex shType shPre shKind fmtF fmtD cv
   | isString        cv, CString  s <- cvVal cv = showText s <> knd
   | not (isBounded cv), CInteger i <- cvVal cv = intI i
   | CInteger i <- cvVal cv                     = intB (hasSign cv, intSizeOf cv) i
-  | True                                       = error $ "PrettyNum: Received CV that can't be displayed: " ++ show cv
+  | True                                       = T.pack (showCV shKind cv)
   where knd  = if shKind then shBKind cv else ""
         base = if isHex then 16 else 2
         intI = (if isHex then shexI else sbinI) shType shPre

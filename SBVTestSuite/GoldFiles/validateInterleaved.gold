@@ -1,0 +1,3 @@
+Satisfiable. Model:
+  x = 1 :: Word8
+  y = 2 :: Int8

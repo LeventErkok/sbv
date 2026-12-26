@@ -33,7 +33,7 @@ import qualified System.Timeout as Timeout
 import Data.SBV.Control
 import Data.SBV.Internals ( QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
                           , sendRequestToSolver, sendStringToSolver, retrieveResponseFromSolver)
-import Utils.SBVTestFramework
+import Utils.SBVTestFramework hiding (sRNE, sRNA, sRTP, sRTN, sRTZ)
 
 -- | A rational field must be declared before the containing datatype.
 newtype RationalBox = RationalBox Rational deriving (Eq, Show)
@@ -41,7 +41,9 @@ newtype RationalBox = RationalBox Rational deriving (Eq, Show)
 -- | An empty datatype represents an uninterpreted solver sort.
 data RegistrationSort
 
-mkSymbolic [''RationalBox, ''RegistrationSort]
+data Direction = RNE | RNA | RTP | RTN | RTZ deriving (Eq, Show)
+
+mkSymbolic [''RationalBox, ''RegistrationSort, ''Direction]
 
 tests :: TestTree
 tests = testGroup "Queries.Registration"
@@ -96,6 +98,35 @@ tests = testGroup "Queries.Registration"
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
   , queryModelReads
+  , testGroup "modelSymbols" [modelSymbols "z3" z3, modelSymbols "cvc5" cvc5, modelSymbols "cvc4" cvc4]
+  , goldenVsStringShow "roundingModeFunction" $ satWith cvc5 $ do
+      setLogic Logic_ALL
+      let f = uninterpret "f" :: SRoundingMode -> SWord8
+      pure @Symbolic $ f sRoundNearestTiesToEven .== 1 .&& f sRoundTowardZero .== 2
+  , testCase "numeric assumption labels" $ do
+      -- Z3 includes the named assertion in get-unsat-assumptions.
+      (result, used) <- runSMT $ do
+        setOption $ ProduceUnsatCores True
+        setOption $ ProduceUnsatAssumptions True
+        x <- sInteger "x"
+        namedConstraint "-1" $ x .< 0
+        query $ checkSatAssumingWithUnsatisfiableSet [x .> 1]
+      result == Unsat && fmap length used == Just 1 @? show (result, used)
+  , testCase "rounding names in function bodies" $ do
+      let body = "(lambda ((x Direction)) (ite (= x RNE) roundTowardZero roundNearestTiesToEven))"
+      case parseSExpr body of
+        Left err -> assertFailure err
+        Right e  -> do
+          let rendered = formatFunctionResponse e body "f" True Nothing
+          rendered == "f x = ite (x == RNE) RoundTowardZero RoundNearestTiesToEven" @? rendered
+  , testCase "reject a different numeric name" $ do
+      let change cmd | T.pack "(get-value " `T.isPrefixOf` cmd = T.pack "(get-value (|-1|))"
+                     | True                                    = cmd
+          cfg = z3{solver = (solver z3){preprocess = change}}
+      result <- C.try $ satWith cfg $ sAnd [uninterpret n .== (42 :: SInteger) | n <- ["-01", "-1"]]
+      case result of
+        Left e  -> "Expected a binding for" `isInfixOf` show (e :: SBVException) @? show e
+        Right m -> assertFailure $ "Accepted a mismatched name: " ++ show m
   , testGroup "large input model" [largeModel "z3" z3, largeModel "cvc5" cvc5, largeModel "cvc4" cvc4]
   , goldenString "queryModelRequests" $ withSystemTempDirectory "sbv-model" $ \dir -> do
       let logFile = dir </> "solver.smt2"
@@ -143,6 +174,56 @@ tests = testGroup "Queries.Registration"
   , queryAbducts
   , tableTests
   , fallbackTests
+  ]
+
+modelSymbols :: String -> SMTConfig -> TestTree
+modelSymbols nm cfg = testGroup nm
+  [ testCase "rounding abbreviations as constructors" $ do
+      let ds = [RNE, RNA, RTP, RTN, RTZ]
+      result <- runSMTWith cfg $ do
+        -- CVC4 crashes on redeclaring its built-in floating-point constants in ALL.
+        when (nm == "cvc4") $ setLogic (CustomLogic "QF_DT")
+        xs <- mapM (const (free_ @Direction)) ds
+        forM_ (zip xs ds) $ \(x, d) -> constrain $ x .== literal d
+        query $ ensureSat >> mapM getValue xs
+      result == ds @? show result
+  , testCase "rounding modes" $ do
+      let modes = [minBound .. maxBound :: RoundingMode]
+      result <- runSMTWith cfg $ do
+        xs <- mapM (const (free_ @RoundingMode)) modes
+        forM_ (zip xs modes) $ \(x, mode) -> constrain $ x .== literal mode
+        query $ ensureSat >> mapM getValue xs
+      show result == show modes @? show result
+  , testCase "numeric constant names" $ do
+      let names = ["-1", "-01", "bv123"]
+      r <- satWith cfg $ sAnd [uninterpret n .== literal i | (n, i) <- zip names [41..43 :: Integer]]
+      map (`getModelValue` r) names == map Just [41..43 :: Integer] @? show r
+  , testCase "numeric unsat core labels" $ do
+      core <- runSMTWith cfg $ do
+        setOption $ ProduceUnsatCores True
+        x <- sInteger "x"
+        namedConstraint "-01"   $ x .>= 1
+        namedConstraint "-1"    $ x .<= 1
+        namedConstraint "bv123" $ x ./= 1
+        query $ checkSat >> getUnsatCore
+      sort core == ["-01", "-1", "bv123"] @? show core
+  , testCase "numeric assignment labels" $ do
+      let labels = ["-01", "-1", "bv123"]
+      assignments <- runSMTWith cfg $ do
+        setOption $ ProduceAssignments True
+        x <- sInteger "x"
+        forM_ (zip labels [1..]) $ \(labelName, i) -> namedConstraint labelName $ x .< literal i
+        query $ ensureSat >> getAssignment
+      all (\n -> lookup n assignments == Just True) labels @? show assignments
+  , testCase "numeric function name" $ do
+      let f = uninterpret "-1" :: SInteger -> SInteger
+      (result, model) <- runSMTWith cfg $ do
+        constrain $ f 3 .== 42
+        query $ ensureSat >> (,) <$> getFunction f <*> getModel
+      case result of
+        Right (rows, def) -> fromMaybe def (lookup 3 rows) == 42 @? show result
+        Left{}            -> assertFailure $ show result
+      map fst (modelUIFuns model) == ["-1"] @? show model
   ]
 
 initialCommands :: String -> SMTConfig -> TestTree

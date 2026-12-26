@@ -216,9 +216,52 @@ fractionArguments = testGroup "fractionArguments"
         table b = (b, I.SBVType [I.KReal, I.KRational, I.KRational], Right (rows, rat 0))
         model   = I.SMTModel [] Nothing [] [("f", table True), ("g", table False)] Nothing
 
+-- Concrete replay folds the constraints, so a later input need not have
+-- the same node number as it had in the symbolic run.
+interleavedInputs :: TestTree
+interleavedInputs = testGroup "validateInterleaved"
+  [ goldenVsStringShow "validateInterleaved" $ satWith cfg problem
+  , testCase "counterexample" $ do
+      r <- proveWith cfg (sNot <$> problem)
+      assertEqual (show r) (Just (1 :: Word8, 2 :: Int8)) (extractModel r)
+  , testCase "allSat" $ do
+      r <- allSatWith cfg{allSatMaxModelCount = Just 2} problem
+      assertEqual (show r) [Just (2 :: Int8)] (getModelValues "y" r)
+  , testCase "anonymous inputs and repeated names" $ do
+      r <- satWith cfg $ do
+        x <- sInteger "x"
+        constrain $ x .== 1
+        y <- sInteger_
+        constrain $ y .== x + 1
+        z <- sInteger "x"
+        pure $ z .== y + 1
+      assertEqual (show r) (Just (1 :: Integer, 2 :: Integer, 3 :: Integer)) (extractModel r)
+  , testCase "internal float bits before another input" $ do
+      r <- satWith cfg $ do
+        x <- sFloat "x"
+        constrain $ sFloatAsSWord32 x .== 0
+        y <- sWord32 "y"
+        pure $ y .== 42
+      assertEqual (show r) (Just (42 :: Word32)) (getModelValue "y" r)
+  , testCase "objective before another input" $ do
+      LexicographicResult r <- optimizeWith z3{optimizeValidateConstraints = True} Lexicographic $ do
+        x <- sWord8 "x"
+        minimize "cost" (x + 1)
+        y <- sWord8 "y"
+        constrain $ y .== 42
+      assertEqual (show (LexicographicResult r)) (Just (42 :: Word8)) (getModelValue "y" r)
+  ]
+  where cfg = z3{validateModel = True}
+        problem = do x <- sWord8 "x"
+                     constrain $ x .== 1
+                     y <- sInt8 "y"
+                     constrain $ y .== 2
+                     pure sTrue
+
 tests :: TestTree
 tests = testGroup "Basics.ModelValidate" $ [
              modelTypeTests
+           , interleavedInputs
            , duplicateModelNames
            , fractionArguments
            , goldenString "specialResultDisplay" $ do
@@ -232,6 +275,18 @@ tests = testGroup "Basics.ModelValidate" $ [
            , goldenString "modelAdtBases" $ do
                let example base = satWith z3{printBase = base} $ \(x :: SMaybe Int8) -> x .== literal (Just (-5))
                unlines . map show <$> mapM example [2, 10, 16]
+           , goldenString "modelCompositeBases" $ do
+               let example base = satWith z3{printBase = base} $ do
+                     pair <- free "pair" :: Symbolic (STuple Int8 Word8)
+                     l <- sList "list" :: Symbolic (SList Word8)
+                     c <- sChar "char"
+                     s <- free "set" :: Symbolic (SSet Word8)
+                     q <- free "rat" :: Symbolic SRational
+                     a <- sArray "array" :: Symbolic (SArray Word8 Word8)
+                     w <- sWord8 "word"
+                     pure $ sAnd [pair .== literal (-5, 200), l .== literal [1, 2], c .== literal 'a'
+                                 ,s .== S.singleton 7, q .== literal (1/2), a .== constArray 9, w .== 15]
+               unlines . map show <$> mapM example [2, 16]
            , goldenCapturedIO "validate_1" $ t  satWith    t1
            , goldenCapturedIO "validate_2" $ t  satWith    t2
            , goldenCapturedIO "validate_3" $ t  satWith    t3

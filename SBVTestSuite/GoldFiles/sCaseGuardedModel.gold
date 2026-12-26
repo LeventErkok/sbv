@@ -1,0 +1,2 @@
+Satisfiable. Model:
+  m = Just 1 :: Maybe Word8
