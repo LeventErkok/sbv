@@ -1,0 +1,42 @@
+(set-option :smtlib2_compliant true)
+(set-option :diagnostic-output-channel "stdout")
+(set-option :produce-models true)
+(set-option :pp.max_depth      4294967295)
+(set-option :pp.min_alias_size 4294967295)
+(set-option :model.inline_def  true      )
+(set-logic ALL) ; has unbounded values, using catch-all.
+; --- tuples ---
+; --- sums ---
+; --- literal constants ---
+; --- top level inputs ---
+(declare-fun s0 () (Seq Int))
+; --- constant tables ---
+; --- non-constant tables ---
+; --- uninterpreted constants ---
+; --- user defined functions ---
+; |nonDecreasing @(SBV [Integer] -> SBV Bool)| :: [SInteger] -> SBool [Recursive]
+(define-fun-rec |nonDecreasing @(SBV [Integer] -> SBV Bool)| ((l1_s0 (Seq Int))) Bool
+                          (let ((l1_s1 (as seq.empty (Seq Int))))
+                          (let ((l1_s4 1))
+                          (let ((l1_s10 0))
+                          (let ((l1_s2 (= l1_s0 l1_s1)))
+                          (let ((l1_s3 (not l1_s2)))
+                          (let ((l1_s5 (seq.len l1_s0)))
+                          (let ((l1_s6 (- l1_s5 l1_s4)))
+                          (let ((l1_s7 (seq.extract l1_s0 l1_s4 l1_s6)))
+                          (let ((l1_s8 (= l1_s1 l1_s7)))
+                          (let ((l1_s9 (and l1_s3 l1_s8)))
+                          (let ((l1_s11 (seq.nth l1_s0 l1_s10)))
+                          (let ((l1_s12 (seq.nth l1_s7 l1_s10)))
+                          (let ((l1_s13 (<= l1_s11 l1_s12)))
+                          (let ((l1_s14 (|nonDecreasing @(SBV [Integer] -> SBV Bool)| l1_s7)))
+                          (let ((l1_s15 (and l1_s13 l1_s14)))
+                          (let ((l1_s16 (or l1_s9 l1_s15)))
+                          (let ((l1_s17 (ite l1_s2 true l1_s16)))
+                          l1_s17))))))))))))))))))
+; --- assignments ---
+(define-fun s1 () Bool (|nonDecreasing @(SBV [Integer] -> SBV Bool)| s0))
+; --- delayedEqualities ---
+; --- formula ---
+(assert s1)
+(check-sat)

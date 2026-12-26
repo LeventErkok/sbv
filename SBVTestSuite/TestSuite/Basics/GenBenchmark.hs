@@ -18,6 +18,7 @@ module TestSuite.Basics.GenBenchmark(tests)  where
 
 import Utils.SBVTestFramework
 import qualified Data.SBV.List as L
+import Documentation.SBV.Examples.TP.SortHelpers (nonDecreasing)
 
 -- Test suite
 tests :: TestTree
@@ -32,6 +33,9 @@ tests =
               L.foldr ((+) @SInteger) 0 xs .== 3
           .&& L.foldr ((+) @SWord8)   0 ys .== 4
           .&& L.length (L.zip xs ys) .> 1
+    -- MergeSort needs an explicit branch around the recursive call even
+    -- though the exhaustive list patterns need no fallback constant.
+    , goldenString "sCaseNonDecreasing" $ gen generateSMTBenchmarkSat (nonDecreasing @Integer)
     ]
     where gen generator f =
                 -- the first line is time-stamp, get rid of it so test is repeatable

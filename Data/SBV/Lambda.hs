@@ -34,7 +34,7 @@ import qualified Data.Text as T
 import Data.SBV.Core.Data
 import Data.SBV.Core.Kind
 import Data.SBV.SMT.SMTLib2
-import Data.SBV.Utils.Lib       (mapToSortedList, showText)
+import Data.SBV.Utils.Lib       (barify, mapToSortedList, showText)
 import Data.SBV.Utils.PrettyNum
 
 import           Data.SBV.Core.Symbolic hiding   (mkNewState)
@@ -321,11 +321,16 @@ convert st expectedKind comp = do
    ((), res)   <- runSymbolicInState st comp
    curProgInfo <- liftIO $ readIORef (rProgInfo st)
    level       <- liftIO $ readIORef (rLambdaLevel st)
-   pure $ toLambda level curProgInfo (stCfg st) expectedKind res
+   frames      <- liftIO $ readIORef (rCompilingFuncs st)
+   let self = case frames of
+                CompilingFunction nm : _ -> Just (Uninterpreted (T.pack (barify nm)))
+                CompilingNested{}    : _ -> Nothing
+                []                       -> Nothing
+   pure $ toLambda level curProgInfo (stCfg st) expectedKind self res
 
 -- | Convert the result of a symbolic run to a more abstract representation
-toLambda :: Maybe Int -> ProgInfo -> SMTConfig -> Kind -> Result -> Defn
-toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgnsSeq} = sh result
+toLambda :: Maybe Int -> ProgInfo -> SMTConfig -> Kind -> Maybe Op -> Result -> Defn
+toLambda level curProgInfo cfg expectedKind self result@Result{resAsgns = SBVPgm asgnsSeq} = sh result
  where tbd xs = error $ unlines $ "*** Data.SBV.lambda: Unsupported construct." : map ("*** " ++) ("" : xs ++ ["", report])
        bad xs = error $ unlines $ "*** Data.SBV.lambda: Impossible happened."   : map ("*** " ++) ("" : xs ++ ["", bugReport])
        report    = "Please request this as a feature at https://github.com/LeventErkok/sbv/issues"
@@ -478,10 +483,33 @@ toLambda level curProgInfo cfg expectedKind result@Result{resAsgns = SBVPgm asgn
                svBindings :: [((SV, T.Text), Maybe String)]
                svBindings = map mkAsgn assignments
                  where mkAsgn (sv, e@(SBVApp (Label l) _)) = ((sv, converter e), Just l)
-                       mkAsgn (sv, e)                      = ((sv, converter e), Nothing)
+                       mkAsgn (sv, e)                      = ((sv, converter (guardCall sv e)), Nothing)
 
                        converter = cvtExp cfg curProgInfo tableMap constants assignments
 
+               -- Z3 uses ite to control recursive unfolding. Simplifying a predicate's
+               -- base cases to and/or can erase the last such guard (MergeSort).
+               -- Restore it at the result when just one operand needs a self-call.
+               -- Only change the SMT rendering, leaving the termination check alone.
+               guardCall sv e@(SBVApp op [a, b])
+                 | sv == out, expectedKind == KBool, op == And || op == Or
+                 , Just f <- self, f `elem` allOps
+                 = let calls = foldl' (track f) Set.empty assignments
+                       branch c r | op == And = SBVApp Ite [c, r, falseSV]
+                                  | True      = SBVApp Ite [c, trueSV, r]
+                   in case (Set.member a calls, Set.member b calls) of
+                        (False, True)  -> branch a b
+                        (True,  False) -> branch b a
+                        (True,  True)  -> e
+                        (False, False) -> e
+               guardCall _ e = e
+
+               -- A call under an existing ite branch is already guarded.
+               track f seen (sv, SBVApp op args)
+                 | op == f || any (`Set.member` seen) deps = Set.insert sv seen
+                 | True                                    = seen
+                 where deps | op == Ite = take 1 args
+                            | True      = args
 
                out :: SV
                out = case outputs of
