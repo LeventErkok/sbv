@@ -1048,6 +1048,11 @@ observe = observeIf (const True)
 -- since there is no way to return an 'Ordering' value from a symbolic comparison.
 -- Furthermore, 'OrdSymbolic' requires 'Mergeable' to implement if-then-else, for the
 -- benefit of implementing symbolic versions of 'max' and 'min' functions.
+--
+-- Define either '(.<)' or '(.<=)'. The defaults assume a total order, as in
+-- Haskell's 'Ord'. Types with unordered values should define all four methods.
+-- In particular, @NaN .<= 2@ is false for floats, while @(NaN, 1) .<= (2, 2)@
+-- is true for tuples, following GHC.
 infix 4 .<, .<=, .>, .>=
 class (Mergeable a, EqSymbolic a) => OrdSymbolic a where
   -- | Symbolic less than.
@@ -1065,10 +1070,17 @@ class (Mergeable a, EqSymbolic a) => OrdSymbolic a where
   -- | Is the value within the allowed /inclusive/ range?
   inRange    :: a -> (a, a) -> SBool
 
-  {-# MINIMAL (.<) #-}
+  -- Internal equivalent of matching on compare. LT succeeds, GT fails,
+  -- and EQ continues with the remaining fields. GHC's list instance makes
+  -- this distinction observable when a field contains NaN.
+  lexLess :: a -> a -> SBool -> SBool
+  lexLess a b rest = a .< b .|| (a .== b .&& rest)
 
-  a .<= b    = a .< b .|| a .== b
-  a .>  b    = b .<  a
+  {-# MINIMAL (.<) | (.<=) #-}
+
+  a .<  b    = sNot (b .<= a)
+  a .<= b    = sNot (b .<  a)
+  a .>  b    = sNot (a .<= b)
   a .>= b    = b .<= a
 
   a `smin` b = ite (a .<= b) a b
@@ -1181,20 +1193,14 @@ instance (HasKind a, SymVal a) => EqSymbolic (SBV a) where
 -- We don't want to do a generic OrdSymbolic (SBV a) instance; since that would be dangerous, like the case
 -- for Num. So, we explicitly define for each type we care about.
 
-#define MKSORD(CSTR, TYPE)                                                            \
-instance CSTR => OrdSymbolic TYPE where {                                             \
-  a@(SBV x) .<  b@(SBV y) | smtComparable "<"   a b = SBV (svLessThan x y)            \
-                          | True                    = SBV (svStructuralLessThan x y); \
-                                                                                      \
-  a@(SBV x) .<= b@(SBV y) | smtComparable ".<=" a b = SBV (svLessEq x y)              \
-                          | True                    = a .< b .|| a .== b;             \
-                                                                                      \
-  a@(SBV x) .>  b@(SBV y) | smtComparable ">"   a b = SBV (svGreaterThan x y)         \
-                          | True                    = b .< a;                         \
-                                                                                      \
-  a@(SBV x) .>= b@(SBV y) | smtComparable ">="  a b = SBV (svGreaterEq x y)           \
-                          | True                    = b .<= a;                        \
-}                                                                                     \
+#define MKSORD(CSTR, TYPE)                                        \
+instance CSTR => OrdSymbolic TYPE where {                         \
+  (.<)  = liftOrd "<"   svLessThan;                               \
+  (.<=) = liftOrd ".<=" svLessEq;                                 \
+  (.>)  = liftOrd ">"   svGreaterThan;                            \
+  (.>=) = liftOrd ">="  svGreaterEq;                              \
+  lexLess (SBV x) (SBV y) r = SBV (svLexLess x y (unSBV r));      \
+}
 
 -- Derive basic instances we need.
 MKSORD((),                          SInteger)
@@ -1226,33 +1232,15 @@ MKSORD((SymVal a, SymVal b, SymVal c, SymVal d, SymVal e, SymVal f, SymVal g),  
 MKSORD((SymVal a, SymVal b, SymVal c, SymVal d, SymVal e, SymVal f, SymVal g, SymVal h), (SBV (a, b, c, d, e, f, g, h)))
 #undef MKSORD
 
--- Is this a type that's comparable by underlying translation to SMTLib?
--- Note that we allow concrete versions to go through unless the type is a set, as there's really no reason not to.
-smtComparable :: (SymVal a, HasKind a) => String -> SBV a -> SBV a -> Bool
-smtComparable op x y
-  | isConcrete x && isConcrete y && not (isSet k)
-  = True
+-- Tuple ordering is handled structurally in compareSV. Lists can only be
+-- ordered concretely, and sets have no ordering.
+liftOrd :: SymVal a => String -> (SVal -> SVal -> SVal) -> SBV a -> SBV a -> SBool
+liftOrd op cmp a@(SBV x) b@(SBV y)
+  | isSet k || (isList k && not (isConcrete a && isConcrete b))
+  = error $ "Data.SBV.OrdSymbolic: SMTLib does not support " ++ op ++ " for " ++ show k
   | True
-  = case k of
-      KVar       {} -> False
-      KBool         -> True
-      KBounded   {} -> True
-      KUnbounded {} -> True
-      KReal      {} -> True
-      KApp       {} -> True
-      KADT       {} -> True
-      KFloat        -> True
-      KDouble       -> True
-      KRational  {} -> True
-      KFP        {} -> True
-      KChar         -> True
-      KString       -> True
-      KList      {} -> nope     -- Unfortunately, no way for us to desugar this
-      KSet       {} -> nope     -- Ditto here..
-      KTuple     {} -> False
-      KArray     {} -> True
- where k    = kindOf x
-       nope = error $ "Data.SBV.OrdSymbolic: SMTLib does not support " ++ op ++ " for " ++ show k
+  = SBV (cmp x y)
+  where k = kindOf x
 
 -- Bool
 instance EqSymbolic Bool where
@@ -1269,11 +1257,15 @@ instance EqSymbolic a => EqSymbolic [a] where
   (x:xs) .=== (y:ys) = x .=== y .&& xs .=== ys
   _      .=== _      = sFalse
 
+-- Lists use compare on every element. GHC derives (<) from the reverse
+-- (<=), so [NaN] < [2] even though neither NaN < 2 nor NaN <= 2 holds.
 instance OrdSymbolic a => OrdSymbolic [a] where
-  []     .< []     = sFalse
-  []     .< _      = sTrue
-  _      .< []     = sFalse
-  (x:xs) .< (y:ys) = x .< y .|| (x .== y .&& xs .< ys)
+  xs .<= ys = lexLess xs ys sTrue
+
+  lexLess []     []     rest = rest
+  lexLess []     (_:_)  _    = sTrue
+  lexLess (_:_)  []     _    = sFalse
+  lexLess (x:xs) (y:ys) rest = lexLess x y (lexLess xs ys rest)
 
 -- NonEmpty
 instance EqSymbolic a => EqSymbolic (NonEmpty a) where
@@ -1281,7 +1273,8 @@ instance EqSymbolic a => EqSymbolic (NonEmpty a) where
   (x :| xs) .=== (y :| ys) = x : xs .=== y : ys
 
 instance OrdSymbolic a => OrdSymbolic (NonEmpty a) where
-   (x :| xs) .< (y :| ys) = x : xs .< y : ys
+  (x :| xs) .< (y :| ys)        = lexLess x y (xs .< ys)
+  lexLess (x :| xs) (y :| ys) r = lexLess (x:xs) (y:ys) r
 
 -- Maybe
 instance EqSymbolic a => EqSymbolic (Maybe a) where
@@ -1299,6 +1292,11 @@ instance OrdSymbolic a => OrdSymbolic (Maybe a) where
   Just _  .<  Nothing = sFalse
   Just a  .<  Just b  = a .< b
 
+  lexLess Nothing  Nothing  r = r
+  lexLess Nothing  (Just _) _ = sTrue
+  lexLess (Just _) Nothing  _ = sFalse
+  lexLess (Just a) (Just b) r = lexLess a b r
+
 -- Either
 instance (EqSymbolic a, EqSymbolic b) => EqSymbolic (Either a b) where
   Left a  .==  Left b  = a .== b
@@ -1315,13 +1313,20 @@ instance (OrdSymbolic a, OrdSymbolic b) => OrdSymbolic (Either a b) where
   Right _ .< Left _  = sFalse
   Right a .< Right b = a .< b
 
+  lexLess (Left a)  (Left b)  r = lexLess a b r
+  lexLess (Left _)  (Right _) _ = sTrue
+  lexLess (Right _) (Left _)  _ = sFalse
+  lexLess (Right a) (Right b) r = lexLess a b r
+
+-- Like GHC's derived (<), use compare for the prefix and (<) for the last field.
 -- 2-Tuple
 instance (EqSymbolic a, EqSymbolic b) => EqSymbolic (a, b) where
   (a0, b0) .==  (a1, b1) = a0 .==  a1 .&& b0 .==  b1
   (a0, b0) .=== (a1, b1) = a0 .=== a1 .&& b0 .=== b1
 
 instance (OrdSymbolic a, OrdSymbolic b) => OrdSymbolic (a, b) where
-  (a0, b0) .< (a1, b1) = a0 .< a1 .|| (a0 .== a1 .&& b0 .< b1)
+  (a0, b0) .< (a1, b1)        = lexLess a0 a1 (b0 .< b1)
+  lexLess (a0, b0) (a1, b1) r = lexLess a0 a1 (lexLess b0 b1 r)
 
 -- 3-Tuple
 instance (EqSymbolic a, EqSymbolic b, EqSymbolic c) => EqSymbolic (a, b, c) where
@@ -1329,7 +1334,8 @@ instance (EqSymbolic a, EqSymbolic b, EqSymbolic c) => EqSymbolic (a, b, c) wher
   (a0, b0, c0) .=== (a1, b1, c1) = (a0, b0) .=== (a1, b1) .&& c0 .=== c1
 
 instance (OrdSymbolic a, OrdSymbolic b, OrdSymbolic c) => OrdSymbolic (a, b, c) where
-  (a0, b0, c0) .< (a1, b1, c1) = (a0, b0) .< (a1, b1) .|| ((a0, b0) .== (a1, b1) .&& c0 .< c1)
+  (a0, b0, c0) .< (a1, b1, c1)        = lexLess (a0, b0) (a1, b1) (c0 .< c1)
+  lexLess (a0, b0, c0) (a1, b1, c1) r = lexLess (a0, b0) (a1, b1) (lexLess c0 c1 r)
 
 -- 4-Tuple
 instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d) => EqSymbolic (a, b, c, d) where
@@ -1337,7 +1343,8 @@ instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d) => EqSymbolic 
   (a0, b0, c0, d0) .=== (a1, b1, c1, d1) = (a0, b0, c0) .=== (a1, b1, c1) .&& d0 .=== d1
 
 instance (OrdSymbolic a, OrdSymbolic b, OrdSymbolic c, OrdSymbolic d) => OrdSymbolic (a, b, c, d) where
-  (a0, b0, c0, d0) .< (a1, b1, c1, d1) = (a0, b0, c0) .< (a1, b1, c1) .|| ((a0, b0, c0) .== (a1, b1, c1) .&& d0 .< d1)
+  (a0, b0, c0, d0) .< (a1, b1, c1, d1)        = lexLess (a0, b0, c0) (a1, b1, c1) (d0 .< d1)
+  lexLess (a0, b0, c0, d0) (a1, b1, c1, d1) r = lexLess (a0, b0, c0) (a1, b1, c1) (lexLess d0 d1 r)
 
 -- 5-Tuple
 instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d, EqSymbolic e) => EqSymbolic (a, b, c, d, e) where
@@ -1345,7 +1352,8 @@ instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d, EqSymbolic e) 
   (a0, b0, c0, d0, e0) .=== (a1, b1, c1, d1, e1) = (a0, b0, c0, d0) .=== (a1, b1, c1, d1) .&& e0 .=== e1
 
 instance (OrdSymbolic a, OrdSymbolic b, OrdSymbolic c, OrdSymbolic d, OrdSymbolic e) => OrdSymbolic (a, b, c, d, e) where
-  (a0, b0, c0, d0, e0) .< (a1, b1, c1, d1, e1) = (a0, b0, c0, d0) .< (a1, b1, c1, d1) .|| ((a0, b0, c0, d0) .== (a1, b1, c1, d1) .&& e0 .< e1)
+  (a0, b0, c0, d0, e0) .< (a1, b1, c1, d1, e1)        = lexLess (a0, b0, c0, d0) (a1, b1, c1, d1) (e0 .< e1)
+  lexLess (a0, b0, c0, d0, e0) (a1, b1, c1, d1, e1) r = lexLess (a0, b0, c0, d0) (a1, b1, c1, d1) (lexLess e0 e1 r)
 
 -- 6-Tuple
 instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d, EqSymbolic e, EqSymbolic f) => EqSymbolic (a, b, c, d, e, f) where
@@ -1353,8 +1361,8 @@ instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d, EqSymbolic e, 
   (a0, b0, c0, d0, e0, f0) .=== (a1, b1, c1, d1, e1, f1) = (a0, b0, c0, d0, e0) .=== (a1, b1, c1, d1, e1) .&& f0 .=== f1
 
 instance (OrdSymbolic a, OrdSymbolic b, OrdSymbolic c, OrdSymbolic d, OrdSymbolic e, OrdSymbolic f) => OrdSymbolic (a, b, c, d, e, f) where
-  (a0, b0, c0, d0, e0, f0) .< (a1, b1, c1, d1, e1, f1) =    (a0, b0, c0, d0, e0) .<  (a1, b1, c1, d1, e1)
-                                                       .|| ((a0, b0, c0, d0, e0) .== (a1, b1, c1, d1, e1) .&& f0 .< f1)
+  (a0, b0, c0, d0, e0, f0) .< (a1, b1, c1, d1, e1, f1)        = lexLess (a0, b0, c0, d0, e0) (a1, b1, c1, d1, e1) (f0 .< f1)
+  lexLess (a0, b0, c0, d0, e0, f0) (a1, b1, c1, d1, e1, f1) r = lexLess (a0, b0, c0, d0, e0) (a1, b1, c1, d1, e1) (lexLess f0 f1 r)
 
 -- 7-Tuple
 instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d, EqSymbolic e, EqSymbolic f, EqSymbolic g) => EqSymbolic (a, b, c, d, e, f, g) where
@@ -1362,8 +1370,8 @@ instance (EqSymbolic a, EqSymbolic b, EqSymbolic c, EqSymbolic d, EqSymbolic e, 
   (a0, b0, c0, d0, e0, f0, g0) .=== (a1, b1, c1, d1, e1, f1, g1) = (a0, b0, c0, d0, e0, f0) .=== (a1, b1, c1, d1, e1, f1) .&& g0 .=== g1
 
 instance (OrdSymbolic a, OrdSymbolic b, OrdSymbolic c, OrdSymbolic d, OrdSymbolic e, OrdSymbolic f, OrdSymbolic g) => OrdSymbolic (a, b, c, d, e, f, g) where
-  (a0, b0, c0, d0, e0, f0, g0) .< (a1, b1, c1, d1, e1, f1, g1) =    (a0, b0, c0, d0, e0, f0) .<  (a1, b1, c1, d1, e1, f1)
-                                                               .|| ((a0, b0, c0, d0, e0, f0) .== (a1, b1, c1, d1, e1, f1) .&& g0 .< g1)
+  (a0, b0, c0, d0, e0, f0, g0) .< (a1, b1, c1, d1, e1, f1, g1)        = lexLess (a0, b0, c0, d0, e0, f0) (a1, b1, c1, d1, e1, f1) (g0 .< g1)
+  lexLess (a0, b0, c0, d0, e0, f0, g0) (a1, b1, c1, d1, e1, f1, g1) r = lexLess (a0, b0, c0, d0, e0, f0) (a1, b1, c1, d1, e1, f1) (lexLess g0 g1 r)
 
 -- | A class of values that capture the notion of a zero for measure values.
 -- Used in termination checking for recursive SMT functions.
@@ -3326,6 +3334,8 @@ instance (Ord a, Num (SBV a), Num a, Bits a, SymVal a) => Bits (SBV a) where
   popCount x
     | SBV (SVal _ (Left (CV (KBounded _ w) (CInteger n)))) <- x
     = popCount (n .&. (bit w - 1))
+    | SBV (SVal _ (Left (CV KUnbounded (CInteger n)))) <- x
+    = popCount n
     | True
     = error $ "SBV.popCount: Called on symbolic value: " ++ show x ++ ". Use sPopCount instead."
 
@@ -3702,13 +3712,7 @@ instance (KnownNat n, BVIsNonZero n) => SDivisible (SInt n) where
 
 -- | Does the concrete positive number n divide the given integer?
 sDivides :: Integer -> SInteger -> SBool
-sDivides n v
-  | n < 0
-  = error $ "svDivides: First argument must be a strictly positive integer. Received: " ++ show n
-  | Just x <- unliteral v
-  = if x `mod` n == 0 then sTrue else sFalse
-  | True
-  = SBV $ svDivides n (unSBV v)
+sDivides n (SBV v) = SBV $ svDivides n v
 
 -- | Lift 'quotRem' to symbolic words. Division by 0 is defined s.t. @x/0 = 0@; which
 -- holds even when @x@ is @0@ itself.

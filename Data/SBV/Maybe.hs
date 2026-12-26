@@ -179,3 +179,5 @@ instance (Ord a, SymVal a, Num a, Num (SBV a)) => Num (SBV (Maybe a)) where
 -- | Custom 'OrdSymbolic' instance over 'SMaybe'.
 instance (OrdSymbolic (SBV a), SymVal a) => OrdSymbolic (SBV (Maybe a)) where
   ma .< mb = maybe sFalse (\b -> maybe sTrue (.< b) ma) mb
+
+  lexLess ma mb r = maybe (maybe r (const sFalse) ma) (\b -> maybe sTrue (\a -> lexLess a b r) ma) mb

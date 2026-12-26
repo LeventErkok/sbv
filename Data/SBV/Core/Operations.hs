@@ -30,7 +30,7 @@ module Data.SBV.Core.Operations
   , svPlus, svTimes, svMinus, svUNeg, svAbs, svSignum
   , svDivide, svQuot, svRem, svQuotRem, svDivides
   , svEqual, svNotEqual, svStrongEqual, svImplies
-  , svLessThan, svGreaterThan, svLessEq, svGreaterEq, svStructuralLessThan
+  , svLessThan, svGreaterThan, svLessEq, svGreaterEq, svStructuralLessThan, svLexLess
   , svAnd, svOr, svXOr, svNot
   , svShl, svShr, svRol, svRor
   , svExtract, svJoin, svZeroExtend, svSignExtend
@@ -441,12 +441,17 @@ compareSV op x y
   -- General constant folding, but be careful not to be too smart here.
   | SVal _ (Left xv) <- x, SVal _ (Left yv) <- y
   = case cCompare k op (cvVal xv) (cvVal yv) of
-      Nothing -> -- cCompare is conservative on floats. Give those one more chance, only at the top-level.
-                 -- (i.e., if stored under a Maybe/Either/List etc., we'll resort to a symbolic result.)
+      Nothing -> -- An Ordering cannot express unordered IEEE comparisons.
+                 -- Use the actual operator on floats and compare tuples field by field.
                  case (k, cvVal xv, cvVal yv) of
                     (KFloat,   CFloat  a, CFloat  b) -> svBool (a `cFPOp` b)
                     (KDouble,  CDouble a, CDouble b) -> svBool (a `cFPOp` b)
                     (KFP{}  ,  CFP     a, CFP     b) -> svBool (a `cFPOp` b)
+                    (KList{}, CList{}, CList{})
+                      | op == LessThan    -> svNot (svLexLess y x svTrue)
+                      | op == GreaterThan -> svNot (svLexLess x y svTrue)
+                      | op == LessEq      -> svLexLess x y svTrue
+                      | op == GreaterEq   -> svLexLess y x svTrue
                     _                                -> symResult
       Just r  -> svBool $ case op of
                             Equal _     -> r == EQ
@@ -469,9 +474,20 @@ compareSV op x y
                 || isSomeKindOfFloat k    -- top level OK
                 || not (containsFloats k) -- has floats somewhere: not ok
 
+         -- GHC defines tuple (<=) as the negation of the reversed (<).
+         -- With a NaN, both strict comparisons can be false. Equality of
+         -- float fields also needs their own (.==), including in nested tuples.
          symResult
-           | safeEq = symResultSafe
-           | True   = symResultFP
+           | isList k, op `elem` [LessThan, GreaterThan, LessEq, GreaterEq]
+           = unsupportedListOrder k
+           | KTuple ks <- k, op == LessThan    = tupleLT ks x y
+           | KTuple ks <- k, op == GreaterThan = tupleLT ks y x
+           | KTuple ks <- k, op == LessEq      = svNot (tupleLT ks y x)
+           | KTuple ks <- k, op == GreaterEq   = svNot (tupleLT ks x y)
+           | safeEq                            = symResultSafe
+           | KTuple ks <- k, op == Equal False = tupleEq ks x y
+           | KTuple ks <- k, op == NotEqual    = svNot (tupleEq ks x y)
+           | True                              = symResultFP
 
          -- This will go down to SMTLib's =. So only use it if we're safe to do so!
          symResultSafe = SVal KBool $ Right $ cache res
@@ -1205,15 +1221,24 @@ svFPDiv = liftFPSymRM2 "div" (mkSymOp3 (IEEEFP FP_Div)) (/) (/) fpDiv
 
 -- | Floating-point remainder.
 svFPRem :: SVal -> SVal -> SVal
-svFPRem = liftFPSym2 "rem" (mkSymOp (IEEEFP FP_Rem)) fpRemH fpRemH (fpRem RoundNearestTiesToEven)
+svFPRem = liftFPSym2 "rem" FP_Rem [] fpRemH fpRemH (fpRem RoundNearestTiesToEven)
 
 -- | Floating-point minimum.
 svFPMin :: SVal -> SVal -> SVal
-svFPMin = liftFPSym2 "min" (mkSymOp (IEEEFP FP_Min)) fpMinH fpMinH fpMin
+svFPMin = liftFPSym2 "min" FP_Min [minMaxDefined] fpMinH fpMinH fpMin
 
 -- | Floating-point maximum.
 svFPMax :: SVal -> SVal -> SVal
-svFPMax = liftFPSym2 "max" (mkSymOp (IEEEFP FP_Max)) fpMaxH fpMaxH fpMax
+svFPMax = liftFPSym2 "max" FP_Max [minMaxDefined] fpMaxH fpMaxH fpMax
+
+-- SMT-LIB leaves the sign of min/max of opposite zeros unspecified.
+minMaxDefined :: CV -> CV -> Bool
+minMaxDefined a b = case (cvVal a, cvVal b) of
+                      (CFloat  x, CFloat  y) -> defined x y
+                      (CDouble x, CDouble y) -> defined x y
+                      (CFP     x, CFP     y) -> defined x y
+                      _                      -> True  -- Let mapCV2 diagnose invalid operands.
+  where defined x y = isNegativeZero x == isNegativeZero y || x /= y
 
 -- | Floating-point fused-multiply-add (FMA).
 
@@ -1432,14 +1457,14 @@ svShift toLeft x i
         -- as there's no easy/meaningful way to map this combo to SMTLib. Should be rarely needed, if ever!
         -- We also perform basic sanity check here so that if we go past here, we know we have bitvectors only.
         constFoldValue
-          | Just iv <- getConst i, iv == 0
+          | Just 0 <- svAsInteger i
           = Just x
 
-          | Just xv <- getConst x, xv == 0
+          | Just 0 <- svAsInteger x
           = Just x
 
-          | Just xv <- getConst x, Just iv <- getConst i
-          = Just $ SVal kx . Left $! normCV $ CV kx (CInteger (xv `opC` shiftAmount iv))
+          | Just xv <- svAsInteger x, Just iv <- svAsInteger i
+          = Just $ svInteger kx (xv `opC` shiftAmount iv)
 
           | isUnbounded x || isUnbounded i
           = bailOut $ "Not yet implemented unbounded/non-constants shifts for " ++ show (kx, ki) ++ ", please file a request!"
@@ -1452,22 +1477,15 @@ svShift toLeft x i
 
           where bailOut m = error $ "SBV." ++ nm ++ ": " ++ m
 
-                getConst (SVal _ (Left (CV _ (CInteger val)))) = Just val
-                getConst _                                     = Nothing
-
                 opC | toLeft = shiftL
                     | True   = shiftR
 
-                -- like fromIntegral, but more paranoid
-                shiftAmount :: Integer -> Int
+                -- Clamp bit-vector shifts before narrowing the amount to an Int.
                 shiftAmount iv
-                  | iv <= 0                                            = 0
-                  | isUnbounded i, iv > fromIntegral (maxBound :: Int) = bailOut $ "Unsupported constant unbounded shift with amount: " ++ show iv
-                  | isUnbounded x                                      = fromIntegral iv
-                  | iv >= fromIntegral ub                              = ub
-                  | not (isBounded x && isBounded i)                   = bailOut $ "Unsupported kinds: " ++ show (kx, ki)
-                  | True                                               = fromIntegral iv
-                 where ub = intSizeOf x
+                  | iv <= 0                             = 0
+                  | isBounded x                         = fromInteger (min iv (fromIntegral (intSizeOf x)))
+                  | iv > fromIntegral (maxBound :: Int) = bailOut $ "Unsupported constant unbounded shift with amount: " ++ show iv
+                  | True                                = fromInteger iv
 
         -- Overshift is not possible if the bit-size of x won't even fit into the bit-vector size
         -- of i. Note that this is a *necessary* check, Consider for instance if we're shifting a
@@ -1707,7 +1725,8 @@ liftSym1 :: (State -> Kind -> SV -> IO SV) -> (AlgReal  -> AlgReal)
                                            -> (FP       -> FP)
                                            -> (Rational -> Rational)
                                            -> SVal      -> SVal
-liftSym1 _   opCR opCI opCF opCD opFP opRA   (SVal k (Left a)) = SVal k . Left  $! mapCV opCR opCI opCF opCD opFP opRA a
+liftSym1 _   opCR opCI opCF opCD opFP opRA   (SVal k (Left a))
+  | isExactRationalIfReal a = SVal k . Left $! mapCV opCR opCI opCF opCD opFP opRA a
 liftSym1 opS _    _    _    _    _    _    a@(SVal k _)        = SVal k $ Right $ cache c
    where c st = do sva <- svToSV st a
                    opS st k sva
@@ -1813,17 +1832,14 @@ liftFPSymRM1 _ opS _ _ _ rm a@(SVal k _) = SVal k $ Right $ cache c
 -- | Lift a binary floating-point operation that can work over 'Float',
 -- 'Double', and t'FP' values.
 liftFPSym2 :: String
-           -> (State -> Kind -> SV -> SV -> IO SV)
+           -> FPOp
+           -> [CV -> CV -> Bool]
            -> (Float -> Float -> Float)
            -> (Double -> Double -> Double)
            -> (FP -> FP -> FP)
            -> SVal -> SVal -> SVal
-liftFPSym2 o _ opCF opCD opFP (SVal k (Left a)) (SVal _ (Left b))
-  = SVal k . Left $! mapCV2 (noReal o) (noInt o) opCF opCD opFP (noRat o) a b
-liftFPSym2 _ opS _ _ _ a@(SVal k _) b = SVal k $ Right $ cache c
-   where c st = do sva <- svToSV st a
-                   svb <- svToSV st b
-                   opS st k sva svb
+liftFPSym2 o op checks opCF opCD opFP
+  = liftSym2 (mkSymOp (IEEEFP op)) checks (noReal o) (noInt o) opCF opCD opFP (noRat o)
 
 -- | Like 'liftFPSym2', but with an explicit rounding mode. Note that the native
 -- Haskell operations on 'Float's or 'Double's are only used when the
@@ -1891,11 +1907,6 @@ mkSymOp1 = mkSymOp1SC (const Nothing)
 mkSymOp3 :: Op -> State -> Kind -> SV -> SV -> SV -> IO SV
 mkSymOp3 op st k a b c = newExpr st k (SBVApp op [a, b, c])
 
--- | Predicate to check if a value is concrete
-isConcrete :: SVal -> Bool
-isConcrete (SVal _ Left{}) = True
-isConcrete _               = False
-
 -- | Predicate for optimizing word operations like (+) and (*).
 -- NB. We specifically do *not* match for Double/Float; because
 -- FP-arithmetic doesn't obey traditional rules. For instance,
@@ -1937,12 +1948,15 @@ isConcreteMin (SVal _ (Left (CV (KBounded True  w) (CInteger n)))) = n == - bit 
 isConcreteMin (SVal _ (Left (CV KBool              (CInteger n)))) = n == 0
 isConcreteMin _                                                    = False
 
--- | Most operations on concrete rationals require a compatibility check to avoid faulting
--- on algebraic reals.
+-- | Fold arithmetic on real literals only when they are exact rationals.
+-- Other kinds pass this check unconditionally.
+isExactRationalIfReal :: CV -> Bool
+isExactRationalIfReal (CV _ (CAlgReal x)) = isExactRational x
+isExactRationalIfReal _                   = True
+
+-- | Check both operands of a binary operation.
 rationalCheck :: CV -> CV -> Bool
-rationalCheck a b = case (cvVal a, cvVal b) of
-                     (CAlgReal x, CAlgReal y) -> isExactRational x && isExactRational y
-                     _                        -> True
+rationalCheck a b = isExactRationalIfReal a && isExactRationalIfReal b
 
 -- | Leave division and remainder by zero symbolic for unbounded integers.
 nonzeroCheck :: CV -> CV -> Bool
@@ -2006,40 +2020,45 @@ noFPUnary o a = error $ "SBV.FPR." ++ o ++ ": Unexpected argument: " ++ show a
 noRatUnary :: String -> Rational -> a
 noRatUnary o a = error $ "SBV.Rational." ++ o ++ ": Unexpected argument: " ++ show a
 
--- | Given a composite structure, figure out how to compare for less than
+-- | 'svLessThan' handles structural comparisons directly.
 svStructuralLessThan :: SVal -> SVal -> SVal
-svStructuralLessThan x y
-   | isConcrete x && isConcrete y
-   = x `svLessThan` y
-   | KTuple{} <- kx
-   = tupleLT x y
-   | True
-   = x `svLessThan` y
-   where kx = kindOf x
+svStructuralLessThan = svLessThan
 
--- | Structural less-than for tuples
-tupleLT :: SVal -> SVal -> SVal
-tupleLT x y = SVal KBool $ Right $ cache res
-  where ks = case kindOf x of
-               KTuple xs -> xs
-               k         -> error $ "Data.SBV: Impossible happened, tupleLT called with: " ++ show (k, x, y)
+-- | Test whether compare would give LT, continuing with rest on EQ.
+-- In particular, compare NaN y gives GT, even if y is another NaN.
+svLexLess :: SVal -> SVal -> SVal -> SVal
+svLexLess x y rest
+  | KTuple ks <- kindOf x = walk (tupleFields ks x) (tupleFields ks y)
+  | KList k   <- kindOf x = walk (elements k x) (elements k y)
+  | True                  = svLessThan x y `svOr` (svEqual x y `svAnd` rest)
+  where walk []     []     = rest
+        walk []     (_:_)  = svTrue
+        walk (_:_)  []     = svFalse
+        walk (a:as) (b:bs) = svLexLess a b (walk as bs)
 
-        n = length ks
+        elements k (SVal _ (Left (CV _ (CList vs)))) = [SVal k (Left (CV k v)) | v <- vs]
+        elements _ t                                 = unsupportedListOrder (kindOf t)
 
-        res st = do sx <- svToSV st x
-                    sy <- svToSV st y
+unsupportedListOrder :: Kind -> a
+unsupportedListOrder k = error $ "Data.SBV.OrdSymbolic: Cannot order symbolic lists of type " ++ show k
 
-                    let chkElt i ek = let xi = SVal ek $ Right $ cache $ \_ -> newExpr st ek $ SBVApp (TupleAccess i n) [sx]
-                                          yi = SVal ek $ Right $ cache $ \_ -> newExpr st ek $ SBVApp (TupleAccess i n) [sy]
-                                          lt = xi `svStructuralLessThan` yi
-                                          eq = xi `svEqual`              yi
-                                       in (lt, eq)
+-- | Lexicographic ordering for both literal and symbolic tuples.
+tupleLT :: [Kind] -> SVal -> SVal -> SVal
+tupleLT ks x y = walk $ zip (tupleFields ks x) (tupleFields ks y)
+  where walk []            = svFalse
+        walk [(a, b)]      = a `svLessThan` b
+        walk ((a, b):rest) = svLexLess a b (walk rest)
 
-                        walk []                  = svFalse
-                        walk [(lti, _)]          = lti
-                        walk ((lti, eqi) : rest) = lti `svOr` (eqi `svAnd` walk rest)
+-- | Ordinary equality compares fields, so opposite zeros are equal and NaNs are unequal.
+tupleEq :: [Kind] -> SVal -> SVal -> SVal
+tupleEq ks x y = foldr svAnd svTrue $ zipWith svEqual (tupleFields ks x) (tupleFields ks y)
 
-                    svToSV st $ walk $ zipWith chkElt [1..] ks
+tupleFields :: [Kind] -> SVal -> [SVal]
+tupleFields ks (SVal _ (Left (CV _ (CTuple vs)))) = zipWith (\k v -> SVal k (Left (CV k v))) ks vs
+tupleFields ks t                                  = zipWith field [1..] ks
+  where field i k = SVal k $ Right $ cache $ \st -> do
+                      sv <- svToSV st t
+                      newExpr st k $ SBVApp (TupleAccess i (length ks)) [sv]
 
 -- | Convert an 'Data.SBV.SWord32' to an 'Data.SBV.SFloat', preserving the
 -- bit-correspondence. Note that since the representation for @NaN@s are not

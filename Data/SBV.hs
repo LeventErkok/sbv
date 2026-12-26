@@ -499,7 +499,7 @@ import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data       hiding (free, free_, mkFreeVars,
                                         output, symbolic, symbolics, mkSymVal,
                                         bvExtract, bvDrop, bvTake, (#))
-import Data.SBV.Core.Model      hiding (assertWithPenalty, minimize, maximize,
+import Data.SBV.Core.Model      hiding (assertWithPenalty, minimize, maximize, lexLess,
                                         solve, sBool, sBool_, sBools, sChar, sChar_, sChars,
                                         sDouble, sDouble_, sDoubles, sFloat, sFloat_, sFloats,
                                         sFloatingPoint, sFloatingPoint_, sFloatingPoints,

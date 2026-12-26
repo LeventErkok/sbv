@@ -33,6 +33,10 @@
         without `Generic` must define `.===`. Use `(.===) = (.==)` to keep the old
         default.
 
+      - `OrdSymbolic` now accepts either `.<` or `.<=` as the minimal definition.
+        The default `x .<= y` is `sNot (y .< x)`. Tuples, lists, `NonEmpty`, `Maybe`
+        and `Either` follow GHC's ordering when a field is NaN.
+
       - `safe` and `safeWith` now check assertions in returned values. Results must
         support `output`. For custom types, output the symbolic fields and return `()`.
 
@@ -146,6 +150,12 @@
 
   * Fixed `sFromIntegral` to `SFloatingPoint` and heap exhaustion in `sSetBitTo`
     with out-of-bounds indices.
+
+  * Fixed dynamic `svFPMin` and `svFPMax` on opposite signed zeros, and `negate`
+    and `abs` on algebraic roots.
+
+  * Fixed `popCount` on concrete `SInteger` values and bit-vector shifts by large
+    integer literals. `sDivides` now consistently rejects zero divisors.
 
   * Haskell test vectors now support exact rational `SReal` values.
 

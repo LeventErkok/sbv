@@ -1,0 +1,8 @@
+(x,y)  (x < y,x <= y,x > y,x >= y)
+((0.0,1),(2.0,2))  (True,True,False,False)
+((0.0,1),(-0.0,2))  (True,True,False,False)
+((-0.0,2),(0.0,1))  (False,False,True,True)
+((-0.0,1),(0.0,1))  (False,True,False,True)
+((NaN,1),(2.0,2))  (False,True,False,True)
+((2.0,2),(NaN,1))  (False,True,False,True)
+((NaN,1),(NaN,2))  (False,True,False,True)

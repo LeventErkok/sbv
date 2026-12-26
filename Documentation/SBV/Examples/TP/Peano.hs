@@ -139,6 +139,28 @@ i2n2i = inductiveLemma "i2n2i" (\(Forall i) -> n2i (i2n i) .== i `smax` 0) []
 n2i2n :: TP (Proof (Forall "n" Nat -> SBool))
 n2i2n = inductiveLemma "n2i2n" (\(Forall n) -> i2n (n2i n) .== n) []
 
+-- | \(m = n \;\Leftrightarrow\; \overline{m} = \overline{n}\).
+-- We can recover each natural number from its integer representation.
+--
+-- >>> runTP n2iEq
+-- Lemma: n2i2n        Q.E.D.
+-- Lemma: n2iEq
+--   Step: 1           Q.E.D.
+--   Result:           Q.E.D.
+-- Functions proven terminating: i2n, n2i
+-- [Proven] n2iEq :: Ɐm ∷ Nat → Ɐn ∷ Nat → Bool
+n2iEq :: TP (Proof (Forall "m" Nat -> Forall "n" Nat -> SBool))
+n2iEq = do
+    inv <- recall n2i2n
+
+    calc "n2iEq"
+         (\(Forall m) (Forall n) -> (m .== n) .== (n2i m .== n2i n)) $
+         \m n -> [] |- m .== n
+                    ?? inv `at` Inst @"n" m
+                    ?? inv `at` Inst @"n" n
+                    =: n2i m .== n2i n
+                    =: qed
+
 -- | \(\overline{m + n} = \overline{m} + \overline{n}\)
 --
 -- >>> runTP n2iAdd
@@ -667,106 +689,99 @@ ltIrreflexive = do
                       =: sSucc k .== 0
                       =: contradiction
 
--- ** Trichotomy
+-- ** Ordering and conversion to integers
 
--- | \(m \geq n = \overline{m} \geq \overline{n}\)
+-- | \(m < n \;\Leftrightarrow\; \overline{m} < \overline{n}\).
+--
+-- In the forward direction, the definition of @.<@ gives us a witness
+-- @k@ with @n = m + Succ k@. In the reverse direction, we construct
+-- that witness from the integer gap minus one.
+--
+-- >>> runTP ltEquiv
+-- Lemma: n2iAdd         Q.E.D.
+-- Lemma: n2iNonNeg      Q.E.D.
+-- Lemma: n2iEq          Q.E.D.
+-- Lemma: i2n2i          Q.E.D.
+-- Lemma: ltEquiv_ltr
+--   Step: 1             Q.E.D.
+--   Step: 2             Q.E.D.
+--   Step: 3             Q.E.D.
+--   Result:             Q.E.D.
+-- Lemma: ltEquiv_rtl
+--   Step: 1             Q.E.D.
+--   Step: 2             Q.E.D.
+--   Step: 3             Q.E.D.
+--   Step: 4             Q.E.D.
+--   Step: 5             Q.E.D.
+--   Result:             Q.E.D.
+-- Lemma: ltEquiv        Q.E.D.
+-- Functions proven terminating: i2n, n2i, sNatPlus
+-- [Proven] ltEquiv :: Ɐm ∷ Nat → Ɐn ∷ Nat → Bool
+ltEquiv :: TP (Proof (Forall "m" Nat -> Forall "n" Nat -> SBool))
+ltEquiv = do
+    n2ia    <- recall n2iAdd
+    nn      <- recall n2iNonNeg
+    eq      <- recall n2iEq
+    i2n2iId <- recall i2n2i
+
+    ltr <- calc "ltEquiv_ltr"
+                (\(Forall @"m" m) (Forall @"n" n) -> m .< n .=> n2i m .< n2i n) $
+                \m n -> [m .< n]
+                     |-> let k = some "k" (\d -> n .== m + sSucc d)
+                      in n .== m + sSucc k
+                      =: n2i n .== n2i (m + sSucc k)
+                      ?? n2ia `at` (Inst @"m" m, Inst @"n" (sSucc k))
+                      =: n2i n .== n2i m + n2i (sSucc k)
+                      ?? nn `at` Inst @"n" k
+                      =: n2i m .< n2i n
+                      =: qed
+
+    rtl <- calc "ltEquiv_rtl"
+                (\(Forall @"m" m) (Forall @"n" n) -> n2i m .< n2i n .=> m .< n) $
+                \m n -> [n2i m .< n2i n]
+                     |-> let gap = n2i n - n2i m
+                             k   = i2n (gap - 1)
+                      in gap .> 0
+                      ?? i2n2iId `at` Inst @"i" (gap - 1)
+                      =: n2i n .== n2i m + 1 + n2i k
+                      =: n2i n .== n2i m + n2i (sSucc k)
+                      ?? n2ia `at` (Inst @"m" m, Inst @"n" (sSucc k))
+                      =: n2i n .== n2i (m + sSucc k)
+                      ?? eq `at` (Inst @"m" n, Inst @"n" (m + sSucc k))
+                      =: n .== m + sSucc k
+                      =: m .< n
+                      =: qed
+
+    lemma "ltEquiv"
+          (\(Forall m) (Forall n) -> (m .< n) .== (n2i m .< n2i n))
+          [proofOf ltr, proofOf rtl]
+
+-- | \(m \geq n \;\Leftrightarrow\; \overline{m} \geq \overline{n}\).
+-- The default definition of @m .>= n@ is @sNot (m .< n)@.
 --
 -- >>> runTP lteEquiv
--- Lemma: n2iAdd               Q.E.D.
--- Lemma: n2iNonNeg            Q.E.D.
--- Lemma: n2i2n                Q.E.D.
--- Lemma: i2n2i                Q.E.D.
--- Lemma: addRightUnit         Q.E.D.
--- Lemma: lteEquiv_ltr
---   Step: 1 (2 way case split)
---     Step: 1.1               Q.E.D.
---     Step: 1.2.1             Q.E.D.
---     Step: 1.2.2             Q.E.D.
---     Step: 1.2.3             Q.E.D.
---     Step: 1.2.4             Q.E.D.
---     Step: 1.Completeness    Q.E.D.
---   Result:                   Q.E.D.
--- Lemma: lteEquiv_rtl
---   Step: 1                   Q.E.D.
---   Step: 2                   Q.E.D.
---   Step: 3                   Q.E.D.
---   Step: 4                   Q.E.D.
---   Step: 5                   Q.E.D.
---   Step: 6                   Q.E.D.
---   Step: 7 (2 way case split)
---     Step: 7.1               Q.E.D.
---     Step: 7.2.1             Q.E.D.
---     Step: 7.2.2             Q.E.D.
---     Step: 7.2.3             Q.E.D.
---     Step: 7.2.4             Q.E.D.
---     Step: 7.2.5             Q.E.D.
---     Step: 7.Completeness    Q.E.D.
---   Result:                   Q.E.D.
--- Lemma: lteEquiv             Q.E.D.
+-- Lemma: ltEquiv        Q.E.D.
+-- Lemma: lteEquiv       Q.E.D.
 -- Functions proven terminating: i2n, n2i, sNatPlus
 -- [Proven] lteEquiv :: Ɐm ∷ Nat → Ɐn ∷ Nat → Bool
 lteEquiv :: TP (Proof (Forall "m" Nat -> Forall "n" Nat -> SBool))
 lteEquiv = do
-    n2ia    <- recall n2iAdd
-    nn      <- recall n2iNonNeg
-    n2i2nId <- recall n2i2n
-    i2n2iId <- recall i2n2i
-    aru     <- recall addRightUnit
-
-    ltr <- calcWith cvc5 "lteEquiv_ltr"
-              (\(Forall @"m" m) (Forall @"n" n) -> (m .>= n) .=> (n2i m .>= n2i n)) $
-              \m n -> [m .>= n]
-                   |- n2i m .>= n2i n
-                    =: cases [ m .== n ==> trivial
-                             , m .>  n ==> let k = some "k" (\d -> m .== n + sSucc d)
-                                        in n2i m .>= n2i n
-                                        ?? m .> n
-                                        =: n2i (n + sSucc k) .>= n2i n
-                                        ?? n2ia `at` (Inst @"m" n, Inst @"n" (sSucc k))
-                                        =: n2i n + n2i (sSucc k) .>= n2i n
-                                        ?? nn `at` Inst @"n" (sSucc k)
-                                        =: sTrue
-                                        =: qed
-                             ]
-
-    rtl <- calc "lteEquiv_rtl"
-                (\(Forall @"m" m) (Forall @"n" n) -> (n2i m .>= n2i n) .=> (m .>= n)) $
-                \m n -> [n2i m .>= n2i n]
-                     |-> let k = n2i m - n2i n
-                     in k .>= 0
-                     =: n2i m .== n2i n + k
-                     ?? i2n2iId `at` Inst @"i" k
-                     =: n2i m .== n2i n + n2i (i2n k)
-                     ?? n2ia `at` (Inst @"m" n, Inst @"n" (i2n k))
-                     =: n2i m .== n2i (n + i2n k)
-                     =: i2n (n2i m) .== i2n (n2i (n + i2n k))
-                     ?? n2i2nId `at` Inst @"n" m
-                     =: m .== i2n (n2i (n + i2n k))
-                     ?? n2i2nId `at` Inst @"n" (n + i2n k)
-                     =: m .== n + i2n k
-                     =: cases [ k .>  0 ==> trivial
-                              , k .<= 0 ==> m .== n + i2n k
-                                         ?? i2n k .== 0
-                                         =: m .== n + 0
-                                         ?? aru
-                                         =: m .== n
-                                         =: m .== n .|| m .> n
-                                         =: m .>= n
-                                         =: qed
-                              ]
+    ltEq <- recall ltEquiv
 
     lemma "lteEquiv"
           (\(Forall m) (Forall n) -> (n2i m .>= n2i n) .== (m .>= n))
-          [proofOf ltr, proofOf rtl]
+          [proofOf ltEq]
+
+-- ** Trichotomy
 
 -- | \(m \geq n \;\lor\; n \geq m\)
 --
 -- >>> runTP ordered
--- Lemma: lteEquiv             Q.E.D.
+-- Lemma: lteEquiv       Q.E.D.
 -- Lemma: ordered
---   Step: 1                   Q.E.D.
---   Step: 2                   Q.E.D.
---   Result:                   Q.E.D.
+--   Step: 1             Q.E.D.
+--   Step: 2             Q.E.D.
+--   Result:             Q.E.D.
 -- Functions proven terminating: i2n, n2i, sNatPlus
 -- [Proven] ordered :: Ɐm ∷ Nat → Ɐn ∷ Nat → Bool
 ordered :: TP (Proof (Forall "m" Nat -> Forall "n" Nat -> SBool))
@@ -785,17 +800,30 @@ ordered = do
 -- | \(m < n \;\lor\; m = n \;\lor\; n < m\)
 --
 -- >>> runTP trichotomy
--- Lemma: ordered              Q.E.D.
--- Lemma: trichotomy           Q.E.D.
+-- Lemma: ltEquiv        Q.E.D.
+-- Lemma: n2iEq          Q.E.D. [Cached]
+-- Lemma: trichotomy
+--   Step: 1             Q.E.D.
+--   Step: 2             Q.E.D.
+--   Step: 3             Q.E.D.
+--   Result:             Q.E.D.
 -- Functions proven terminating: i2n, n2i, sNatPlus
 -- [Proven] trichotomy :: Ɐm ∷ Nat → Ɐn ∷ Nat → Bool
 trichotomy :: TP (Proof (Forall "m" Nat -> Forall "n" Nat -> SBool))
 trichotomy = do
-   pOrdered <- recall ordered
+   ltEq <- recall ltEquiv
+   eq   <- recall n2iEq
 
-   lemma "trichotomy"
-         (\(Forall m) (Forall n) -> m .< n .|| m .== n .|| n .< m)
-         [proofOf pOrdered]
+   calc "trichotomy"
+        (\(Forall m) (Forall n) -> m .< n .|| m .== n .|| n .< m) $
+        \m n -> [] |- (m .< n .|| m .== n .|| n .< m)
+                   ?? ltEq `at` (Inst @"m" m, Inst @"n" n)
+                   =: (n2i m .< n2i n .|| m .== n .|| n .< m)
+                   ?? eq `at` (Inst @"m" m, Inst @"n" n)
+                   =: (n2i m .< n2i n .|| n2i m .== n2i n .|| n .< m)
+                   ?? ltEq `at` (Inst @"m" n, Inst @"n" m)
+                   =: (n2i m .< n2i n .|| n2i m .== n2i n .|| n2i n .< n2i m)
+                   =: qed
 
 -- ** Addition and ordering
 
@@ -830,7 +858,7 @@ addOrder = do
                =: n + o .== m + (o + sSucc k)
                ?? pAddAssoc `at` (Inst @"m" m, Inst @"n" o, Inst @"o" (sSucc k))
                =: n + o .== (m + o) + sSucc k
-               =: m + o .<= n + o
+               =: m + o .< n + o
                =: qed
 
 -- ** Multiplication and ordering

@@ -12,6 +12,7 @@
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE DataKinds           #-}
+{-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE FlexibleInstances   #-}
 {-# LANGUAGE OverloadedStrings   #-}
 {-# LANGUAGE ScopedTypeVariables #-}
@@ -25,22 +26,26 @@ module TestSuite.Basics.Regressions(tests) where
 import Utils.SBVTestFramework
 
 import Data.SBV.Control
-import Data.SBV.Internals (needsValidity, showTDiff)
+import Data.SBV.Internals (SBV(..), needsValidity, showTDiff)
 import Data.Proxy (Proxy(..))
 import Data.SBV.Tools.BVOptimize (maxBV)
 
-import qualified Data.SBV.Char   as C
-import qualified Data.SBV.List   as L
-import qualified Data.SBV.RegExp as R
-import qualified Data.SBV.Set    as S
-import qualified Data.SBV.Maybe  as M
-import qualified Data.SBV.Either as E
-import Data.SBV.Tuple ((^.), _1)
+import qualified Data.SBV.Char    as C
+import qualified Data.SBV.Dynamic as D
+import qualified Data.SBV.List    as L
+import qualified Data.SBV.RegExp  as R
+import qualified Data.SBV.Set     as S
+import qualified Data.SBV.Maybe   as M
+import qualified Data.SBV.Either  as E
+import Data.SBV.Tuple ((^.), _1, untuple)
 
+import Control.Monad (forM_)
 import Control.Monad.Except (catchError)
+import Test.Tasty.HUnit (assertEqual)
 
 import Control.Exception (try, evaluate, SomeException)
 import Data.List         (isInfixOf, isPrefixOf)
+import Data.List.NonEmpty (NonEmpty(..))
 import System.FilePath   ((</>))
 import System.IO.Temp    (withSystemTempDirectory)
 
@@ -199,8 +204,9 @@ valueOf f = show <$> satWith z3 f
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.Regressions"
-   [ -- A backslash in a string is a character like any other, it does not start an escape sequence
-     run "regress_strBackslash"   $ show <$> proveWith z3 (\(s :: SString) -> s .== literal "\\u{41}" .=> s .== literal "A")
+   [ concreteTests
+     -- A backslash in a string is a character like any other, it does not start an escape sequence
+   , run "regress_strBackslash"   $ show <$> proveWith z3 (\(s :: SString) -> s .== literal "\\u{41}" .=> s .== literal "A")
    , run "regress_regexBackslash" $ show <$> satWith   z3 (\(s :: SString) -> s `R.match` R.Literal "\\u{41}" .&& L.length s .== 1)
 
      -- A character has a non-negative code, even after the assertions are reset
@@ -649,3 +655,146 @@ stack nm mk = run nm $ do
                                           r2 <- checkSat
                                           pure (r1, r2)
    pure $ "pop:   " ++ show viaPop ++ "\nreset: " ++ show viaReset
+
+concreteTests :: TestTree
+concreteTests = testGroup "concrete"
+  [ goldenString "regress_tupleFloatOrder" $ pure $ unlines $ "(x,y)  (x < y,x <= y,x > y,x >= y)" :
+      [ show (a, b) ++ "  " ++ show (x .< y, x .<= y, x .> y, x .>= y)
+      | (a, b) <- pairs, let x = literal a, let y = literal b ]
+  , testCase "literal tuple ordering agrees with Haskell" $
+      forM_ pairs $ \(a, b) -> do
+        let x = literal a
+            y = literal b
+        assertEqual (show (a, b)) (Just True)     (unliteral (matches a b x y))
+        assertEqual (show (a, b)) (Just (a == b)) (unliteral (x .== y))
+        assertEqual (show (a, b)) (Just (a /= b)) (unliteral (x ./= y))
+  , testCase "symbolic tuple ordering agrees with Haskell" $
+      assertIsThm $ \(x :: STuple Float Integer) y ->
+        sAnd [x .=== literal a .&& y .=== literal b
+              .=> (matches a b x y .&& (x .== y .<=> literal (a == b)) .&& (x ./= y .<=> literal (a /= b)))
+             | (a, b) <- pairs]
+  , testCase "ordering of tuples of symbolic fields agrees with Haskell" $
+      assertIsThm $ \(x :: STuple Float Integer) y ->
+        sAnd [x .=== literal a .&& y .=== literal b .=> matches a b (untuple x) (untuple y) | (a, b) <- pairs]
+  , testCase "NaN ordering for scalars and larger tuples" $ do
+      let n = nan :: Double
+          z = 0   :: Double
+          check f a b = assertEqual (show (a, b)) (Just True) $ unliteral $ matches a b (f a) (f b)
+      check literal n z
+      check literal (z,n) (1,z)
+      check literal (z,n) (z,z)
+      check (untuple . literal) (z,n,z)         (z,z,z)
+      check (untuple . literal) (z,z,z,n)       (z,z,z,z)
+      check (untuple . literal) (n,z,z,z,z)     (z,z,z,z,z)
+      check (untuple . literal) (z,n,z,z,z,z)   (z,z,z,z,z,z)
+      check (untuple . literal) (z,z,n,z,z,z,z) (z,z,z,z,z,z,z)
+      check literal (z,z,z,n,z,z,z,z) (z,z,z,z,z,z,z,z)
+  , testCase "nested symbolic tuple ordering agrees with Haskell" $
+      assertIsThm $ \(x :: SBV ((Float, Integer), Integer)) y ->
+        let a = ((nan, 1), 0)
+            b = ((2,   2), 1)
+        in x .=== literal a .&& y .=== literal b .=> (matches a b x y .&& matches a b (untuple x) (untuple y))
+  , testCase "nested tuple with signed zero" $
+      assertEqual "last field" (Just True) $ unliteral $
+        literal ((0 :: Double, 1 :: Integer), False) .< literal ((-0, 1), True)
+  , testCase "symbolic list in final tuple field" $
+      rejects "Cannot order symbolic lists" $
+        prove $ \(x :: STuple Integer [Integer]) y -> x .< y
+  , testCase "NaN in last field" $
+      assertEqual "unordered" (Just False) $ unliteral $
+        literal (1 :: Integer, nan :: FPHalf) .< literal (1, 2)
+  , goldenString "regress_nanOrder" $ do
+      let n = literal nan :: SFloat
+          v = 2 :: SFloat
+          row desc a b = take 22 (desc ++ repeat ' ') ++ show (a .< b, a .<= b, a .> b, a .>= b)
+      pure $ unlines [ "x = NaN, y = 2        (<,<=,>,>=)"
+                     , row "x vs y"               n v
+                     , row "(x,1) vs (y,2)"       (n, 1 :: SInteger) (v, 2)
+                     , row "Just x vs Just y"     (Just n) (Just v)
+                     , row "Left x vs Left y"     (left n) (left v)
+                     , row "[x] vs [y]"           [n] [v]
+                     , row "x :| [] vs y :| []"   (n :| []) (v :| [])
+                     , row "0 :| [x] vs 0 :| [y]" (0 :| [n]) (0 :| [v])
+                     ]
+  , testGroup "GHC ordering"
+      [ testCase nm $ assertIsThm $ \(x :: SFloat) y ->
+          sAnd [x .=== literal a .&& y .=== literal b .=> p a b x y | (a,b) <- samples]
+      | (nm, p) <-
+          [ ("Float",           matches)
+          , ("Maybe",           \a b x y -> matches (Just a) (Just b) (Just x) (Just y))
+          , ("SMaybe",          \a b x y -> matches (Just a) (Just b) (M.sJust x) (M.sJust y))
+          , ("Either",          \a b x y -> matches (left a) (left b) (left x) (left y))
+          , ("SEither",         \a b x y -> matches (left a) (left b) (E.sLeft x :: SEither Float Integer) (E.sLeft y))
+          , ("list",            \a b x y -> matches [a] [b] [x] [y])
+          , ("list prefix",     \a b x y -> matches [a,1] [b,2] [x,1] [y,2])
+          , ("nested lists",    \a b x y -> matches [[a]] [[b]] [[x]] [[y]])
+          , ("list of pairs",   \a b x y -> matches [(a,a)] [(b,b)] [(x,x)] [(y,y)])
+          , ("pair prefix",     \a b x y -> matches ([a],a) ([b],b) ([x],x) ([y],y))
+          , ("pair suffix",     \a b x y -> matches (a,[a]) (a,[b]) (x,[x]) (x,[y]))
+          , ("NonEmpty head",   \a b x y -> matches (a :| []) (b :| []) (x :| []) (y :| []))
+          , ("NonEmpty tail",   \a b x y -> matches (0 :| [a]) (0 :| [b]) (0 :| [x]) (0 :| [y]))
+          , ("list of Maybe",   \a b x y -> matches [Just a] [Just b] [M.sJust x] [M.sJust y])
+          , ("list of Either",  \a b x y -> matches [Right a :: Either Integer Float] [Right b]
+                                                 [E.sRight x :: SEither Integer Float] [E.sRight y])
+          , ("Maybe extrema",   \a b x y -> smin (M.sJust x) (M.sJust y) .=== literal (min (Just a) (Just b))
+                                    .&& smax (M.sJust x) (M.sJust y) .=== literal (max (Just a) (Just b)))
+          , ("list extrema",    \a b x y -> smin [x] [y] .=== map literal (min [a] [b])
+                                     .&& smax [x] [y] .=== map literal (max [a] [b]))
+          ]
+      ]
+  , testCase "literal SList ordering agrees with Haskell" $
+      forM_ samples $ \(a,b) -> do
+        checkLiteral [a] [b]
+        checkLiteral [a,a] [b]
+        checkLiteral [[a]] [[b]]
+        checkLiteral [(a,a)] [(b,b)]
+        checkLiteral ([a],a) ([b],b)
+        checkLiteral (0 :: Integer,[a]) (0,[b])
+  , testGroup "dynamic signed zero"
+      [ testCase (op ++ " " ++ show k) $ do
+          let p = D.svFPZero k False
+              n = D.svFPZero k True
+          forM_ [(p,n), (n,p)] $ \(x,y) -> do
+            let isZeroResult = SBV (D.svFPIsZero (f x y)) :: SBool
+            assert $ isSymbolic isZeroResult
+            assertIsThm isZeroResult
+            assertEqual "same sign" (Just True) $ D.svAsBool $ D.svStrongEqual (f x x) x
+      | (op, f) <- [("min", D.svFPMin), ("max", D.svFPMax)], k <- [KFloat, KDouble, KFP 5 11] ]
+  , testCase "negate and abs of an algebraic root" $ do
+      r <- sat $ \(x :: SReal) -> x * x .== 2 .&& x .> 0
+      case extractModel r of
+        Nothing -> assertFailure $ show r
+        Just v  -> do let x = literal v :: SReal
+                      assertIsThm $ negate x .< 0 .&& abs x .== x .&& abs (negate x) .== x
+                      assert $ isConcrete (abs (negate (3/2 :: SReal)))
+  , testCase "popCount on Integer" $
+      forM_ [0, 5, -1, -5, 2^(100 :: Int) + 5] $ \n ->
+        assertEqual (show n) (popCount n) (popCount (literal n :: SInteger))
+  , testCase "unbounded shift amount" $ do
+      let huge = 2^(70 :: Int) :: SInteger
+      assertEqual "left"     (Just 0)    $ unliteral $ sShiftLeft  (1 :: SWord8) huge
+      assertEqual "right"    (Just 0)    $ unliteral $ sShiftRight (7 :: SWord8) huge
+      assertEqual "signed"   (Just (-1)) $ unliteral $ sShiftRight (-2 :: SInt8) huge
+      assertEqual "negative" (Just 3)    $ unliteral $ sShiftLeft  (3 :: SWord8) (-huge)
+      assertEqual "small"    (Just 6)    $ unliteral $ sShiftLeft  (3 :: SWord8) (1 :: SInteger)
+  , testCase "zero divisor" $ do
+      rejects "strictly positive" $ evaluate $ sDivides 0 5
+      rejects "strictly positive" $ sat $ \(x :: SInteger) -> sDivides 0 x
+      assertEqual "positive divisor" (Just True) $ unliteral $ sDivides 5 (-10)
+  ]
+  where samples :: [(Float, Float)]
+        samples = [(nan,2), (2,nan), (nan,nan), (0,-0), (-0,0), (1,2), (2,1), (1,1)]
+
+        left :: a -> Either a a
+        left = Left
+
+        checkLiteral :: (Ord a, Show a, SymVal a, OrdSymbolic (SBV a)) => a -> a -> Assertion
+        checkLiteral a b = assertEqual (show (a,b)) (Just True) $ unliteral $ matches a b (literal a) (literal b)
+
+        matches :: (Ord a, OrdSymbolic b) => a -> a -> b -> b -> SBool
+        matches a b x y = sAnd [x .<  y .<=> literal (a <  b), x .<= y .<=> literal (a <= b)
+                               ,x .>  y .<=> literal (a >  b), x .>= y .<=> literal (a >= b)]
+
+        pairs :: [((Float, Integer), (Float, Integer))]
+        pairs = [((0, 1), (2, 2)), ((0, 1), (-0, 2)), ((-0, 2), (0, 1)), ((-0, 1), (0, 1))
+                ,((nan, 1), (2, 2)), ((2, 2), (nan, 1)), ((nan, 1), (nan, 2))]

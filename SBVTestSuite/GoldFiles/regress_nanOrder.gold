@@ -1,0 +1,8 @@
+x = NaN, y = 2        (<,<=,>,>=)
+x vs y                (False,False,False,False)
+(x,1) vs (y,2)        (False,True,False,True)
+Just x vs Just y      (False,True,False,True)
+Left x vs Left y      (False,True,False,True)
+[x] vs [y]            (True,False,True,False)
+x :| [] vs y :| []    (False,True,False,True)
+0 :| [x] vs 0 :| [y]  (True,False,True,False)

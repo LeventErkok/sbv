@@ -179,4 +179,8 @@ instance (OrdSymbolic (SBV a), OrdSymbolic (SBV b), SymVal a, SymVal b) => OrdSy
                       (\b -> either (const sFalse) (b .<)        ecd)
                       eab
 
+  lexLess eab ecd r = either (\a -> either (\c -> lexLess a c r) (const sTrue)         ecd)
+                             (\b -> either (const sFalse)        (\d -> lexLess b d r) ecd)
+                             eab
+
 {- HLint ignore module "Reduce duplication" -}
