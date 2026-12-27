@@ -31,7 +31,7 @@ module Data.SBV.Control.Utils (
      , SMTFunction(..), getQueryState, modifyQueryState, getConfig, getObjectives, getUIs
      , getSBVAssertions, getObservables
      , checkSat, checkSatUsing, recordCheckSatResult, recordRawResult, abductState, checkInfiniteCases, getAllSatResult
-     , inNewContext, freshVar, freshVar_
+     , inNewContext, freshVar, freshVar_, sObserve
      , getTopLevelInputs, parse, unexpected
      , timeout, queryDebug, retrieveResponse, runProofOn, executeQuery
      , registerObjectives, getObjectiveValues, getObjectiveInfo, getModel, getModelAtIndex
@@ -74,7 +74,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , GeneralizedCV(..), ExtCV(..)
                               )
 
-import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, State(..), svToSV, symbolicEnv, SymbolicT, ADTOp(..), SeqOp(..)
+import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, recordObservable, State(..), svToSV, symbolicEnv, SymbolicT, ADTOp(..), SeqOp(..)
                               , MonadQuery(..), QueryContext(..), VarContext(..), ModelState(..)
                               , registerLabel, svMkSymVar, validationRequested, checkMeasureContext
                               , isSafetyCheckingIStage, isSetupIStage, isRunIStage, IStage(..), QueryT(..)
@@ -100,9 +100,9 @@ import Data.SBV.SMT.Utils   ( showTimeoutValue, alignPlain, debug
                             )
 
 import Data.SBV.Utils.ExtractIO
-import Data.SBV.Utils.Lib       (qfsToString, unBar, mapToSortedList, showText)
+import Data.SBV.Utils.Lib       (qfsToString, unBar, mapToSortedList, showText, checkObservableName)
 import Data.SBV.Utils.SExpr
-import Data.SBV.Utils.PrettyNum (cvToSMTLib)
+import Data.SBV.Utils.PrettyNum (cvToSMTLibWith, solverRoundingMode)
 
 import Data.SBV.Control.Types
 
@@ -303,6 +303,19 @@ inNewContext act = do st@State{rconstMap, rProgInfo} <- queryState
                       let new = progValidity progInfo `Map.difference` previous
                       syncUpSolver st progInfo{progValidity = new} rconstMap is
                       pure r
+
+-- | Generalization of 'Data.SBV.sObserve'. A query must send any new
+-- definitions to the solver before subsequent uses of the observed term.
+sObserve :: MonadSymbolic m => String -> SVal -> m ()
+sObserve nm x
+  | Just bad <- checkObservableName nm = error bad
+  | True = do st <- symbolicEnv
+              liftIO $ do qs <- readIORef (rQueryState st)
+                          case qs of
+                            Nothing -> observe st
+                            Just{}  -> runReaderT (runQueryT (inNewContext observe)) st
+  where observe st = do sv <- svToSV st x
+                        recordObservable st (T.pack nm) (const True) sv
 
 -- | Generalization of 'Data.SBV.Control.freshVar_'
 freshVar_ :: forall a m. (MonadIO m, MonadQuery m, SymVal a) => m (SBV a)
@@ -1978,7 +1991,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                              reject = prefix <> ".reject"
 
                                                              -- convert a constant
-                                                             scv = cvToSMTLib
+                                                             scv = cvToSMTLibWith (solverRoundingMode cfg)
 
                                                              ats       = init ts
                                                              params    = [prefix <> ".arg." <> showText i | i <- [0 .. length ats - 1]]

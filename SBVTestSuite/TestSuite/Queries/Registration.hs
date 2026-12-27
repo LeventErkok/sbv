@@ -31,7 +31,8 @@ import System.IO.Temp (withSystemTempDirectory)
 import qualified System.Timeout as Timeout
 
 import Data.SBV.Control
-import Data.SBV.Internals ( QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
+import qualified Data.SBV.Trans as Trans
+import Data.SBV.Internals ( unSBV, QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
                           , sendRequestToSolver, sendStringToSolver, retrieveResponseFromSolver)
 import Utils.SBVTestFramework hiding (sRNE, sRNA, sRTP, sRTN, sRTZ)
 
@@ -97,6 +98,28 @@ tests = testGroup "Queries.Registration"
         checkSat
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
+  , testGroup "query sObserve"
+      [ testCase nm $ do
+          (v, obs) <- runSMTWith cfg $ do
+            x <- sInteger "x"
+            query $ do
+              Trans.sObserve "product" (unSBV (x * 7))
+              constrain $ x * 7 .== 21
+              ensureSat
+              (,) <$> getValue x <*> getObservables
+          v == 3 && (fromCV @Integer <$> lookup (T.pack "product") obs) == Just 21 @? show (v, obs)
+      | (nm, cfg) <- [("z3", z3), ("cvc5", cvc5)]]
+  , testCase "direction with floating point" $ do
+      r <- runSMTWith cvc5 $ do
+        d <- free @Direction "d"
+        x <- sFloat "x"
+        m <- free @RoundingMode "m"
+        constrain $ d .== literal RNE .&& x + 1 .== 2 .&& m .== literal RoundTowardZero
+        query $ ensureSat >> ((,) <$> getValue d <*> getValue m)
+      show r == show (RNE, RoundTowardZero) @? show r
+  , testGroup "reserved SMT names"
+      [ testCase n $ expectSBVError ["reserved"] $ sat $ (uninterpret n :: SInteger) .== 1
+      | n <- ["true", "false", "Int", "String", "Array", "Seq", "Set", "RegLan", "SBVTuple2", "|true|"]]
   , floatingPointLogic
   , recursiveLogic
   , queryModelReads

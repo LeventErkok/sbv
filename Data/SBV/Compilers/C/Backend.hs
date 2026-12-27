@@ -2640,22 +2640,23 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
         -- Ite and short-circuit booleans are scheduled separately; only total
         -- bit-vector Ite can reach this dispatch through eager speculation.
         regular = fromMaybe legacy $ chooseLowering
-          [ arrayExpr cfg (`lookup` functionNames) (`lookup` structuredLambdaNames) op opArgs resultSV renderedArgs
-          , tableExpr cfg (showSV env) op resultSV
-          , setExpr cfg op opArgs (kindOf resultSV) renderedArgs
-          , nonLinearExpr cfg op opArgs (kindOf resultSV) renderedArgs
-          , regexExpr cfg op resultSV renderedArgs
-          , textExpr cfg op opArgs (kindOf resultSV) renderedArgs
-          , listExpr cfg op opArgs resultSV renderedArgs
-          , adtExpr cfg adts op opArgs resultSV renderedArgs
-          , tupleExpr op opArgs resultSV renderedArgs
-          , gmpExpr cfg op opArgs (kindOf resultSV) renderedArgs
-          , bitVectorCastExpr (cgInteger cfg) op opArgs (kindOf resultSV) renderedArgs
-          , arbitraryFPExpr cfg consts op opArgs (kindOf resultSV) renderedArgs
-          , nativeFPExpr consts op opArgs (kindOf resultSV) renderedArgs
-          , nativeBVExpr (cgInteger cfg) op opArgs (kindOf resultSV) renderedArgs
-          , nativeBVOverflowExpr op opArgs renderedArgs
-          , wideBVExpr op opArgs (kindOf resultSV) renderedArgs
+          [ arrayExpr            cfg (`lookup` functionNames) (`lookup` structuredLambdaNames)
+                                                  op opArgs resultSV          renderedArgs
+          , tableExpr            cfg (showSV env) op        resultSV
+          , setExpr              cfg              op opArgs (kindOf resultSV) renderedArgs
+          , nonLinearExpr        cfg              op opArgs (kindOf resultSV) renderedArgs
+          , regexExpr            cfg              op        resultSV          renderedArgs
+          , textExpr             cfg              op opArgs (kindOf resultSV) renderedArgs
+          , listExpr             cfg              op opArgs resultSV          renderedArgs
+          , adtExpr              cfg adts         op opArgs resultSV          renderedArgs
+          , tupleExpr            cfg              op opArgs resultSV          renderedArgs
+          , gmpExpr              cfg              op opArgs (kindOf resultSV) renderedArgs
+          , bitVectorCastExpr    (cgInteger cfg)  op opArgs (kindOf resultSV) renderedArgs
+          , arbitraryFPExpr      cfg consts       op opArgs (kindOf resultSV) renderedArgs
+          , nativeFPExpr             consts       op opArgs (kindOf resultSV) renderedArgs
+          , nativeBVExpr         (cgInteger cfg)  op opArgs (kindOf resultSV) renderedArgs
+          , nativeBVOverflowExpr                  op opArgs                   renderedArgs
+          , wideBVExpr                            op opArgs (kindOf resultSV) renderedArgs
           ]
 
         legacy = expressionLowering [] (p op renderedArgs)

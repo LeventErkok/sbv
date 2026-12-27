@@ -32,7 +32,7 @@ module Data.SBV.Compilers.C.Tuple
   , kindTag
   ) where
 
-import Data.List                       (nub, sortOn)
+import Data.List                       (nub, sortOn, tails)
 import qualified Data.Set as Set
 
 import Text.PrettyPrint.HughesPJ
@@ -48,7 +48,7 @@ import Data.SBV.Compilers.C.Types      ( elementCType, kindTag, tupleCType, tupl
                                      , tupleOwnedInitName, tupleOwnedSetName, tupleOwnedCloneName, tupleOwnedReleaseName
                                      , textCloneName, textReleaseName
                                      )
-import Data.SBV.Compilers.C.Value      (managedValueClone, managedValueRelease, valueDriverInit, valueNeedsOwnership)
+import Data.SBV.Compilers.C.Value      (byValueEqual, managedValueClone, managedValueRelease, valueDriverInit, valueNeedsOwnership)
 import Data.SBV.Compilers.CodeGen      (CgConfig)
 import Data.SBV.Core.Data
 import Data.SBV.Core.Kind              (expandKinds)
@@ -250,15 +250,18 @@ tupleConst renderValue (CV kind@(KTuple fieldKinds) (CTuple fieldValues))
   = error $ "SBV->C: Malformed tuple constant " ++ show (CV kind (CTuple fieldValues))
 tupleConst _ _ = Nothing
 
--- | Lower tuple construction, projection, conditionals, and labels. Other
--- operators are left to the scalar pipeline; SBV normally expands structural
--- comparisons into field operations before code generation.
-tupleExpr :: Op -> [SV] -> SV -> [Doc] -> Maybe CLowering
-tupleExpr op svs resultSV args
+-- | Lower tuple construction, projection, comparison and labels.
+tupleExpr :: CgConfig -> Op -> [SV] -> SV -> [Doc] -> Maybe CLowering
+tupleExpr cfg op svs resultSV args
   | not (isTuple resultKind || any isTuple svs)
   = Nothing
   | True
   = case (op, svs, args) of
+      (Equal strong, [x, _], [a, b])
+        -> lower $ byValueEqual cfg strong (kindOf x) a b
+      (NotEqual, x:_:_, rendered)
+        -> lower $ parens $ fsep $ punctuate (text " &&")
+              [text "!" P.<> parens (byValueEqual cfg False (kindOf x) a b) | a:bs <- tails rendered, b <- bs]
       (TupleConstructor arity, fields, renderedFields)
         | KTuple fieldKinds <- resultKind
         , arity == length fieldKinds

@@ -135,6 +135,7 @@ import Data.SBV.Lambda
 import Data.SBV.Utils.ExtractIO (ExtractIO)
 
 import Data.SBV.Control.Types  (CheckSatResult(Unsat))
+import Data.SBV.Control.Utils  (sObserve)
 import Data.SBV.Provers.Prover (defaultSMTCfg, SafeResult(..), defs2smt, prove, proveWith, checkProof)
 import Data.SBV.SMT.SMT        (ThmResult(..), showModel)
 import Data.SBV.SMT.Utils      (debug)
@@ -1117,23 +1118,24 @@ instance (HasKind a, SymVal a) => EqSymbolic (SBV a) where
   SBV x .=== SBV y = SBV (svStrongEqual x y)
 
   -- Custom version of distinct that generates better code for base types
-  distinct []                                             = sTrue
-  distinct [_]                                            = sTrue
-  distinct xs | all isConc xs                             = checkDiff xs
-              | [SBV a, SBV b] <- xs, a `is` svBool True  = SBV $ svNot b
-              | [SBV a, SBV b] <- xs, b `is` svBool True  = SBV $ svNot a
-              | [SBV a, SBV b] <- xs, a `is` svBool False = SBV b
-              | [SBV a, SBV b] <- xs, b `is` svBool False = SBV a
+  distinct []                                               = sTrue
+  distinct [_]                                              = sTrue
+  distinct xs@(x0:_)
+              | all isConc xs                               = checkDiff xs
+              -- SMT distinct uses object equality inside aggregates, unlike (./=).
+              | containsFloats k, not (isSomeKindOfFloat k) = checkDiff xs
+              | [SBV a, SBV b] <- xs, a `is` svBool True    = SBV $ svNot b
+              | [SBV a, SBV b] <- xs, b `is` svBool True    = SBV $ svNot a
+              | [SBV a, SBV b] <- xs, a `is` svBool False   = SBV b
+              | [SBV a, SBV b] <- xs, b `is` svBool False   = SBV a
               -- 3 booleans can't be distinct!
-              | (x : _ : _ : _) <- xs, isBool x           = sFalse
-              | True                                      = SBV (SVal KBool (Right (cache r)))
-    where r st = do xsv <- mapM (sbvToSV st) xs
+              | (x : _ : _ : _) <- xs, isBool x             = sFalse
+              | True                                        = SBV (SVal KBool (Right (cache r)))
+    where k    = kindOf x0
+          r st = do xsv <- mapM (sbvToSV st) xs
                     newExpr st KBool (SBVApp NotEqual xsv)
 
-          -- We call this in case all are concrete, which will
-          -- reduce to a constant and generate no code at all!
-          -- Note that this is essentially the same as the default
-          -- definition, which unfortunately we can no longer call!
+          -- Pairwise inequality also folds fully concrete arguments.
           checkDiff []     = sTrue
           checkDiff (a:as) = sAll (a ./=) as .&& checkDiff as
 
@@ -1673,7 +1675,7 @@ checkMeasure check cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments
                   builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
                   startMap     = Map.union initMap builtinMap
 
-              svMap <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap (F.toList liAssignments)
+              svMap <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap info
 
               let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
                   mFormal     = applyM formalSVals
@@ -1881,7 +1883,7 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssig
                                   builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
                                   startMap     = Map.union initMap builtinMap
 
-                              _ <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap (F.toList liAssignments)
+                              _ <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap info
 
                               let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
                                   mFormal     = applyM formalSVals
@@ -1914,7 +1916,7 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssig
                   builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
                   startMap     = Map.union initMap builtinMap
 
-              svMap <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap (F.toList liAssignments)
+              svMap <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap info
 
               let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
                   mFormal     = applyM formalSVals
@@ -1922,7 +1924,6 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssig
               -- One-step unfolding: for each recursive call, replay the function body
               -- with the call's arguments substituted for the formal parameters.
               -- This gives the solver base-case behavior without assuming totality.
-              let dagList = F.toList liAssignments
               liftIO $ F.for_ recCalls $ \(rcSV, callArgSVs) -> do
                 let -- Map the call's arguments through svMap to get the fresh session SVs
                     mappedCallArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
@@ -1933,7 +1934,7 @@ checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssig
                     unfoldStartMap     = Map.union unfoldInitMap builtinMap
 
                 -- Replay the entire function body with the call's args
-                unfoldSvMap <- replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs unfoldStartMap dagList
+                unfoldSvMap <- replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs unfoldStartMap info
 
                 -- The unfolded output SV
                 let unfoldedOutputSV = Map.findWithDefault liOutput liOutput unfoldSvMap
@@ -2583,7 +2584,7 @@ checkMutualMeasure check cfgIn members (MeasureEval applyM) = go members
                       initMap      = Map.fromList (constMapping ++ paramMapping)
                       builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
                       startMap     = Map.union initMap builtinMap
-                  svMap <- liftIO $ replayDAG cfgIn st groupBarNames sessionFuncs startMap (F.toList liAssignments)
+                  svMap <- liftIO $ replayDAG cfgIn st groupBarNames sessionFuncs startMap info
                   let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
                       mFormal     = applyM formalSVals
                   pure (svMap, mFormal)
@@ -2646,13 +2647,33 @@ groupLines ms = case map (prettyFuncNm . fst) ms of
 -- Calls to other DEFINED functions (present in the parent state's rDefns) are replayed as actual calls.
 -- All other Uninterpreted references (uninterpreted constants, free functions, sentinels)
 -- are replaced with fresh variables since they aren't defined in the fresh proveWith session.
-replayDAG :: SMTConfig -> State -> Set.Set String -> Set.Set String -> Map.Map SV SV -> [(SV, SBVExpr)] -> IO (Map.Map SV SV)
-replayDAG cfg st recFuncNames definedFuncs startMap dag = do
+replayDAG :: SMTConfig -> State -> Set.Set String -> Set.Set String -> Map.Map SV SV -> LambdaInfo -> IO (Map.Map SV SV)
+replayDAG cfg st recFuncNames definedFuncs startMap LambdaInfo{liAssignments, liTables} = do
   let n = length dag
   let nms = intercalate ", " (map unBar (Set.toList recFuncNames))
   debug cfg ["[MEASURE] replayDAG {" <> T.pack nms <> "}: replaying " <> showText n <> " node(s)"]
   go startMap dag
-  where -- Map an SV through the svMap. If it's not found, it's an external captured variable
+  where dag    = F.toList liAssignments
+        tables = Map.fromList liTables
+
+        -- Table indices belong to the original state. Rebuild each table
+        -- from the same mapped variables as the rest of the expression.
+        remap svMap (LkUp (idx, ak, rk, len) i d)
+          | Just elts <- Map.lookup (idx, ak, rk) tables
+          = do (i', svMap1)    <- mapArg svMap i
+               (d', svMap2)    <- mapArg svMap1 d
+               (elts', svMap3) <- mapArgs svMap2 elts
+               idx'            <- getTableIndex st ak rk elts'
+               pure (LkUp (idx', ak, rk, len) i' d', svMap3)
+          | True
+          = error $ "SBV.replayDAG: Missing lookup table " ++ show idx
+        remap svMap (IEEEFP (FP_Cast fk tk sv)) = do
+          (sv', svMap') <- mapArg svMap sv
+          pure (IEEEFP (FP_Cast fk tk sv'), svMap')
+        -- SVs within a nested array lambda belong to that lambda's own DAG.
+        remap svMap op = pure (op, svMap)
+
+        -- Map an SV through the svMap. If it's not found, it's an external captured variable
         -- (e.g., from a higher-order function's closure). Create a fresh unconstrained variable
         -- for it to avoid leaking foreign-context SVals into the current state.
         mapArg svMap a = case Map.lookup a svMap of
@@ -2668,29 +2689,20 @@ replayDAG cfg st recFuncNames definedFuncs startMap dag = do
         go svMap []                = pure svMap
         go svMap ((sv, expr):rest) = do
           let SBVApp op args = expr
-          (mappedArgs, svMap') <- mapArgs svMap args
+          (mappedArgs, svMap1) <- mapArgs svMap args
+          (mappedOp, svMap')   <- remap svMap1 op
           newSV' <- case op of
                       -- For recursive calls (self or mutual), create a fresh uninterpreted value instead of replaying
                       Uninterpreted nm | nm `Set.member` Set.map T.pack recFuncNames -> newInternalVariable st (kindOf sv)
                       -- For calls to other defined functions (e.g., partition), replay properly
-                      Uninterpreted nm | nm `Set.member` Set.map T.pack definedFuncs -> do
-                                          let mappedOp = mapOpSVs (\a -> Map.findWithDefault a a svMap') op
-                                          newExpr st (kindOf sv) (SBVApp mappedOp mappedArgs)
+                      Uninterpreted nm | nm `Set.member` Set.map T.pack definedFuncs -> newExpr st (kindOf sv) (SBVApp mappedOp mappedArgs)
                       -- For everything else that's Uninterpreted (free functions, sentinels, etc.),
                       -- create fresh values since they aren't defined in the proveWith session
                       Uninterpreted{} -> newInternalVariable st (kindOf sv)
                       UnmatchedSCase{} -> newInternalVariable st (kindOf sv)
                       -- For all other operations (arithmetic, list ops, etc.), replay properly
-                      _ -> do let mappedOp = mapOpSVs (\a -> Map.findWithDefault a a svMap') op
-                              newExpr st (kindOf sv) (SBVApp mappedOp mappedArgs)
+                      _ -> newExpr st (kindOf sv) (SBVApp mappedOp mappedArgs)
           go (Map.insert sv newSV' svMap') rest
-
--- | Map any SVs embedded directly in an Op (e.g., in LkUp, FP_Cast)
-mapOpSVs :: (SV -> SV) -> Op -> Op
-mapOpSVs f (LkUp p sv1 sv2)                  = LkUp p (f sv1) (f sv2)
-mapOpSVs f (IEEEFP (FP_Cast fk tk sv))       = IEEEFP (FP_Cast fk tk (f sv))
-mapOpSVs _ (ArrayInit (Right lambdaDef))       = ArrayInit (Right lambdaDef)  -- Lambda-local SVs must not be mapped in the enclosing DAG.
-mapOpSVs _ op                                 = op
 
 -- | Compute the reaching conditions for each SV: under what boolean conditions
 -- does the SV's value contribute to the output? Propagates conditions top-down

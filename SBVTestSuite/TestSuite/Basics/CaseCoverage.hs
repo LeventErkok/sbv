@@ -18,20 +18,47 @@
 
 module TestSuite.Basics.CaseCoverage (tests) where
 
+import Data.Data (Data, cast, gmapQ)
 import Data.List (isInfixOf)
+import qualified Language.Haskell.TH as TH
+import Language.Haskell.TH.Quote (quoteExp)
 import qualified Data.Map.Strict as Map
 import Data.SBV.Tuple (tuple)
 import Test.Tasty.HUnit (assertBool)
-import Utils.SBVTestFramework
+import Utils.SBVTestFramework hiding (STuple2, sTrue)
 
 data Packet = Packet Integer [Integer] deriving Show
 data Choice = Plain | Extra Integer deriving Show
 
-mkSymbolic [''Packet, ''Choice]
+data Tuple2 = Single Integer | Missing deriving Show
+
+mkSymbolic [''Packet, ''Choice, ''Tuple2]
+
+-- A user type named Tuple2 is not a pair.
+unwrap :: STuple2 -> SInteger
+unwrap t = [sCase| t of
+                     Single x -> x
+                     Missing  -> 0 |]
+
+-- Inspect the splice, since the solver may share identical subterms later.
+scrutineeUses :: [Int]
+scrutineeUses = $(do
+  let count :: Data a => a -> Int
+      count x | Just (TH.VarE n) <- cast x, TH.nameBase n == "sample" = 1
+              | True                                                  = sum (gmapQ count x)
+      uses q = do e <- quoteExp q "sample x of { Just v | v .> 0 -> v; _ -> 0 }"
+                  pure $ TH.LitE $ TH.IntegerL $ toInteger $ count e
+  TH.ListE <$> mapM uses [sCase, pCase])
 
 tests :: TestTree
 tests = testGroup "Basics.CaseCoverage"
-  [ complete "Maybe in a tuple" optional
+  [ testCase "user Tuple2" $ assertIsThm $ \x -> unwrap (sSingle x) .== x
+  , testCase "guard shadowing sTrue" $ assertIsThm $ \m ->
+      [sCase| m of
+                Just sTrue | sTrue -> 1
+                _                  -> 0 |] .== ite (m .== literal (Just True)) 1 (0 :: SInteger)
+  , testCase "single scrutinee" $ scrutineeUses == [1, 1] @? show scrutineeUses
+  , complete "Maybe in a tuple" optional
   , complete "list in a single-constructor ADT" packet
   , complete "Either and user constructors" choice
   , complete "wildcards cover the remaining pairs" mixed

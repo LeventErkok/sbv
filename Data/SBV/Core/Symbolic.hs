@@ -48,7 +48,7 @@ module Data.SBV.Core.Symbolic
   , NamedSymVar(..), Name, UserInputs, Inputs(..), getSV, swNodeId
   , getUserName', getUserName
   , lookupInput , getSValPathCondition, extendSValPathCondition
-  , getTableIndex, sObserve
+  , getTableIndex
   , SBVPgm(..), MonadSymbolic(..), SymbolicT, Symbolic, runSymbolic, mkNewState, runSymbolicInState, State(..), SMTDef(SMTDef), smtDefWithInfo, smtDefInfo, smtDefEq, conflictError, NameRole(..), claimName, withNewIncState, IncState(..), incrementInternalCounter, incrementFreshNameCounter
   , inSMTMode, SBVRunMode(..), IStage(..), Result(..), ResultInp(..), UICodeKind(..), UIName(..)
   , registerKind, registerLabel, recordObservable
@@ -108,7 +108,7 @@ import Data.SBV.Core.Kind
 import Data.SBV.Core.Concrete
 import Data.SBV.SMT.SMTLibNames
 import Data.SBV.Utils.TDiff   (Timing)
-import Data.SBV.Utils.Lib     (stringToQFS, checkObservableName, barify, mapToSortedList, showText)
+import Data.SBV.Utils.Lib     (stringToQFS, barify, mapToSortedList, showText)
 import Data.SBV.Utils.Numeric (RoundingMode)
 
 import Data.Containers.ListUtils (nubOrd)
@@ -1680,7 +1680,7 @@ checkArrayIndices root p
 -- | Retain the enclosing declarations while registering fields containing ADT references.
 registerKindIn :: [Kind] -> State -> Kind -> Kind -> IO ()
 registerKindIn env st root k
-  | KADT sortName _ _ <- k, isReserved sortName || sortName == "Unicode"
+  | KADT sortName _ _ <- k, not (isRoundingMode k), isReserved sortName || sortName == "Unicode"
   = error $ "SBV: " ++ show sortName ++ " is a reserved sort; please use a different name."
   | True
   = do -- Adding a kind to the incState is tricky; we only need to add it
@@ -2343,16 +2343,6 @@ addSValOptGoal obj = do st <- symbolicEnv
                                            $ noInteractive [ "Adding an optimization objective:"
                                                            , "  Objective: " ++ show obj
                                                            ]
-
--- | Generalization of 'Data.SBV.sObserve'
-sObserve :: MonadSymbolic m => String -> SVal -> m ()
-sObserve m x
-  | Just bad <- checkObservableName m
-  = error bad
-  | True
-  = do st <- symbolicEnv
-       liftIO $ do xsv <- svToSV st x
-                   recordObservable st (T.pack m) (const True) xsv
 
 -- | Generalization of 'Data.SBV.outputSVal'
 outputSVal :: MonadSymbolic m => SVal -> m ()

@@ -10,7 +10,8 @@
 -- for an example use case.
 --
 -- If the initial condition is unsatisfiable, both searches return 'Left'
--- without taking a transition, even when no depth limit was given.
+-- without taking a transition. They also check periodically whether any
+-- paths remain, so even an unbounded search can stop at a dead end.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE FlexibleContexts #-}
@@ -117,11 +118,13 @@ bmcWith kind cfg mbLimit chatty setup initial trans goal
                                     Unk    -> do when chatty $ io $ putStrLn $ what ++ ": Backend solver said unknown at iteration " ++ show  i
                                                  pure $ Left $ what ++ ": Solver said unknown in iteration " ++ show i
                                     Unsat  -> do pop 1
-                                                 -- At depth zero, check the initial condition alone.
-                                                 -- An impossible start makes every longer path impossible.
-                                                 emptyStart <- if i == 0 then (== Unsat) <$> checkSat else pure False
-                                                 if emptyStart
-                                                    then pure $ Left $ what ++ ": Unsatisfiable initial condition."
+                                                 -- Check the path alone at zero and powers of two.
+                                                 -- This costs only logarithmically many extra checks.
+                                                 dead <- if popCount i <= 1 then (== Unsat) <$> checkSat else pure False
+                                                 if dead
+                                                    then pure $ Left $ what ++ if i == 0
+                                                         then ": Unsatisfiable initial condition."
+                                                         else ": No paths remain at depth " ++ show i ++ "."
                                                     else do nextState <- create
                                                             constrain $ curState `trans` nextState
                                                             go (i+1) nextState (curState : sofar)

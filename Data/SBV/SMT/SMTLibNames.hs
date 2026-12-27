@@ -13,26 +13,28 @@
 
 module Data.SBV.SMT.SMTLibNames (isReserved, isSBVInternalName, sbvPrefix, sbvHiddenPrefix, hasSBVPrefix, sbvName, sbvHiddenName) where
 
-import Data.Char (toLower, isDigit)
+import Data.Char (isDigit)
 import Data.List (isPrefixOf)
 
--- | Names reserved by SMTLib, all lower-case. This list is current as of Dec 6 2015; but of course
--- there's no guarantee it'll stay that way.
+-- | SMT-LIB symbols are case sensitive. Include the lowercase spellings
+-- historically reserved by SBV as well as the built-in sort names.
 smtLibReservedNames :: [String]
-smtLibReservedNames = map (map toLower)
-                        [ "Int", "Real", "List", "Array", "Bool", "FP", "FloatingPoint", "fp", "String"
-                        , "!", "_", "as", "BINARY", "DECIMAL", "exists", "HEXADECIMAL", "forall", "let", "NUMERAL", "par", "STRING", "CHAR"
-                        , "assert", "check-sat", "check-sat-assuming", "declare-const", "declare-fun", "declare-sort", "define-fun", "define-fun-rec"
-                        , "define-sort", "echo", "exit", "get-assertions", "get-assignment", "get-info", "get-model", "get-option", "get-proof", "get-unsat-assumptions"
-                        , "get-unsat-core", "get-value", "pop", "push", "reset", "reset-assertions", "set-info", "set-logic", "set-option", "match"
-                        --
-                        -- The following are most likely Z3 specific
-                        , "interval", "assert-soft"
-                        ]
+smtLibReservedNames = [ "Int", "Real", "List", "Array", "Bool", "FP", "FloatingPoint", "String"
+                      , "int", "real", "list", "array", "bool", "fp", "floatingpoint", "string"
+                      , "binary", "decimal", "hexadecimal", "numeral", "char"
+                      , "true", "false", "Seq", "Set", "RegLan", "BitVec", "RoundingMode", "Float16", "Float32", "Float64", "Float128"
+                      , "!", "_", "as", "BINARY", "DECIMAL", "exists", "HEXADECIMAL", "forall", "let", "NUMERAL", "par", "STRING", "CHAR"
+                      , "assert", "check-sat", "check-sat-assuming", "declare-const", "declare-fun", "declare-sort", "define-fun", "define-fun-rec"
+                      , "define-sort", "echo", "exit", "get-assertions", "get-assignment", "get-info", "get-model", "get-option", "get-proof", "get-unsat-assumptions"
+                      , "get-unsat-core", "get-value", "pop", "push", "reset", "reset-assertions", "set-info", "set-logic", "set-option", "match"
+                      --
+                      -- The following are most likely Z3 specific
+                      , "interval", "assert-soft"
+                      ] ++ ["SBVTuple" ++ show n | n <- [0 .. 8 :: Int]]
 
--- | Is this name reserved? Note that we'll ignore case in checking here. This is probably over-cautious.
+-- | Quoting a symbol does not distinguish it from the same unquoted name.
 isReserved :: String -> Bool
-isReserved = (`elem` smtLibReservedNames)
+isReserved nm = unBar nm `elem` smtLibReservedNames
 
 -- | Does this name coincide with the names SBV generates for the variables it creates? These are of the
 -- form @s12@ for top-level values, @l3_s12@ for values at a nested level (i.e., variables bound by quantifiers,
@@ -47,8 +49,9 @@ isSBVInternalName nm = case unBar nm of
                          _                           -> False
   where number r = not (null r) && all isDigit r
 
-        unBar ('|' : r@(_ : _)) | last r == '|' = init r
-        unBar r                                 = r
+unBar :: String -> String
+unBar ('|' : r@(_ : _)) | last r == '|' = init r
+unBar r                                 = r
 
 -- | Every name SBV itself gives to a function, an uninterpreted value, or a chosen value starts with this prefix. These live
 -- in the same namespace as the names users pick, and two entities with the same name are the same symbol for the solver.

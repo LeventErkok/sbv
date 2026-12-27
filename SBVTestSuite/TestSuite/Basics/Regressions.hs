@@ -47,6 +47,7 @@ import Test.Tasty.HUnit (assertEqual)
 import Control.Exception (try, evaluate, SomeException)
 import Data.List         (isInfixOf, isPrefixOf)
 import Data.List.NonEmpty (NonEmpty(..))
+import qualified System.Timeout as Timeout
 import System.FilePath   ((</>))
 import System.IO.Temp    (withSystemTempDirectory)
 
@@ -206,6 +207,32 @@ valueOf f = show <$> satWith z3 f
 tests :: TestTree
 tests = testGroup "Basics.Regressions"
    [ concreteTests
+   , goldenString "regress_bmcDeadEnd" $ do
+       let step (x :: SInteger) y = x .< 1 .&& y .== x + 1
+           search bound = do
+             cover  <- bmcCover  bound False (pure ()) (.== 0) step (.== 2)
+             refute <- bmcRefute bound False (pure ()) (.== 0) step (./= 2)
+             pure [cover, refute]
+       r <- Timeout.timeout 3000000 $ mapM search [Just 6, Nothing]
+       case r of
+         Nothing -> assertFailure "BMC continued after all paths ended"
+         Just rs -> pure $ unlines (map show (concat rs))
+   , testCase "float set predicates" $ do
+       assertIsThm $ \(s :: SSet Float) ->
+         S.isEmpty s .== S.isSubsetOf s S.empty .&& S.isFull s .== S.isSubsetOf S.full s
+       assertIsThm $ \(s :: SSet Double) ->
+         S.disjoint s (S.singleton 1) .== S.notMember 1 s
+       assertIsThm $ \(s :: SSet Float) ->
+         S.isProperSubsetOf s (S.insert (-0) s) .== S.notMember 0 s
+   , testCase "distinct on float tuples" $ do
+       let check a b c = assertIsThm $ \(x :: STuple Float Integer) y z ->
+             x .=== literal (a, 1) .&& y .=== literal (b, 1) .&& z .=== literal (3, 1)
+             .=> (distinct [x, y, z] .== literal c)
+       check nan nan True
+       check 0 (-0) False
+   , testCase "distinct on float ADTs" $
+       expectSBVError ["Unsupported complicated comparison"] $
+         sat $ \(x :: SMaybe Float) y -> distinct [x, y]
    , goldenString "regress_bmcInitial" $ do
        let impossible (x :: SInteger) = x .> 3 .&& x .< 1
            -- Fail immediately if the unbounded search tries to extend an empty path.

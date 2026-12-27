@@ -47,7 +47,7 @@ import Data.SBV.Core.Symbolic ( QueryContext(..), SetOp(..), getUserName, getUse
                               , SMTDef(..), smtLambdaText, ResultInp(..), ProgInfo(..), SpecialRelOp(..), ADTOp(..)
                               )
 
-import Data.SBV.Utils.PrettyNum (smtRoundingMode, cvToSMTLib)
+import Data.SBV.Utils.PrettyNum (solverRoundingMode, cvToSMTLib, cvToSMTLibWith)
 import Data.SBV.Utils.Lib       (showText)
 
 import qualified Data.Generics.Uniplate.Data as G
@@ -611,7 +611,7 @@ declConst cfg (s, c)
   | s == falseSV || s == trueSV
   = []
   | True
-  = defineFun cfg (s, cvtCV c) Nothing
+  = defineFun cfg (s, cvToSMTLibWith (solverRoundingMode cfg) c) Nothing
 
 -- Make a function equality of nm against the internal function fun
 mkRelEq :: Text -> (Text, Text) -> Kind -> Text
@@ -845,7 +845,7 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
         ensureBVOrBool = bvOp || boolOp || bad
         ensureBV       = bvOp || bad
 
-        addRM s = s <> " " <> smtRoundingMode rm
+        addRM s = s <> " " <> solverRoundingMode cfg rm
 
         isZ3 = case name (solver cfg) of
                  Z3 -> True
@@ -992,7 +992,7 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
                 le0  = "(" <> less <> " " <> cvtSV i <> " " <> mkCnst 0 <> ")"
                 gtl  = "(" <> leq  <> " " <> mkCnst l <> " " <> cvtSV i <> ")"
 
-        sh (SBVApp (KindCast f t) [a]) = handleKindCast f t (cvtSV a)
+        sh (SBVApp (KindCast f t) [a]) = handleKindCast cfg f t (cvtSV a)
 
         sh (SBVApp (ArrayInit (Left (f, t))) [a])         = "((as const (Array " <> smtType f <> " " <> smtType t <> ")) " <> cvtSV a <> ")"
         sh (SBVApp (ArrayInit (Right lambdaDef)) [])      = smtLambdaText lambdaDef
@@ -1550,15 +1550,15 @@ applyADT caps op args = case (op, args) of
 -- that a real can only be a source via 'Data.SBV.sRealToSIntegerFloor', which targets 'KUnbounded'. Likewise, a rational
 -- can only be a source via 'Data.SBV.sRationalToSIntegerFloor' and 'Data.SBV.sRationalToSReal'. The remaining directions
 -- are unreachable and left to 'error'.
-handleKindCast :: Kind -> Kind -> Text -> Text
-handleKindCast kFrom kTo a
+handleKindCast :: SMTConfig -> Kind -> Kind -> Text -> Text
+handleKindCast cfg kFrom kTo a
   | kFrom == kTo
   = a
   | True
   = case kFrom of
       KBounded s m -> case kTo of
-                        KReal        -> handleKindCast KUnbounded KReal     (handleKindCast kFrom KUnbounded a)
-                        KRational    -> handleKindCast KUnbounded KRational (handleKindCast kFrom KUnbounded a)
+                        KReal        -> handleKindCast cfg KUnbounded KReal     (handleKindCast cfg kFrom KUnbounded a)
+                        KRational    -> handleKindCast cfg KUnbounded KRational (handleKindCast cfg kFrom KUnbounded a)
                         KBounded _ n -> fromBV (if s then signExtend else zeroExtend) m n
                         KUnbounded   -> if s then "(sbv_to_int " <> a <> ")"
                                              else "(ubv_to_int " <> a <> ")"
@@ -1585,7 +1585,7 @@ handleKindCast kFrom kTo a
   where -- Use round-to-nearest, ties-to-even for all floating-point formats.
         tryFPCast
           | any isSomeKindOfFloat [kFrom, kTo]
-          = handleFPCast kFrom kTo (smtRoundingMode RoundNearestTiesToEven) a
+          = handleFPCast kFrom kTo (solverRoundingMode cfg RoundNearestTiesToEven) a
           | True
           = error $ "SBV.SMTLib2: Unexpected cast from: " ++ show kFrom ++ " to " ++ show kTo
 

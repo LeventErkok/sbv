@@ -18,7 +18,7 @@
 module Data.SBV.Utils.PrettyNum (
         PrettyNum(..), readBin, shex, chex, shexI, sbin, sbinI
       , showCFloat, showCDouble, showHFloat, showHDouble, showBFloat, showFloatAtBase
-      , showSMTFloat, showSMTDouble, smtRoundingMode, cvToSMTLib
+      , showSMTFloat, showSMTDouble, smtRoundingMode, solverRoundingMode, cvToSMTLib, cvToSMTLibWith
       , showNegativeNumber
       ) where
 
@@ -384,9 +384,25 @@ showSMTDouble d
 showSMTRational :: Rational -> Text
 showSMTRational = T.pack . algRealToSMTLib2 . fromRational
 
+-- | cvc5 needs the short, explicitly typed name when a datatype
+-- constructor such as RNE overloads a rounding-mode constant.
+solverRoundingMode :: SMTConfig -> RoundingMode -> Text
+solverRoundingMode cfg rm
+  | CVC5 <- name (solver cfg) = "(as " <> short rm <> " RoundingMode)"
+  | True                      = smtRoundingMode rm
+  where short RoundNearestTiesToEven = "RNE"
+        short RoundNearestTiesToAway = "RNA"
+        short RoundTowardPositive    = "RTP"
+        short RoundTowardNegative    = "RTN"
+        short RoundTowardZero        = "RTZ"
+
 -- | Convert a CV to an SMTLib2 compliant value
 cvToSMTLib :: CV -> Text
-cvToSMTLib x
+cvToSMTLib = cvToSMTLibWith smtRoundingMode
+
+-- | Use the same rounding-mode spelling in nested constants.
+cvToSMTLibWith :: (RoundingMode -> Text) -> CV -> Text
+cvToSMTLibWith renderRM x
   | isBoolean       x, CInteger  w      <- cvVal x = if w == 0 then "false" else "true"
   | isRoundingMode  x, CADT (s, [])     <- cvVal x = roundModeConvert s
   | isReal          x, CAlgReal  r      <- cvVal x = T.pack (algRealToSMTLib2 r)
@@ -415,7 +431,8 @@ cvToSMTLib x
   | isADT x          , CADT c          <- cvVal x = smtLibADT (cvKind x) c
 
   | True = error $ "SBV.cvtCV: Impossible happened: Kind/Value disagreement on: " ++ show (kindOf x, x)
-  where roundModeConvert s = fromMaybe (T.pack s) (listToMaybe [smtRoundingMode m | m <- [minBound .. maxBound] :: [RoundingMode], show m == s])
+  where convert = cvToSMTLibWith renderRM
+        roundModeConvert s = fromMaybe (T.pack s) (listToMaybe [renderRM m | m <- [minBound .. maxBound] :: [RoundingMode], show m == s])
         -- Carefully code hex numbers, SMTLib is picky about lengths of hex constants. For the time
         -- being, SBV only supports sizes that are multiples of 4, but the below code is more robust
         -- in case of future extensions to support arbitrary sizes.
@@ -434,7 +451,7 @@ cvToSMTLib x
         smtLibSeq (KList ek) xs = let mkSeq  [e]   = e
                                       mkSeq  es    = "(seq.++ " <> T.unwords es <> ")"
                                       mkUnit inner = "(seq.unit " <> inner <> ")"
-                                  in mkSeq (mkUnit . cvToSMTLib . CV ek <$> xs)
+                                  in mkSeq (mkUnit . convert . CV ek <$> xs)
         smtLibSeq k _ = error $ "SBV.cvToSMTLib: Impossible case (smtLibSeq), received kind: " ++ show k
 
         smtLibSet :: Kind -> RCSet CVal -> Text
@@ -461,11 +478,11 @@ cvToSMTLib x
 
                 start def = "((as const " <> smtType k <> ") " <> def <> ")"
 
-                modify how e s = "(store " <> s <> " " <> cvToSMTLib (CV ke e) <> " " <> how <> ")"
+                modify how e s = "(store " <> s <> " " <> convert (CV ke e) <> " " <> how <> ")"
 
         smtLibTup :: Kind -> [CVal] -> Text
         smtLibTup (KTuple []) _  = "mkSBVTuple0"
-        smtLibTup (KTuple ks) xs = "(mkSBVTuple" <> showText (length ks) <> " " <> T.unwords (zipWith (\ek e -> cvToSMTLib (CV ek e)) ks xs) <> ")"
+        smtLibTup (KTuple ks) xs = "(mkSBVTuple" <> showText (length ks) <> " " <> T.unwords (zipWith (\ek e -> convert (CV ek e)) ks xs) <> ")"
         smtLibTup k           _  = error $ "SBV.cvToSMTLib: Impossible case (smtLibTup), received kind: " ++ show k
 
         -- Remember that in an ArrayModel we keep a history; i.e., the earlier elements are written later. So, we reverse the assocs
@@ -474,12 +491,12 @@ cvToSMTLib x
         smtLibArray k              _                         = error $ "SBV.cvToSMTLib: Impossible case (smtLibArray), received non-matching kind: " ++ show k
 
         mkStoreChain k k1 k2 writes def = walk writes base
-          where base = "((as const " <> smtType k <> ") " <> cvToSMTLib (CV k2 def) <> ")"
+          where base = "((as const " <> smtType k <> ") " <> convert (CV k2 def) <> ")"
 
                 walk []                  sofar = sofar
                 walk ((key, val) : rest) sofar = walk rest (store key val sofar)
 
-                store key val sofar = "(store " <> sofar <> " " <> cvToSMTLib (CV k1 key) <> " " <> cvToSMTLib (CV k2 val) <> ")"
+                store key val sofar = "(store " <> sofar <> " " <> convert (CV k1 key) <> " " <> convert (CV k2 val) <> ")"
 
         -- anomaly at the 2's complement min value! Have to use binary notation here
         -- as there is no positive value we can provide to make the bvneg work.. (see above)
@@ -489,7 +506,7 @@ cvToSMTLib x
         -- ADTs
         smtLibADT :: Kind -> (String,  [(Kind, CVal)]) -> Text
         smtLibADT knd (c, [])  = ascribe c knd
-        smtLibADT knd (c, kvs) = "(" <> ascribe c knd <> " " <> T.unwords (map (\(k, v) -> cvToSMTLib (CV  k v)) kvs) <> ")"
+        smtLibADT knd (c, kvs) = "(" <> ascribe c knd <> " " <> T.unwords (map (\(k, v) -> convert (CV  k v)) kvs) <> ")"
         ascribe nm k = "(as " <> T.pack nm <> " " <> smtType k <> ")"
 
 -- | Show a float as a binary

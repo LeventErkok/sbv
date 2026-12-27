@@ -1,0 +1,8 @@
+tupleComparisons(7, 7, &same, &different, &strong, &distinct3, &sorted, &bounds, &zeros) = 0
+  same = 1
+  different = 1
+  strong = 1
+  distinct3 = 0
+  sorted = 1
+  bounds = 1
+  zeros = 1

@@ -11,6 +11,7 @@
 
 {-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TupleSections       #-}
 {-# LANGUAGE TypeAbstractions    #-}
 
 {-# OPTIONS_GHC -Wall -Werror #-}
@@ -21,7 +22,9 @@ import Utils.SBVTestFramework
 
 import Data.SBV.TP (TP, Proof, runTPWith, lemma, calc, recall, tpStats, (|-), (=:), qed)
 
-import Control.Monad (void)
+import Control.Monad (void, when)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef (newIORef, atomicModifyIORef')
 import Control.Exception (try, SomeException)
 
 import Data.Char (isSpace)
@@ -57,6 +60,16 @@ tests = testGroup "Basics.TPCaching"
         let cfg = z3 { redirectVerbose = Just rf }
         void $ runTPWith cfg $
            recall (lemma "fact" sTrue [])
+
+   -- Fail on the first attempt of each pass and force the proof returned by the retry.
+   , goldenCapturedIO "tpCache_retry" $ \rf -> do
+       r <- runTPWith z3{redirectVerbose = Just rf} $ do
+         first <- liftIO $ newIORef True
+         recall $ do
+           retry <- liftIO $ atomicModifyIORef' first (False,)
+           when retry $ fail "first attempt"
+           lemma "recovered" sTrue []
+       r `seq` pure ()
 
    -- Normal mode: direct proof then recall (cache hit).
    -- The direct proof shows "Lemma:", the recall shows "Lemma: ... [Cached]".

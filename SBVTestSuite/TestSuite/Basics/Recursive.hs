@@ -125,6 +125,42 @@ tests = testGroup "Basics.Recursive"
    , testCase "recursive2"                $ assertIsThm $ \x -> mgcd    x 0 .== x
    , testCase "recursiveDyn1"             $ checkThm =<< mgcdDyn 0
    , testCase "recursiveDyn2"             $ checkThm =<< mgcdDyn 1
+   , testGroup "measure tables"
+       [ testCase "all on an arbitrary list" $ runSMT $ do
+           -- Entering query mode checks termination and submits the definition.
+           xs <- sList "xs" :: Symbolic (SList Integer)
+           constrain $ L.all (\x -> select [1, 2, 3 :: SInteger] 0 x .>= 0) xs
+           query (pure ())
+       , testCase "all" $ assertIsThm $ do
+           -- Keep the index symbolic, but avoid asking Z3 for induction on xs.
+           setTimeOut 5000
+           i  <- sInteger "i"
+           xs <- sList "xs"
+           constrain $ xs .== (i .: literal [0, 2, 3])
+           pure $ L.all (\x -> select [1, 2, 3 :: SInteger] 0 x .>= 0) xs
+       , testCase "map" $ assertIsSat $ \(xs :: SList Integer) ->
+           L.map (select [10, 20, 30 :: SInteger] 0) xs .== literal [30, 10]
+       , testCase "recursive" $ do
+           let tsum :: SInteger -> SInteger
+               tsum = smtFunction "tsum" $ \n -> ite (n .<= 0) 0 (select [1, 2, 3] 0 n + tsum (n-1))
+           assertIsThm $ \i -> i .== 2 .=> tsum i .== 5
+       , testCase "table controls the decrease" $ do
+           let countdown :: SInteger -> SInteger
+               countdown = smtFunctionWithMeasure "countdown" (abs, []) $ \n ->
+                 let next = select [0, n-1, n-2] (n-1) n
+                 in ite (n .<= 0) 0 (1 + countdown next)
+           assertIsThm $ \i -> i .== 3 .=> countdown i .== 2
+       , testCase "table can prevent a decrease" $ do
+           let stuck :: SInteger -> SInteger
+               stuck = smtFunctionWithMeasure "stuck" (abs, []) $ \n ->
+                 let i = select [0, 2, 1 :: SInteger] 0 n
+                 in ite (n .<= 0) 0 (1 + stuck (select [n-1, 0, n] (n-1) i))
+           expectSBVError ["Termination measure does not strictly decrease"] $ sat $ \n -> stuck n .== 0
+       , testCase "non-recursive" $ do
+           let table :: SInteger -> SInteger
+               table = smtFunction "table" $ select [1, 2, 3] 0
+           assertIsThm $ table 1 .== 2
+       ]
    , testCase "autoGuessInteger"          autoGuessInteger
    , testCase "autoGuessList"             autoGuessList
    , testCase "autoGuessStringMaximum" $ assertIsThm $ \(xs :: SList String) ->

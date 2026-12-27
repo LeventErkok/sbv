@@ -45,9 +45,9 @@
       - Removed `symWithKind` from `SMTDefinable`. It was an internal helper for `sCase`.
 
       - SBV reserves `Unicode` as a sort name and `sbv.`, `sN`, `lN_sN` and `argsN` for
-        internal names. SBV rejects names containing `|`, `\` or control characters,
-        conflicting declarations and distinct `mkSymbolic` types sharing an unqualified
-        name.
+        internal names. It also checks SMT-LIB sort names, `true` and `false`.
+        SBV rejects names containing `|`, `\` or control characters, conflicting
+        declarations and distinct `mkSymbolic` types sharing an unqualified name.
 
       - If overriding `SBV_CVC5_OPTIONS`, include `--arrays-exp` for constant arrays.
 
@@ -89,10 +89,12 @@
         backslash escaping. SBV now uses SMT-LIB's `str.to_int` and `str.from_int` in
         place of `str.to.int` and `int.to.str`.
 
+  * TP restores proof settings after `recall` fails and returns successful retries.
+
   * `wpProve` checks every measure component and nested loop termination. `traceExecution`
     checks invariants after the final iteration.
 
-  * Bounded model checking stops when the initial condition is unsatisfiable.
+  * Bounded model checking stops on an impossible start and checks for dead ends.
 
   * Fixed `select` table names colliding with user symbols. `sEnum` now accepts
     commas and nested ranges inside expressions.
@@ -120,13 +122,15 @@
     floating point mixed with arrays, uninterpreted functions or `select` tables.
 
   * Automatic termination checks no longer request counterexamples for failed
-    guesses. This fixes `maximum` on symbolic lists of strings with Z3.
+    guesses. This fixes `maximum` on symbolic lists of strings with Z3. Termination
+    checks now preserve `select` tables.
 
   * `getOptimizeResult` supports all optimization styles in queries. Pareto searches
     retain completed fronts on `Unknown`. `getSMTResult` and `caseSplit` report extension
     fields.
 
-  * Queries now reject symbolic variables from a different solver run.
+  * Queries now reject symbolic variables from a different solver run and register
+    new expressions used by `Trans.sObserve`.
 
   * `softConstrain` reports unsupported solvers directly. Solver transcripts now
     have a single footer when a query throws an exception.
@@ -141,13 +145,14 @@
     in strings and quoted names.
 
   * Fixed false proofs from `select` with signed indices and wraparound in
-    `Mergeable.select`. Fixed `distinctExcept` on literals and floats, and strong equality
-    for `Maybe`.
+    `Mergeable.select`. Fixed `distinctExcept` on literals and floats, `distinct` on
+    tuples containing floats, set predicates on float sets and strong equality for `Maybe`.
 
   * Added `Data.SBV.List.delete`. Fixed list difference, floating-point comparisons and
     extrema, folds with captured variables, and `null` in generated C.
 
-  * Fixed variable capture in `sCase` and `pCase` when patterns reuse an outer name.
+  * `sCase` and `pCase` share the scrutinee, avoid variable capture and distinguish
+    user datatypes from built-ins with the same name.
     Fixed `sCase` treating the last pattern on a tuple or single-constructor ADT as
     a catch-all. Internal fallback values no longer appear in models or multiply
     `allSat` solutions.
@@ -157,7 +162,7 @@
   * Fixed `.===` and `./==` on Booleans and native bit-vectors in generated C,
     along with `(.:)`, `map` and `filter` on strings.
 
-  * Generated C supports indexing an `SList String` and `distinct` on ADTs.
+  * Generated C supports tuple equality, indexing an `SList String` and `distinct` on ADTs.
 
   * C generation checks driver values before writing files. Only library components
     that use LibBF include its header.

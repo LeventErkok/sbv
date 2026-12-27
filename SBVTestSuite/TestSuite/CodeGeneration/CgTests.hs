@@ -145,6 +145,24 @@ tests = testGroup "CodeGeneration.CgTests"
         cgReturn (xs SL.!! i)
       -- Omit the driver's byte-by-byte initializer for the input strings.
       pure $ "selected " ++ dropWhile (/= '=') result
+  , goldenString "cgTupleComparisons" $ withSystemTempDirectory "sbv-tuple-comparisons" $ \dir ->
+      compileProgramAndRunGenerated dir "tupleComparisons" $ do
+        cgSetDriverValues [7, 7]
+        x <- cgInput "x" :: SBVCodeGen SWord8
+        y <- cgInput "y" :: SBVCodeGen SWord8
+        let a = tuple (x, y)
+            b = tuple (y, x)
+            c = tuple (x, y + 1)
+        cgOutput "same"      (a .== b)
+        cgOutput "different" (b ./= c)
+        cgOutput "strong"    (a .=== b)
+        cgOutput "distinct3" (distinct [a, b, c])
+        cgOutput "sorted"    (a .<= c .&& c .>= b)
+        cgOutput "bounds"    (smin a c .== a .&& smax a c .== c)
+        let withZero = tuple (ite (x .== 7) (-0) 1 :: SFloat, x)
+            positive = tuple (0 :: SFloat, y)
+        cgOutput "zeros" (withZero .== positive .&& withZero ./== positive)
+        cgReturn (tuple (a, x) .=== tuple (c, y))
   , goldenString "cgDistinctADT" $ withSystemTempDirectory "sbv-distinct-adt" $ \dir ->
       compileProgramAndRunGenerated dir "distinctADT" $ do
         cgSetDriverValues [7, 7]

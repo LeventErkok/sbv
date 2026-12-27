@@ -158,6 +158,12 @@ floatElement se
         is o = SBV $ SVal KBool $ Right $ cache $ \st -> do sv <- sbvToSV st se
                                                             newExpr st KBool $ SBVApp (IEEEFP o) [sv]
 
+-- Floating-point sets exclude NaNs and normalize signed zeros, so object
+-- equality compares exactly their members.
+sameSet :: forall a. (Ord a, SymVal a) => SSet a -> SSet a -> SBool
+sameSet | isSomeKindOfFloat (kindOf (Proxy @a)) = (.===)
+        | True                                  = (.==)
+
 -- | Is this the constant empty set? We can compute with it at any element type: There are no elements to compare.
 isE :: (Ord a, SymVal a) => SSet a -> Bool
 isE s | Just (RegularSet rs) <- unliteral s = Set.null rs
@@ -434,7 +440,7 @@ notMember se ss = sNot $ member se ss
 null :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
 null ss
   | Just b <- knownEmpty ss = literal b
-  | True                    = ss .== empty
+  | True                    = sameSet ss empty
 
 -- | Synonym for 'Data.SBV.Set.null'.
 isEmpty :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
@@ -455,7 +461,7 @@ isEmpty = null
 isFull :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
 isFull ss
   | Just b <- knownFull ss = literal b
-  | True                   = ss .== full
+  | True                   = sameSet ss full
 
 -- | Synonym for 'Data.SBV.Set.isFull'.
 isUniversal :: (Ord a, SymVal a, HasKind a) => SSet a -> SBool
@@ -528,13 +534,15 @@ isSubsetOf sa sb
 --
 -- >>> prove $ \x (s :: SSet Integer) -> x `member` s .=> (x `delete` s) `isProperSubsetOf` s
 -- Q.E.D.
-isProperSubsetOf :: (Ord a, SymVal a) => SSet a -> SSet a -> SBool
+isProperSubsetOf :: forall a. (Ord a, SymVal a) => SSet a -> SSet a -> SBool
 isProperSubsetOf a b
   -- If one of them is empty or full, and we can tell right away, we need not compare any elements
   | isE b || isU a                 = sFalse
   | isE a, Just e <- knownEmpty b  = literal $ not e
   | isU b, Just f <- knownFull  a  = literal $ not f
-  | True                           = a `isSubsetOf` b .&& a ./= b
+  | True                           = a `isSubsetOf` b .&& different a b
+  where different | isSomeKindOfFloat (kindOf (Proxy @a)) = (./==)
+                  | True                                  = (./=)
 
 -- | Disjoint test.
 --

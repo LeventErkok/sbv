@@ -35,13 +35,14 @@ import qualified Language.Haskell.Exts as E
 
 import Control.Monad (mapAndUnzipM, unless, when, zipWithM)
 
+import Data.SBV.Tuple (tuple)
 import Data.SBV.Core.TH    (getConstructors, sbvName)
 import Data.SBV.Core.Model (ite, sCaseFallback)
 import Data.SBV.Core.Data  (sTrue, sNot, (.&&), (.||), (.==), (.===), (.:), literal)
 
 import Data.Char  (isDigit)
-import Data.List  (intercalate, stripPrefix)
-import Data.Maybe (isJust, fromMaybe, catMaybes)
+import Data.List  (intercalate)
+import Data.Maybe (isJust, isNothing, fromMaybe, catMaybes)
 
 import Prelude hiding (fail)
 import qualified Prelude as P(fail)
@@ -60,9 +61,12 @@ sAndAll = go . filter (not . isTriviallyTrue)
         go [g] = g
         go gs  = foldr1 (\a b -> foldl1 AppE [VarE '(.&&), a, b]) gs
 
-        isTriviallyTrue (VarE nm) = nameBase nm == nameBase 'sTrue
-        isTriviallyTrue (ConE nm) = nameBase nm == "True"
-        isTriviallyTrue _         = False
+-- Only discard guards we know to be true. A pattern can bind a variable
+-- with the spelling sTrue.
+isTriviallyTrue :: Exp -> Bool
+isTriviallyTrue (VarE n) = n == 'sTrue
+isTriviallyTrue (ConE n) = n == 'True
+isTriviallyTrue _        = False
 
 -- | TH parse trees don't have location. Let's have a simple mechanism to keep track of them for our use case
 data Offset = Unknown | OffBy Int Int Int
@@ -105,38 +109,24 @@ lookupBase nm ((k,v):kvs)
   | sameBase nm k = Just v
   | True          = lookupBase nm kvs
 
--- | Recognize built-in type names.
-recognizeBuiltin :: String -> Maybe BuiltinType
-recognizeBuiltin "Bool"   = Just BTBool
-recognizeBuiltin "Maybe"  = Just BTMaybe
-recognizeBuiltin "Either" = Just BTEither
-recognizeBuiltin "List"   = Just BTList
-recognizeBuiltin s
-  | Just n <- stripPrefix "Tuple" s, not (null n), all isDigit n, let k = read n, k >= 2, k <= 8
-  = Just (BTTuple k)
-recognizeBuiltin _ = Nothing
-
--- | Recognize a constructor name as belonging to a built-in type. Used in flattenPat
--- to generate TH-quoted tester/accessor references for nested built-in constructors.
-recognizeBuiltinCon :: String -> Maybe BuiltinType
-recognizeBuiltinCon "True"    = Just BTBool
-recognizeBuiltinCon "False"   = Just BTBool
-recognizeBuiltinCon "Nothing" = Just BTMaybe
-recognizeBuiltinCon "Just"    = Just BTMaybe
-recognizeBuiltinCon "Left"    = Just BTEither
-recognizeBuiltinCon "Right"   = Just BTEither
-recognizeBuiltinCon "[]"      = Just BTList
-recognizeBuiltinCon ":"       = Just BTList
-recognizeBuiltinCon _         = Nothing
+-- | Compare resolved names. A user type called Tuple2, or a constructor
+-- called Just, need not have anything to do with the corresponding built-in.
+recognizeBuiltinCon :: Name -> Maybe BuiltinType
+recognizeBuiltinCon n
+  | n == 'True    || n == 'False = Just BTBool
+  | n == 'Nothing || n == 'Just  = Just BTMaybe
+  | n == 'Left    || n == 'Right = Just BTEither
+  | n == '[]      || n == '(:)   = Just BTList
+  | True                         = Nothing
 
 -- | Infer the type from the constructor names used in the pattern matches.
 -- Examines top-level patterns to find the first informative one (i.e., not a wildcard),
 -- then resolves the constructor via TH to determine the parent type.
 -- Returns 'Nothing' if all branches use wildcards (wildcard-only mode).
-inferType :: String -> [Match] -> Q (Maybe (String, Maybe BuiltinType))
+inferType :: String -> [Match] -> Q (Maybe (Name, Maybe BuiltinType))
 inferType label matches = case firstInfo matches of
-    Just (Left n)            -> pure $ Just ("Tuple" ++ show n, Just (BTTuple n))
-    Just (Right Nothing)     -> pure $ Just ("List", Just BTList)
+    Just (Left n)            -> pure $ Just (mkName ("Tuple" ++ show n), Just (BTTuple n))
+    Just (Right Nothing)     -> pure $ Just (mkName "List", Just BTList)
     Just (Right (Just name)) -> Just <$> resolveConType name
     Nothing                  -> pure Nothing
   where
@@ -159,24 +149,18 @@ inferType label matches = case firstInfo matches of
     -- Resolve a constructor name to its parent type via TH
     resolveConType conName = do
       let base = nameBase conName
-      -- Check if it's a known built-in constructor first (for cases where lookupValueName
-      -- might not resolve, e.g., "[]" as a value name)
-      case recognizeBuiltinCon base of
-        Just bt -> pure (builtinTypeName bt, Just bt)
-        Nothing -> do
-          mbResolved <- lookupValueName base
-          case mbResolved of
-            Nothing -> fail Unknown $ unlines [ label ++ ": Unknown constructor: " ++ base
-                                              , ""
-                                              , "        Cannot find this constructor in scope."
-                                              , "        Make sure the type is declared and mkSymbolic is called."
-                                              ]
-            Just resolved -> do
-              info <- reify resolved
-              case info of
-                DataConI _ _ parentName -> let typName = nameBase parentName
-                                           in pure (typName, recognizeBuiltin typName)
-                _ -> fail Unknown $ label ++ ": " ++ base ++ " is not a data constructor."
+      mbResolved <- lookupValueName (show conName)
+      case mbResolved of
+        Nothing -> fail Unknown $ unlines [ label ++ ": Unknown constructor: " ++ base
+                                          , ""
+                                          , "        Cannot find this constructor in scope."
+                                          , "        Make sure the type is declared and mkSymbolic is called."
+                                          ]
+        Just resolved
+          | Just bt <- recognizeBuiltinCon resolved -> pure (mkName (builtinTypeName bt), Just bt)
+          | True -> reify resolved >>= \case
+              DataConI _ _ parentName -> pure (parentName, Nothing)
+              _ -> fail Unknown $ label ++ ": " ++ base ++ " is not a data constructor."
 
     builtinTypeName BTBool      = "Bool"
     builtinTypeName BTMaybe     = "Maybe"
@@ -223,7 +207,7 @@ builtinAccessor BTList nm i scrut
 builtinAccessor (BTTuple _) _ i scrut
   -- Simplify _i (tuple (a, b, ...)) to just the i-th component
   | AppE (VarE f) (TupE components) <- scrut
-  , nameBase f == "tuple"
+  , f == 'tuple
   , let cs = catMaybes components
   , i >= 1, i <= length cs
   = cs !! (i - 1)
@@ -243,14 +227,14 @@ builtinAccessor bt nm i _ = error $ "sCase: builtinAccessor: unexpected construc
 -- | Generate a tester expression for a constructor, dispatching to builtinTester for
 -- recognized built-in constructors or falling back to @is\<Con\>@ for user ADTs.
 mkTester :: Name -> Exp -> Exp
-mkTester nm scrut = case recognizeBuiltinCon (nameBase nm) of
+mkTester nm scrut = case recognizeBuiltinCon nm of
     Just bt -> builtinTester bt nm scrut
     Nothing -> AppE (VarE (mkName ("is" ++ nameBase nm))) scrut
 
 -- | Generate an accessor expression for a constructor field, dispatching to builtinAccessor for
 -- recognized built-in constructors or falling back to @get\<Con\>_i@ for user ADTs.
 mkAccessor :: Name -> Int -> Exp -> Exp
-mkAccessor nm i scrut = case recognizeBuiltinCon (nameBase nm) of
+mkAccessor nm i scrut = case recognizeBuiltinCon nm of
     Just bt -> builtinAccessor bt nm i scrut
     Nothing -> AppE (VarE (mkName ("get" ++ nameBase nm ++ "_" ++ show i))) scrut
 
@@ -380,30 +364,42 @@ handleParseError label err = do
 
 
 -- | Extract guards from a match body
-getGuards :: Body -> [Dec] -> Q [(Maybe Exp, Exp)]
-getGuards (NormalB  rhs)  locals = pure [(Nothing, addLocals locals rhs)]
-getGuards (GuardedB exps) locals = mapM get exps
-  where get (NormalG e,  rhs)
-          | isSTrue e
-          = pure (Nothing, addLocals locals rhs)
-          | True
-          = pure (Just e, addLocals locals rhs)
+getGuards :: Pat -> Body -> [Dec] -> Q [(Maybe Exp, Exp)]
+getGuards _   (NormalB  rhs)  locals = pure [(Nothing, addLocals locals rhs)]
+getGuards pat (GuardedB exps) locals = mapM get exps
+  where get (NormalG e, rhs) = guarded [e] rhs
         get (PatG stmts, rhs)
           | all isNoBindS stmts
-          = let guards = [e | NoBindS e <- stmts]
-                conj   = sAndAll guards
-            in pure (if isSTrue conj then Nothing else Just conj, addLocals locals rhs)
+          = guarded [e | NoBindS e <- stmts] rhs
           | True
           = fail Unknown $ unlines $  "sCase/pCase: Pattern guards are not supported: "
                                    : ["        " ++ pprint s | s <- stmts]
           where isNoBindS (NoBindS _) = True
                 isNoBindS _           = False
 
-        -- Is this literally sTrue (or True)? This is a bit dangerous since
-        -- we just look at the base-name, but good enough
-        isSTrue (VarE  nm) = nameBase nm == nameBase 'sTrue
-        isSTrue (ConE  nm) = nameBase nm == "True"
-        isSTrue _          = False
+        guarded guards rhs = do
+          conj <- sAndAll <$> mapM resolveTrue guards
+          pure (if isTriviallyTrue conj then Nothing else Just conj, addLocals locals rhs)
+
+        -- Parsed guards contain unresolved names. Check local bindings before
+        -- looking in the scope of the splice.
+        resolveTrue e@(VarE n)
+          | nameBase n == "sTrue", null (listify (== n) (pat, locals)) = resolve n 'sTrue e
+        resolveTrue e@(ConE n) | nameBase n == "True" = resolve n 'True e
+        resolveTrue e = pure e
+
+        resolve n expected e = do
+          builtin <- refersTo n expected
+          pure $ if builtin then VarE 'sTrue else e
+
+-- Unqualified True and tuple have also been accepted as quasiquoter
+-- syntax without an import. Respect an actual binding when one exists.
+refersTo :: Name -> Name -> Q Bool
+refersTo n expected = do
+  resolved <- lookupValueName (show n)
+  pure $ case resolved of
+    Nothing -> isNothing (nameModule n)
+    Just r  -> r == expected
 
 -- | Turn where clause into simple let
 addLocals :: [Dec] -> Exp -> Exp
@@ -420,11 +416,14 @@ withScrutinee transform input alternatives build = do
   -- builtinAccessor projects a direct tuple without constructing a symbolic
   -- tuple. In that case each component needs its own outer binding.
   (ref, bindings) <- case scrut of
-    AppE f@(VarE n) (TupE fields)
+    AppE (VarE n) (TupE fields)
       | nameBase n == "tuple", n `Set.notMember` patternNames
       , Just es <- sequence fields -> do
-          (refs, ds) <- mapAndUnzipM bind es
-          pure (AppE f (TupE (map Just refs)), concat ds)
+          builtin <- refersTo n 'tuple
+          if builtin
+             then do (refs, ds) <- mapAndUnzipM bind es
+                     pure (AppE (VarE 'tuple) (TupE (map Just refs)), concat ds)
+             else bind scrut
     _ -> bind scrut
   body <- build ref matches
   -- Wildcards can discard the entire input or individual tuple components.
@@ -432,15 +431,15 @@ withScrutinee transform input alternatives build = do
   pure $ addLocals [ValD (VarP v) (NormalB e) [] | (v, e) <- bindings, v `Set.member` used] body
   where patternNames = Set.fromList (listify (const True) [p | Match p _ _ <- alternatives])
 
-        -- Keep the original splice when no pattern can capture the input.
+        -- Share every nontrivial expression across tests and projections.
         bind :: Exp -> Q (Exp, [(Name, Exp)])
-        bind e | null (listify (`Set.member` patternNames) e) = pure (e, [])
-               | True = do v <- newName "scrut"
-                           pure (VarE v, [(v, e)])
+        bind e@(VarE n) | n `Set.notMember` patternNames = pure (e, [])
+        bind e = do v <- newName "scrut"
+                    pure (VarE v, [(v, e)])
 
 -- | Given an occurrence of a name, find what it refers to
 getReference :: Offset -> Name -> Q Name
-getReference off refName = do mbN <- lookupValueName (nameBase refName)
+getReference off refName = do mbN <- lookupValueName (show refName)
                               case mbN of
                                 Nothing -> fail off $ "sCase/pCase: Not in scope: data constructor: " <> pprint refName
                                 Just n  -> pure n
@@ -448,7 +447,7 @@ getReference off refName = do mbN <- lookupValueName (nameBase refName)
 -- | Convert a match into a list of cases
 matchToPair :: Exp -> Offset -> Match -> Q [Case]
 matchToPair scrut off (Match pat grhs locals) = do
-  rhss <- getGuards grhs locals
+  rhss <- getGuards pat grhs locals
   let allUsed = Set.unions (map (\(mbG, e) -> maybe Set.empty freeVars mbG `Set.union` freeVars e) rhss)
 
       -- Common logic for constructor-like patterns: flatten sub-patterns, merge synthetic guards
@@ -646,10 +645,10 @@ thdOf3 (_, _, c) = c
 
 -- | Get the constructor list for a type. For built-in types, return synthetic entries;
 -- for user ADTs, reify via getConstructors.
-getCstrs :: Maybe BuiltinType -> String -> Q [(Name, [Type])]
+getCstrs :: Maybe BuiltinType -> Name -> Q [(Name, [Type])]
 getCstrs (Just bt) _   = pure [(nm, replicate ar WildCardT) | (nm, ar) <- builtinConstructors bt]
 getCstrs Nothing   typ = let dropFieldNames (c, nts) = (c, map snd nts)
-                          in map dropFieldNames . snd <$> getConstructors (mkName typ)
+                          in map dropFieldNames . snd <$> getConstructors typ
 
 -- | Validate wildcard placement: unguarded wildcard must be last.
 checkWildcard :: String -> Loc -> [Case] -> Q ()
@@ -823,7 +822,8 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
             iteChain ((Just g,  rhs) : rest)  = do r <- iteChain rest
                                                    pure $ foldl AppE (VarE 'ite) [g, rhs, r]
         iteChain wilds
-      Just (typ, mbt) -> do
+      Just (parent, mbt) -> do
+        let typ = nameBase parent
         mbFnName <- case mbt of
           Just BTBool      -> pure Nothing
           Just BTList      -> pure Nothing  -- Strategy B; see noAnalyzer comment above
@@ -839,7 +839,7 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
                                                             , "             mkSymbolic [''" <> typ <> "]"
                                                             , "        In a template-haskell context."
                                                             ]
-        cases <- zipWithM (matchToPair scrut) (offsets ++ repeat Unknown) matches >>= checkCase scrut typ mbt . concat
+        cases <- zipWithM (matchToPair scrut) (offsets ++ repeat Unknown) matches >>= checkCase scrut parent mbt . concat
         buildCase typ mbFnName scrut cases
   where
     buildCase :: String -> Maybe Exp -> Exp -> Either [Exp] [(Exp, Exp)] -> ExpQ
@@ -856,16 +856,14 @@ processCaseExp offsets scrut0 matches0 = withScrutinee transformNestedCases scru
               | True                         = do r <- iteChain rest
                                                   pure $ foldl AppE (VarE 'ite) [t, e, r]
 
-            isTriviallyTrue (VarE nm) = nameBase nm == nameBase 'sTrue
-            isTriviallyTrue (ConE nm) = nameBase nm == "True"
-            isTriviallyTrue _         = False
         iteChain cases
 
     -- Make sure things are in good-shape and decide if we have guards
-    checkCase :: Exp -> String -> Maybe BuiltinType -> [Case] -> Q (Either [Exp] [(Exp, Exp)])
-    checkCase s typ mbt cases = do
+    checkCase :: Exp -> Name -> Maybe BuiltinType -> [Case] -> Q (Either [Exp] [(Exp, Exp)])
+    checkCase s parent mbt cases = do
+        let typ = nameBase parent
         loc   <- location
-        cstrs <- getCstrs mbt typ
+        cstrs <- getCstrs mbt parent
 
         -- Is there a catch all clause?
         let hasCatchAll = or [True | CWild _ Nothing _ <- cases]
@@ -1126,7 +1124,7 @@ processProofCaseExp scrut0 matches0 = withScrutinee transformNestedCasesProof sc
         loc <- location
         cstrs <- getCstrs mbt typ
         checkWildcard "pCase" loc cases
-        checkArities  "pCase" typ cstrs cases
+        checkArities  "pCase" (nameBase typ) cstrs cases
         allPairs <- processProofCases scrut cstrs mbt [] cases
         let casesName   = mkName "cases"
             impliesName = mkName "==>"
@@ -1181,13 +1179,13 @@ pCase = QuasiQuoter
         Left err -> handleParseError "pCase" err
 
     -- | Validate cases for proof context
-    checkProofCase :: String -> Maybe BuiltinType -> [Case] -> Q [Case]
+    checkProofCase :: Name -> Maybe BuiltinType -> [Case] -> Q [Case]
     checkProofCase typ mbt cases = do
         loc <- location
         cstrs <- getCstrs mbt typ
 
         checkWildcard "pCase" loc cases
-        checkArities  "pCase" typ cstrs cases
+        checkArities  "pCase" (nameBase typ) cstrs cases
 
         -- Wildcards must come after all explicit constructor matches
         let checkWildBeforeCstr [] = pure ()
@@ -1229,7 +1227,7 @@ pCase = QuasiQuoter
                                                      ++ [ "        " ++ showCaseGen (Just loc) p | p <- xs]
 
     -- | Build the proof case expression
-    buildProofCase :: Exp -> String -> Maybe BuiltinType -> [Case] -> ExpQ
+    buildProofCase :: Exp -> Name -> Maybe BuiltinType -> [Case] -> ExpQ
     buildProofCase scrut typ mbt cases = do
         cstrs <- getCstrs mbt typ
         allPairs <- processProofCases scrut cstrs mbt [] cases

@@ -25,7 +25,7 @@
 
 module Data.SBV.TP.Utils (
          TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), proofOf, ProofObj(..), getObjProof, assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
-       , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, rejectDryRunProofs, TPState(..), TPStats(..), RootOfTrust(..)
+       , startTP, finishTP, getTPState, getTPConfig, tpGetNextUnique, rejectDryRunProofs, TPState(..), TPStats(..), RootOfTrust(..)
        , TPProofContext(..), message, updStats, rootOfTrust, concludeModulo, printLemmaResult
        , ProofTree(..), TPUnique(..), showProofTree, showProofTreeHTML
        , addToProofCache, lookupProofCache, returnCachedProof, checkDefinitions
@@ -87,8 +87,8 @@ data TPStats = TPStats { noOfCheckSats :: !Int
 -- | Extra state we carry in a TP context
 data TPState = TPState { stats               :: IORef TPStats
                        , proofCache          :: IORef (Map.Map (PropFingerprint, TypeRep) [ProofObj])
-                       , config              :: IORef SMTConfig
-                       , inRecallContext     :: IORef Int
+                       , config              :: SMTConfig
+                       , inRecallContext     :: Bool
                        , measuresVerified    :: IORef (Set String)
                        , productiveVerified  :: IORef (Set String)
                        , infiniteFunctions   :: IORef (Set String)               -- ^ Productive functions used in this run that are certainly infinite
@@ -248,8 +248,7 @@ addToProofCache prop prf = do
 lookupProofCache :: forall a. (Typeable a, QuantifiedBool a) => a -> TP (Maybe ProofObj)
 lookupProofCache prop = do
   TPState{proofCache, inRecallContext} <- getTPState
-  inRecall <- liftIO $ readIORef inRecallContext
-  if inRecall == 0
+  if not inRecallContext
      then pure Nothing
      else do fp <- liftIO $ propFingerprint prop
              let key = (fp, typeOf (Proxy @a))
@@ -288,17 +287,15 @@ runTPWith cfg@SMTConfig{tpOptions = TPOptions{printStats}} (TP f) = do
    let runPass c = do
          rStats       <- newIORef $ TPStats { noOfCheckSats = 0, solverElapsed = 0, qcElapsed = 0 }
          rCache       <- newIORef Map.empty
-         rCfg         <- newIORef c
-         rRecall      <- newIORef (0 :: Int)
          rMeasures    <- newIORef Set.empty
          rProductive  <- newIORef Set.empty
          rInfinite    <- newIORef Set.empty
          rEncountered <- newIORef Set.empty
          rDefinitions <- newIORef Map.empty
-         let st = TPState { config               = rCfg
+         let st = TPState { config               = c
                            , stats               = rStats
                            , proofCache          = rCache
-                           , inRecallContext     = rRecall
+                           , inRecallContext     = False
                            , measuresVerified    = rMeasures
                            , productiveVerified  = rProductive
                            , infiniteFunctions   = rInfinite
@@ -383,13 +380,7 @@ rejectDryRunProofs st ps = do
 
 -- | get the configuration
 getTPConfig :: TP SMTConfig
-getTPConfig = do rCfg <- config <$> getTPState
-                 liftIO (readIORef rCfg)
-
--- | set the configuration
-setTPConfig :: SMTConfig -> TP ()
-setTPConfig cfg = do st <- getTPState
-                     liftIO (writeIORef (config st) cfg)
+getTPConfig = config <$> getTPState
 
 -- | Update stats
 updStats :: MonadIO m => TPState -> (TPStats -> TPStats) -> m ()

@@ -478,7 +478,7 @@ toLambda level curProgInfo cfg expectedKind self result@Result{resAsgns = SBVPgm
                constBindings :: [(SV, T.Text)]
                constBindings = map mkConst constants
                  where mkConst :: (SV, CV) -> (SV, T.Text)
-                       mkConst (sv, cv) = (sv, cvToSMTLib cv)
+                       mkConst (sv, cv) = (sv, cvToSMTLibWith (solverRoundingMode cfg) cv)
 
                svBindings :: [((SV, T.Text), Maybe String)]
                svBindings = map mkAsgn assignments

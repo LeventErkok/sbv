@@ -44,7 +44,7 @@ module Data.SBV.TP.TP (
 import Data.SBV
 import Data.SBV.Core.Model (qSaturateSavingObservables)
 import Data.SBV.Core.Data  (SBV(..), SVal(..))
-import qualified Data.SBV.Core.Symbolic as S (sObserve)
+import qualified Data.SBV.Control.Utils as S (sObserve)
 
 import qualified Data.Text as T
 
@@ -57,7 +57,8 @@ import Data.SBV.TP.Utils
 
 import qualified Data.SBV.List as SL
 
-import Control.Exception (SomeException)
+import Control.Exception (SomeAsyncException, SomeException, fromException, throwIO)
+import Control.Monad.Reader (local)
 import Control.Monad (when)
 import Control.Monad.Trans (liftIO)
 import Data.IORef (readIORef, writeIORef, modifyIORef')
@@ -1557,31 +1558,22 @@ recall prf = getTPConfig >>= \cfg -> recallWith cfg prf
 recallWith :: SMTConfig -> TP (Proof a) -> TP (Proof a)
 recallWith cfgIn prf = do
   topCfg <- getTPConfig
-  tpSt   <- getTPState
-  let cfg@SMTConfig{tpOptions = TPOptions{printStats}} = cfgIn `tpMergeCfg` topCfg
-  -- Set recall context so proof engines check the cache
-  liftIO $ modifyIORef' (inRecallContext tpSt) (+1)
-  let cleanup = liftIO $ modifyIORef' (inRecallContext tpSt) (subtract 1)
+  let cfg@SMTConfig{tpOptions = opts@TPOptions{printStats}} = cfgIn `tpMergeCfg` topCfg
+
+      -- Scope both settings to this proof, including nested recalls and exceptions.
+      attempt c = local (\st -> st{config = c, inRecallContext = True}) prf
+
   if printStats
-     then restoring cfg topCfg $ do r <- prf
-                                    cleanup
-                                    pure r
-     else do let new = cfg{tpOptions = (tpOptions cfg) {quiet = True}}
-             restoring new topCfg $ do
-                 res <- tryTP prf
-                 cleanup
-                 case res of
-                   Left (_ :: SomeException) ->
-                     -- Re-run with original config so failure details are visible
-                     restoring cfg topCfg prf >> pure (error "unreachable")
-                   Right r@(Proof po@ProofObj{dependencies, aliases = aka, wasCached = cached}) -> do
-                     let nm = proofName po
-                     liftIO $ printLemmaResult cfg (verbose cfg) nm dependencies cached aka
-                     pure r
- where restoring new old act = do setTPConfig new
-                                  res <- act
-                                  setTPConfig old
-                                  pure res
+     then attempt cfg
+     else do res <- tryTP $ attempt cfg{tpOptions = opts{quiet = True}}
+             case res of
+               Left (e :: SomeException)
+                 | Just (_ :: SomeAsyncException) <- fromException e -> liftIO $ throwIO e
+                 -- Retry outside this recall so the user sees any failure details.
+                 | True -> local (\st -> st{config = cfg}) prf
+               Right r@(Proof po@ProofObj{dependencies, aliases = aka, wasCached = cached}) -> do
+                 liftIO $ printLemmaResult cfg (verbose cfg) (proofName po) dependencies cached aka
+                 pure r
 
 {- HLint ignore module "Eta reduce"         -}
 {- HLint ignore module "Reduce duplication" -}
