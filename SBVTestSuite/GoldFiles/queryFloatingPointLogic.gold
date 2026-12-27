@@ -1,0 +1,4 @@
+(set-logic QF_FP)
+(set-logic QF_FPBV)
+(set-logic ALL)
+(set-logic QF_FPBV) ; NB. User specified.

@@ -27,7 +27,7 @@ module Data.SBV.Provers.Prover (
        , generateSMTBenchmarkSat, generateSMTBenchmarkProof, defs2smt, ConstraintSet
        , ThmResult(..), SatResult(..), AllSatResult(..), SafeResult(..), OptimizeResult(..), SMTResult(..)
        , SExecutable(..), isSafe
-       , runSMT, runSMTWith
+       , runSMT, runSMTWith, checkProof
        , SatModel(..), Modelable(..), displayModels, extractModels
        , getModelDictionaries, getModelValues
        , abc, boolector, bitwuzla, cvc4, cvc5, dReal, mathSAT, yices, z3, openSMT, defaultSMTCfg, defaultDeltaSMTCfg
@@ -143,6 +143,8 @@ bitwuzla :: SMTConfig
 bitwuzla = mkConfig Bitwuzla.bitwuzla SMTLib2 []
 
 -- | Default configuration for the CVC4 SMT Solver.
+-- CVC4 1.8 can omit a closing parenthesis in floating-point model replies,
+-- causing a timeout. Use 'cvc5' or 'z3' for floating-point models.
 cvc4 :: SMTConfig
 cvc4 = mkConfig CVC4.cvc4 SMTLib2 [allOnStdOut]
 
@@ -363,6 +365,10 @@ class ExtractIO m => ProvableM m a where
                              ThmResult SatExtField{}   -> pure False
                              ThmResult Unknown{}       -> bad
                              ThmResult ProofError{}    -> bad
+
+-- | Check the negation of a proof obligation without requesting a counterexample.
+checkProof :: SMTConfig -> Predicate -> IO Control.CheckSatResult
+checkProof = runWithQuery QuerySingleCheck id False (checkNoOptimizations >> Control.checkSat)
 
 -- | Prove a property with multiple solvers, running them in separate threads. Only
 -- the result of the first one to finish will be returned, remaining threads will be killed.

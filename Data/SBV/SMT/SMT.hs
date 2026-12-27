@@ -46,7 +46,7 @@ import qualified Control.Exception as C
 
 import Control.Concurrent (newEmptyMVar, takeMVar, putMVar, forkIO)
 import Control.DeepSeq    (NFData(..))
-import Control.Monad      (zipWithM, mplus, unless)
+import Control.Monad      (zipWithM, mplus, unless, when)
 import Data.Char          (isAscii, isSpace)
 import Data.Maybe         (isJust, isNothing, mapMaybe)
 import Data.Int           (Int8, Int16, Int32, Int64)
@@ -71,7 +71,8 @@ import Text.Read (readMaybe)
 
 import Data.SBV.Core.AlgReals
 import Data.SBV.Core.Data
-import Data.SBV.Core.Symbolic (SMTEngine, State(..), mustIgnoreVar, ProgInfo(..))
+import Data.SBV.Control.Types (CheckSatResult(Unk))
+import Data.SBV.Core.Symbolic (SMTEngine, State(..), ModelState(Checked), mustIgnoreVar, ProgInfo(..))
 import Data.SBV.Core.Concrete (showCV, showCVArg)
 import Data.SBV.Core.Kind     (showBaseKind, intOfProxy, BVIsNonZero, sameModelKind, hasUninterpretedSorts)
 
@@ -889,16 +890,32 @@ runSolver cfg ctx execPath opts pgm continuation
                                                  [line] -> line
                                                  ls     -> intercalate "\n" (reverse ls)
                                 -- A solver error can itself contain a multiline string.
-                                -- As before, callers using a timeout inspect replies directly.
-                                if isNothing (timeOutToUse True) && "(error" `isPrefixOf` collated
-                                   then failed collated []
-                                   else do recordTranscript (transcript cfg) $ RecvMsg collated
-                                           pure collated
+                                when ("(error" `isPrefixOf` collated) $
+                                  readIORef (rModelState ctx) >>= reportError collated
+                                recordTranscript (transcript cfg) $ RecvMsg collated
+                                pure collated
 
                       where timeOutToUse isFirst
                               | isSetCommand mbCommand = setCommandTO
                               | isFirst                = mbTimeOut
                               | True                   = defaultLineTO
+
+                            -- Some solvers supply a candidate model after Unknown.
+                            -- Diagnose its absence only if the solver says so.
+                            reportError reply st
+                              | Checked Unk <- st
+                              , Just cmd <- mbCommand
+                              , "(get-value " `T.isPrefixOf` cmd
+                              , Just reason <- sbvExceptionStdErr err
+                              , "model is not available" `isSuffixOf` reason
+                              = C.throwIO err
+                                  { sbvExceptionDescription = "No model is available after Unknown"
+                                  , sbvExceptionSent        = Just (T.unpack cmd)
+                                  }
+                              -- Callers using a timeout inspect other errors directly.
+                              | isNothing (timeOutToUse True) = failed reply []
+                              | True                          = pure ()
+                              where err = solverException reply
 
                             safeGetLine isFirst h =
                                          let timeOutMsg t | isFirst = "User specified timeout of " ++ T.unpack (showTimeoutValue t) ++ " exceeded"

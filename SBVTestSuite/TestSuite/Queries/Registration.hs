@@ -97,6 +97,8 @@ tests = testGroup "Queries.Registration"
         checkSat
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
+  , floatingPointLogic
+  , recursiveLogic
   , queryModelReads
   , testGroup "modelSymbols" [modelSymbols "z3" z3, modelSymbols "cvc5" cvc5, modelSymbols "cvc4" cvc4]
   , goldenVsStringShow "roundingModeFunction" $ satWith cvc5 $ do
@@ -453,6 +455,70 @@ querySMTQuoting = testGroup "querySMTQuoting"
               (fromCV @Integer <$> lookup "n;(" (modelAssocs m)) == Just 17 @? show m
           ]
 
+floatingPointLogic :: TestTree
+floatingPointLogic = testGroup "floatingPointLogic"
+  [ testCase "array" $ assertIsSat $ \(x :: SFloat) (a :: SArray Word8 Word8) ->
+      x .== 2 .&& readArray a 1 .== 3
+  , testCase "uninterpreted function" $ assert $ isSatisfiableWith cvc5 $ \(x :: SFloat) ->
+      (uninterpret "f" x :: SFloat) .== 1 .&& x .== 2
+  , testCase "table" $ assert $ isSatisfiableWith cvc5 table
+  , testCase "bit-vector introduced in query" $ do
+      result <- runSMT $ do
+        x <- sFloat "x"
+        constrain $ x .> 1
+        query $ do
+          constrain $ fromSFloat sRoundNearestTiesToEven x .== (3 :: SWord8)
+          checkSat
+      result == Sat @? show result
+  , testCase "cvc5 floating-point model" $ do
+      m <- satWith cvc5 $ do x <- sFloat "x"
+                             pure @Symbolic $ x + 1 .== 2
+      case getModelValue "x" m of
+        Just x  -> (x :: Float) + 1 == 2 @? show m
+        Nothing -> assertFailure $ show m
+  , goldenString "queryFloatingPointLogic" $ withSystemTempDirectory "sbv-logic" $ \dir -> do
+      let logFile = dir </> "query.smt2"
+          logic   = unlines . filter ("(set-logic " `isPrefixOf`) . lines
+      runSMTWith z3{transcript = Just logFile} $ do
+        setLogic QF_FPBV
+        x <- sFloat "x"
+        constrain $ x .== 1
+        query ensureSat
+      concatMap logic <$> sequence
+        [ generateSMTBenchmarkSat $ \(x :: SFloat) -> x .== 1
+        , generateSMTBenchmarkSat $ \(x :: SFloat) (i :: SWord8) -> x .== 1 .&& i .== 0
+        , generateSMTBenchmarkSat table
+        , readFile logFile
+        ]
+  ]
+  where table (x :: SFloat) (i :: SWord8) = x .== 1 .&& select [10, 20, 30 :: SWord8] 0 i .== 20
+
+recursiveLogic :: TestTree
+recursiveLogic = testGroup "recursiveLogic"
+  [ forSolver "z3" z3
+  , forSolver "cvc5" cvc5
+  , goldenString "queryRecursiveLogic" $ do
+      let logic = unlines . filter ("(set-logic " `isPrefixOf`) . lines
+      concatMap logic <$> sequence
+        [ generateSMTBenchmarkSat $ \i -> twice i .== 2
+        , generateSMTBenchmarkSat $ \i -> cnt i .== 2
+        , generateSMTBenchmarkSat $ \i -> f i .== 2
+        , generateSMTBenchmarkSat mixed
+        ]
+  ]
+  where forSolver nm cfg = testGroup nm
+          [ testCase "bit-vector" $ assert $ isSatisfiableWith cfg $ \i -> cnt i .== 2
+          , testCase "with float" $ assert $ isSatisfiableWith cfg mixed
+          ]
+
+        mixed (x :: SFloat) i = x .== 1 .&& cnt i .== 2
+
+        twice, cnt, f, g :: SWord8 -> SWord8
+        twice = smtFunction "twice" $ \v -> v + v
+        cnt   = smtFunction "cnt"   $ \v -> ite (v .== 0) 0 (1 + cnt (v - 1))
+        f     = smtFunction "f"     $ \v -> ite (v .== 0) 0 (1 + g (v - 1))
+        g     = smtFunction "g"     $ \v -> ite (v .== 0) 0 (1 + f (v - 1))
+
 -- Initializing a table requires an assertion. A hidden check-sat here used
 -- to switch (x, y) from (10, 0) to (0, 10) in the middle of reading a model.
 queryModelReads :: TestTree
@@ -502,6 +568,19 @@ queryModelReads = testGroup "queryModelReads"
   , testGroup "assertion stack" $ map stackTests [("z3", z3), ("cvc5", cvc5)]
   , testGroup "model readers" $ map readerTests [("z3", z3), ("cvc5", cvc5)]
   , testGroup "model after Unsat" $ map unsatModel [("z3", z3), ("cvc5", cvc5)]
+  -- Simulate Unknown while controlling whether Z3 has a candidate model.
+  , testCase "candidate after Unknown" $ runSMTWith z3{smtLib2Compliant = False} $ do
+      x <- sInteger "x"
+      constrain $ x .== 42
+      query $ do
+        ensureSat
+        cs <- checkSatUsing "(echo \"unknown\")"
+        v  <- getValue x
+        io $ (cs, v) == (Unk, 42) @? show (cs, v)
+  , testGroup "no model after Unknown"
+      [ testCase "ordinary" $ missingModel id
+      , testCase "timed"    $ missingModel (timeout 2000000)
+      ]
   , testCase "model after optimization" $ runSMT $ do
       x <- sWord8 "x"
       maximize "best" x
@@ -515,6 +594,19 @@ queryModelReads = testGroup "queryModelReads"
   ]
   where table :: SInteger -> SInteger
         table = select [10, 20, 30] 0
+
+        missingModel wrap = do
+          result <- C.try $ runSMT $ do
+            setOption $ OptionKeyword ":rlimit" ["1"]
+            x <- sInteger "x"
+            constrain $ x * x .> 10
+            query $ do
+              cs <- checkSat
+              io $ cs == Unk @? show cs
+              wrap (getValue x)
+          case result of
+            Left e  -> "No model is available after Unknown" `isInfixOf` sbvExceptionDescription e @? show e
+            Right v -> assertFailure $ "Unexpected model value: " ++ show v
 
         unsatModel (nm, cfg) = testCase nm $ runSMTWith cfg $ do
           setOption $ ProduceAssignments True

@@ -447,6 +447,8 @@ retrieveResponse = Trans.retrieveResponse
 -- | Get the value of a term in the current model. Check satisfiability first
 -- and again after adding constraints or calling 'push', 'pop' or 'resetAssertions'.
 -- A new check can change the model, so read all related values after the same check.
+-- After 'Data.SBV.Control.Unk', a solver may supply a candidate model. Such a model need
+-- not satisfy all constraints.
 --
 -- Some terms, such as a 'Data.SBV.select' table, need assertions when first
 -- translated. Use @registerFunction term@ before entering the query or bind

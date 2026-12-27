@@ -115,6 +115,7 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
 
         hasInteger     = KUnbounded `Set.member` kindInfo
         hasArrays      = not (null [() | KArray{}     <- allKinds])
+        hasUFs         = not (null uis && null tbls)
         hasNonBVArrays = not (null [() | KArray k1 k2 <- allKinds, not (isBounded k1 && isBounded k2)])
         hasReal        = KReal      `Set.member` kindInfo
         hasFP          =  not (null [() | KFP{} <- allKinds])
@@ -211,24 +212,26 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
            | hasOverflows          = setAll "has overflow checks"
            | hasQuantBools         = setAll "has quantified booleans"
 
+           -- A user query can introduce new sorts and functions after setup.
+           | QueryExternal <- ctx = [logicString cfg Logic_ALL <> " ; external query, using all logics."]
+
+           -- Quantifier-free logics can exclude define-fun-rec and define-funs-rec.
+           | hasRecursiveDefs     = [logicString cfg Logic_ALL]
+
            | hasFP || hasRounding
-           = if needsQuantifiers
+           = if needsQuantifiers || hasArrays || hasUFs
              then [logicString cfg Logic_ALL]
              else [logicString cfg (if hasBVs then QF_FPBV else QF_FP)]
 
-           -- If we're in a user query context, we'll pick ALL, otherwise
-           -- we'll stick to some bit-vector logic based on what we see in the problem.
-           -- This is controversial, but seems to work well in practice.
-           | QueryExternal <- ctx = [logicString cfg Logic_ALL <> " ; external query, using all logics."]
            | supportsBitVectors solverCaps = [logicString cfg picked]
            | True = [logicString cfg Logic_ALL]
           where picked
                   | needsQuantifiers = Logic_ALL
-                  | True             = case (hasArrays, null uis && null tbls) of
-                                         (False, False) -> QF_UFBV
-                                         (False, True)  -> QF_BV
-                                         (True,  False) -> QF_AUFBV
-                                         (True,  True)  -> QF_ABV
+                  | True             = case (hasArrays, hasUFs) of
+                                         (False, False) -> QF_BV
+                                         (False, True)  -> QF_UFBV
+                                         (True,  False) -> QF_ABV
+                                         (True,  True)  -> QF_AUFBV
 
         -- SBV always requires the production of models!
         getModels :: [Text]
@@ -305,7 +308,8 @@ cvt ctx curProgInfo kindInfo isSat comments allInputs (_, consts) tbls uis defs 
              <> [ "; --- formula ---" ]
              <> finalAssert
 
-        userDefs = declUserFuns defs
+        (hasRecursiveDefs, userDefs) = declUserFuns defs
+
         exportedDefs
           | null userDefs
           = ["; No calls to 'smtFunction' found."]
@@ -547,7 +551,7 @@ cvtInc curProgInfo inps newKs (allConsts, consts) tbls uis defs (SBVPgm asgnsSeq
             -- uninterpreteds
             <> concatMap (declUI curProgInfo) uis
             -- user defined functions
-            <> concatMap T.lines (declUserFuns defs)
+            <> concatMap T.lines userDefs
             -- expressions
             <> declDefs curProgInfo cfg tableMap M.empty knownConsts (F.toList asgnsSeq)
             -- table setups
@@ -555,6 +559,8 @@ cvtInc curProgInfo inps newKs (allConsts, consts) tbls uis defs (SBVPgm asgnsSeq
             -- extra constraints
             <> map (\(isSoft, attr, v) -> smtAssert cfg isSoft attr (cvtSV v)) (F.toList cstrs)
   where newKinds = Set.toList newKs
+
+        (_, userDefs) = declUserFuns defs
 
         -- Earlier constants can reappear in a polynomial in this batch.
         knownConsts = [(s, c) | (c, s) <- M.toList allConsts]
@@ -650,10 +656,10 @@ declAssertions ProgInfo{progTransClosures} svs uis = concatMap inp svs <> concat
           where closure | Just external <- lookup i progTransClosures = nameRestrictions (T.pack external) t <> closureAxiom i external t
                         | True                                        = []
 
--- Note that even though we get all user defined-functions here (i.e., lambda and axiom), we can only have defined-functions
--- and axioms. We spit axioms as is; and topologically sort the definitions.
-declUserFuns :: [(String, (SMTDef, SBVType))] -> [Text]
-declUserFuns ds = map declGroup sorted
+-- | Use the same dependency groups to detect recursion for logic selection
+-- and to emit definitions in dependency order.
+declUserFuns :: [(String, (SMTDef, SBVType))] -> (Bool, [Text])
+declUserFuns ds = (any isRecursive sorted, map declGroup sorted)
   where mkNode d = (d, fst d, getDeps d)
 
         getDeps (_, (SMTDef _ d _ _, _)) = d
@@ -662,6 +668,9 @@ declUserFuns ds = map declGroup sorted
         mkDecl (Just p) rt = p <> " " <> rt
 
         sorted = DG.stronglyConnComp (map mkNode ds)
+
+        isRecursive DG.AcyclicSCC{} = False
+        isRecursive DG.CyclicSCC{}  = True
 
         declGroup (DG.AcyclicSCC b)  = declUserDef False b
         declGroup (DG.CyclicSCC  bs) = case bs of

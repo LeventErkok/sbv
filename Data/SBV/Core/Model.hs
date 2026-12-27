@@ -134,7 +134,8 @@ import Data.SBV.Core.Kind
 import Data.SBV.Lambda
 import Data.SBV.Utils.ExtractIO (ExtractIO)
 
-import Data.SBV.Provers.Prover (defaultSMTCfg, SafeResult(..), defs2smt, prove, proveWith)
+import Data.SBV.Control.Types  (CheckSatResult(Unsat))
+import Data.SBV.Provers.Prover (defaultSMTCfg, SafeResult(..), defs2smt, prove, proveWith, checkProof)
 import Data.SBV.SMT.SMT        (ThmResult(..), showModel)
 import Data.SBV.SMT.Utils      (debug)
 
@@ -1568,7 +1569,7 @@ verifyMeasure cfg funcNm info meval helpers = do
               <> if Set.null curVerifying then "" else ", already verifying: " <> showText (Set.toList curVerifying)]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
    debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> showText (length axioms) <> " helper axiom(s) collected, checking measure"]
-   result <- explainingFailure cfg $ \c explain -> checkMeasure c explain funcNm False info meval axioms
+   result <- explainingFailure cfg $ \c explain -> checkMeasure checkExplicit c explain funcNm False info meval axioms
    let prettyNm = prettyFuncNm funcNm
    case result of
      MeasureOK              -> pure ()
@@ -1597,10 +1598,30 @@ verifyMeasure cfg funcNm info meval helpers = do
         , "*** The measure must strictly decrease at every recursive call."
         ]
 
+-- | Explicit measures need a counterexample for the diagnostic. For a guessed
+-- measure only the solver status matters, even when the model cannot be decoded.
+type CheckObligation a = SMTConfig -> Symbolic SBool -> IO (Either a ())
+
+checkExplicit :: CheckObligation ThmResult
+checkExplicit cfg goal = do
+   r <- proveWith cfg goal
+   pure $ case r of
+     ThmResult Unsatisfiable{} -> Right ()
+     ThmResult Satisfiable{}   -> Left r
+     ThmResult DeltaSat{}      -> Left r
+     ThmResult SatExtField{}   -> Left r
+     ThmResult Unknown{}       -> Left r
+     ThmResult ProofError{}    -> Left r
+
+checkCandidate :: CheckObligation CheckSatResult
+checkCandidate cfg goal = do
+   r <- checkProof cfg goal
+   pure $ if r == Unsat then Right () else Left r
+
 -- | Result of checking a measure.
-data MeasureCheckResult = MeasureOK                         -- ^ Measure is valid
-                        | MeasureNotNonNeg     ThmResult    -- ^ Measure can be negative
-                        | MeasureNotDecreasing ThmResult    -- ^ Measure doesn't strictly decrease
+data MeasureCheckResult a = MeasureOK                   -- ^ Measure is valid
+                          | MeasureNotNonNeg     a      -- ^ Measure can be negative
+                          | MeasureNotDecreasing a      -- ^ Measure doesn't strictly decrease
 
 -- | Check that a measure is valid: non-negative and strictly decreasing at each recursive call.
 -- Returns 'MeasureOK' if valid, or the specific failure otherwise.
@@ -1608,8 +1629,8 @@ data MeasureCheckResult = MeasureOK                         -- ^ Measure is vali
 -- where non-negativity is guaranteed by construction).
 -- The @axioms@ list contains additional properties to assert in the verification session
 -- (used for user-provided measures that depend on inductively-proven helper properties).
-checkMeasure :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBool] -> IO MeasureCheckResult
-checkMeasure cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liConsts} (MeasureEval applyM) axioms = do
+checkMeasure :: CheckObligation a -> SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBool] -> IO (MeasureCheckResult a)
+checkMeasure check cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liConsts} (MeasureEval applyM) axioms = do
    let -- Use a separate transcript for the measure check, so it doesn't clobber the main one
        addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
        cfgChk         = verifyingTermination [funcNm] cfgIn
@@ -1662,18 +1683,15 @@ checkMeasure cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liPa
        -- Check 1: Non-negativity (skipped for ADT size measures, which are non-negative by construction)
        nonNegOK <- if skipNonNeg
                    then pure (Right ())
-                   else do nonNegResult <- proveWith cfgNonNeg (do
-                              (_, mFormal) <- mkProveEnv
-                              sObserve "measure" (unSBV mFormal)
-                              pure $ nonNeg mFormal :: Symbolic SBool)
-                           pure $ case nonNegResult of
-                             ThmResult Unsatisfiable{} -> Right ()
-                             _                         -> Left nonNegResult
+                   else check cfgNonNeg $ do
+                          (_, mFormal) <- mkProveEnv
+                          sObserve "measure" (unSBV mFormal)
+                          pure $ nonNeg mFormal
 
        case nonNegOK of
          Right () -> do
            -- Check 2: Strict decrease at each recursive call
-           decResult <- proveWith cfgDecrease (do
+           decResult <- check cfgDecrease $ do
               (svMap, mFormal) <- mkProveEnv
 
               let singleCall = length recCalls == 1
@@ -1697,11 +1715,9 @@ checkMeasure cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liPa
 
               sObserve "before" (unSBV mFormal)
               obligations <- mapM mkObligation (zip [1..] recCalls)
-              pure $ sAnd obligations :: Symbolic SBool)
+              pure $ sAnd obligations
 
-           case decResult of
-             ThmResult Unsatisfiable{} -> pure MeasureOK
-             _                         -> pure $ MeasureNotDecreasing decResult
+           pure $ either MeasureNotDecreasing (const MeasureOK) decResult
 
          Left nonNegResult -> pure $ MeasureNotNonNeg nonNegResult
 
@@ -1754,7 +1770,7 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
 -- time asking it to leave the observables needed to explain the failure in the counterexample. We don't ask for these
 -- the first time around, since the vast majority of checks succeed, and there's no reason to burden them. The second
 -- run is quiet: It repeats what was already shown.
-explainingFailure :: SMTConfig -> (SMTConfig -> Bool -> IO MeasureCheckResult) -> IO MeasureCheckResult
+explainingFailure :: SMTConfig -> (SMTConfig -> Bool -> IO (MeasureCheckResult ThmResult)) -> IO (MeasureCheckResult ThmResult)
 explainingFailure cfg check = do
    result <- check cfg False
    case result of
@@ -1831,7 +1847,7 @@ measureFailureReasons _ = []
 -- Uses one-step unfolding at each recursive call site to give the solver base-case behavior,
 -- and assumes the inductive hypothesis (contract on recursive call results) to handle
 -- nested recursion where a call's argument depends on another call's result.
-checkMeasureWithContract :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO MeasureCheckResult
+checkMeasureWithContract :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO (MeasureCheckResult ThmResult)
 checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
    let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
        cfgChk         = verifyingTermination [funcNm] cfgIn
@@ -2295,7 +2311,7 @@ autoGuess cfg funcNm info = do
                                 success
         UnguardedAccessor -> next "structural recursion: unguarded accessor"
         CheckWithSolver   -> do let skipNonNeg = "sbv.dt.size." `isPrefixOf` desc
-                                result <- checkMeasure cfg False funcNm skipNonNeg info m []
+                                result <- checkMeasure checkCandidate cfg False funcNm skipNonNeg info m []
                                 case result of
                                   MeasureOK              -> success
                                   MeasureNotNonNeg r     -> next ("non-negativity: " <> showText r)
@@ -2449,7 +2465,7 @@ checkMutualGroup cfg members mbMeasure = do
      Nothing -> pure False
      Just m  -> do
        debug cfg ["[MEASURE] Mutual group: trying user-provided measure for all members"]
-       ok <- checkMutualMeasure cfg memberList m
+       ok <- checkMutualMeasure checkExplicit cfg memberList m
        if ok
          then do debug cfg ["[MEASURE] Mutual group: user-provided measure works for all members"]
                  pure True
@@ -2514,7 +2530,7 @@ checkMutualGroup cfg members mbMeasure = do
        -- Try the same measure for all members. Catch exceptions from kind mismatches
        -- (e.g., applying abs to a list parameter) and treat them as failure.
        let memberList = [(nm, info) | (nm, info, _) <- memberInfos]
-       result <- C.try $ checkMutualMeasure cfg memberList m
+       result <- C.try $ checkMutualMeasure checkCandidate cfg memberList m
        case result of
          Right True -> do debug cfg ["[MEASURE] Mutual group: measure " <> T.pack desc <> " works for all members"]
                           pure (Just m)
@@ -2527,8 +2543,8 @@ checkMutualGroup cfg members mbMeasure = do
 -- | Verify that a given measure works for all functions in a mutual recursion group.
 -- Uses the same measure for all members. For each function f, check that at every call
 -- site to any function g in the group, measure(f's formals) > measure(g's actuals).
-checkMutualMeasure :: SMTConfig -> [(String, LambdaInfo)] -> MeasureEval -> IO Bool
-checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
+checkMutualMeasure :: Show a => CheckObligation a -> SMTConfig -> [(String, LambdaInfo)] -> MeasureEval -> IO Bool
+checkMutualMeasure check cfgIn members (MeasureEval applyM) = go members
   where
     -- Set of barified names of all group members
     groupBarNames = Set.fromList [barify nm | (nm, _) <- members]
@@ -2573,15 +2589,15 @@ checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
                   pure (svMap, mFormal)
 
            -- Check 1: Non-negativity of caller's measure
-           nonNegResult <- proveWith cfgNonNeg (do
+           nonNegResult <- check cfgNonNeg $ do
                (_, mFormal) <- mkProveEnv
                sObserve "measure" (unSBV mFormal)
-               pure $ nonNeg mFormal :: Symbolic SBool)
+               pure $ nonNeg mFormal
 
            case nonNegResult of
-             ThmResult Unsatisfiable{} -> do
+             Right () -> do
                -- Check 2: Strict decrease at each call site
-               decResult <- proveWith cfgDecrease (do
+               decResult <- check cfgDecrease $ do
                    (svMap, mFormal) <- mkProveEnv
                    let singleCall = length allGroupCalls == 1
                        mkObligation (i, (rcSV, callArgSVs)) = do
@@ -2595,15 +2611,15 @@ checkMutualMeasure cfgIn members (MeasureEval applyM) = go members
                          pure $ reachSVal .=> mFormal .> mCall
                    sObserve "before" (unSBV mFormal)
                    obligations <- mapM mkObligation (zip [1..] allGroupCalls)
-                   pure $ sAnd obligations :: Symbolic SBool)
+                   pure $ sAnd obligations
                case decResult of
-                 ThmResult Unsatisfiable{} -> do
+                 Right () -> do
                    debug cfgIn ["[MEASURE] Mutual group: decrease verified for " <> T.pack funcNm]
                    go rest
-                 _ -> do
-                   debug cfgIn ["[MEASURE] Mutual group: decrease failed for " <> T.pack funcNm <> ": " <> showText decResult]
+                 Left r -> do
+                   debug cfgIn ["[MEASURE] Mutual group: decrease failed for " <> T.pack funcNm <> ": " <> showText r]
                    pure False
-             _ -> do
+             Left{} -> do
                debug cfgIn ["[MEASURE] Mutual group: non-negativity failed for " <> T.pack funcNm]
                pure False
 

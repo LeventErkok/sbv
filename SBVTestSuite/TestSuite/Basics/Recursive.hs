@@ -25,6 +25,7 @@ import Utils.SBVTestFramework
 import Data.SBV.Internals  (genMkSymVar, unSBV, VarContext(..))
 
 import Data.List (isInfixOf)
+import qualified Data.Text as T
 
 import qualified Data.SBV.List as L
 import Data.SBV.Control (query, checkSatAssuming)
@@ -126,6 +127,22 @@ tests = testGroup "Basics.Recursive"
    , testCase "recursiveDyn2"             $ checkThm =<< mgcdDyn 1
    , testCase "autoGuessInteger"          autoGuessInteger
    , testCase "autoGuessList"             autoGuessList
+   , testCase "autoGuessStringMaximum" $ assertIsThm $ \(xs :: SList String) ->
+       xs .== literal ["b", "ab"] .=> L.maximum xs .== literal "b"
+   , testCase "autoGuessNoModel" $ do
+       -- The first argument stays fixed. The search has to try the second.
+       let f :: SInteger -> SInteger -> SInteger
+           f   = smtFunction "countDown" $ \n m -> ite (m .<= 0) 0 (1 + f n (m - 1))
+           cfg = z3{solver = (solver z3){preprocess = check}}
+           check cmd | asksForModel = error "Requested a counterexample for a candidate measure"
+                     | True         = preprocess (solver z3) cmd
+             where asksForModel = T.pack "(get-value " `T.isPrefixOf` cmd || cmd == T.pack "(get-model)"
+       checkThm =<< proveWith cfg (\n -> f n 2 .== 2)
+   , testCase "autoGuessUnknown" $ do
+       let f :: SInteger -> SInteger
+           f   = smtFunction "unknownMeasure" $ \n -> ite (n .<= 0) 0 (1 + f (n - 1))
+           cfg = z3{smtLib2Compliant = False, satCmd = "(echo \"unknown\")"}
+       expectSBVError ["Cannot determine a termination measure"] $ satWith cfg $ \n -> f n .== 0
    , testCase "autoGuessFailCandidates"   autoGuessFailCandidates
    , testCase "autoGuessNoCandidates"     autoGuessNoCandidates
    , testCase "nonRecursiveNoMeasure"     nonRecursiveNoMeasure

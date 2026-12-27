@@ -1,0 +1,4 @@
+(set-logic QF_BV)
+(set-logic ALL)
+(set-logic ALL)
+(set-logic ALL)

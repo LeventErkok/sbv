@@ -114,7 +114,13 @@
     named like rounding modes. Binary and hex output handle composite values.
 
   * `validateModel` handles constraints between input declarations. `modelExists` recognizes
-    `DeltaSat`, and query diagnostics explain why `Unsat` has no model.
+    `DeltaSat`. Queries diagnose missing models after `Unsat` or `Unknown`.
+
+  * Fixed logic selection for recursive functions, floating-point queries and
+    floating point mixed with arrays, uninterpreted functions or `select` tables.
+
+  * Automatic termination checks no longer request counterexamples for failed
+    guesses. This fixes `maximum` on symbolic lists of strings with Z3.
 
   * `getOptimizeResult` supports all optimization styles in queries. Pareto searches
     retain completed fronts on `Unknown`. `getSMTResult` and `caseSplit` report extension

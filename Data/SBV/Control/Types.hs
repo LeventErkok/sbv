@@ -187,7 +187,7 @@ data Logic
   | QF_UFNIRA          -- ^ Unquantified non-linear real integer arithmetic with uninterpreted sort and function symbols.
   | UFLRA              -- ^ Linear real arithmetic with uninterpreted sort and function symbols.
   | UFNIA              -- ^ Non-linear integer arithmetic with uninterpreted sort and function symbols.
-  | QF_FPBV            -- ^ Quantifier-free formulas over the theory of floating point numbers, arrays, and bit-vectors.
+  | QF_FPBV            -- ^ Quantifier-free formulas over floating-point numbers and bit-vectors.
   | QF_FP              -- ^ Quantifier-free formulas over the theory of floating point numbers.
   | QF_FD              -- ^ Quantifier-free finite domains.
   | QF_S               -- ^ Quantifier-free formulas over the theory of strings.
