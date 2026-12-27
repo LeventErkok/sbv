@@ -2488,7 +2488,7 @@ data SolverCapabilities = SolverCapabilities {
        , supportsFlattenedModels :: Maybe [String] -- ^ Supports flattened model output? (With given config lines.)
        }
 
--- | Solver configuration. See also 'Data.SBV.z3', 'Data.SBV.yices', 'Data.SBV.cvc4', 'Data.SBV.boolector', 'Data.SBV.mathSAT', etc.
+-- | Solver configuration. See also 'Data.SBV.z3', 'Data.SBV.yices', 'Data.SBV.cvc5', 'Data.SBV.boolector', 'Data.SBV.mathSAT', etc.
 -- which are instantiations of this type for those solvers, with reasonable defaults. In particular, custom configuration can be
 -- created by varying those values. (Such as @z3{verbose=True}@.)
 --
@@ -2675,7 +2675,6 @@ type SMTEngine =  forall res.
 data Solver = ABC
             | Boolector
             | Bitwuzla
-            | CVC4
             | CVC5
             | DReal
             | MathSAT

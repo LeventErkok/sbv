@@ -127,7 +127,7 @@
 --
 --   * ABC from University of Berkeley: <https://github.com/berkeley-abc/abc>
 --
---   * CVC4, and CVC5 from Stanford University and the University of Iowa. <https://cvc4.github.io/> and <https://cvc5.github.io>
+--   * CVC5 from Stanford University and the University of Iowa. <https://cvc5.github.io>
 --
 --   * Boolector from Johannes Kepler University: <https://boolector.github.io> and its successor Bitwuzla from Stanford
 --     university: <https://bitwuzla.github.io>
@@ -463,7 +463,7 @@ module Data.SBV (
   -- $verbosity
 
   -- ** Solvers
-  , boolector, bitwuzla, cvc4, cvc5, yices, dReal, z3, mathSAT, abc, openSMT
+  , boolector, bitwuzla, cvc5, yices, dReal, z3, mathSAT, abc, openSMT
   -- ** Configurations
   , defaultSolverConfig, defaultSMTCfg, defaultDeltaSMTCfg, sbvCheckSolverInstallation, getAvailableSolvers
   , setLogic, Logic(..), setOption, setInfo, setTimeOut

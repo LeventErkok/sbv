@@ -97,7 +97,7 @@ inQuotedToken (SExprState _ mode) = mode == QuotedSymbol || mode == StringLitera
 completeSExpr :: SExprState -> Bool
 completeSExpr (SExprState n mode) = n <= 0 && mode == Normal
 
--- | CVC4 and cvc5 take one command per line. Remove comments and flatten
+-- | cvc5 takes one command per line. Remove comments and flatten
 -- whitespace only outside quoted tokens. Keep the newline after a comment
 -- as a space so that adjacent tokens cannot run together.
 flattenSExpr :: T.Text -> T.Text
@@ -287,7 +287,7 @@ parseReply expected inp = case expected of
         cvt (EApp [ECon "-", EReal a])                             = pure $ EReal (-a)
         cvt (EApp [ECon "-", ENum a])                              = pure $ ENum  (-(fst3 a), snd3 a, thd3 a)
 
-        -- bit-vector value as CVC4 prints: (_ bv0 16) for instance
+        -- Indexed bit-vector literal, e.g. (_ bv0 16)
         cvt (EApp [ECon "_", ENum a, ENum _b])                     = pure $ ENum a
         cvt (EApp [ECon "root-obj", EApp (ECon "+":trms), ENum k]) = do ts <- mapM getCoeff trms
                                                                         pure $ EReal $ mkPolyReal (Right (fst3 k, ts))
@@ -295,17 +295,6 @@ parseReply expected inp = case expected of
         cvt (EApp [ECon "as", n, EApp [ECon "_", ECon "FloatingPoint", ENum ( 8, _, _), ENum (24, _, _)]]) = getFloat  n
         cvt (EApp [ECon "as", n, ECon "Float64"])                                                          = getDouble n
         cvt (EApp [ECon "as", n, ECon "Float32"])                                                          = getFloat  n
-
-        -- Deal with CVC4's approximate reals
-        cvt x@(EApp [ECon "witness", EApp [EApp [ECon v, ECon "Real"]]
-                                   , EApp [ECon "or", EApp [ECon "=", ECon v', val], _]]) | v == v'   = do
-                                                approx <- cvt val
-                                                case approx of
-                                                  ENum (s, _, _) -> pure $ EReal $ mkPolyReal (Left (False, show s))
-                                                  EReal aval     -> case aval of
-                                                                      AlgRational _ r -> pure $ EReal $ AlgRational False r
-                                                                      _               -> pure $ EReal aval
-                                                  _              -> die $ "Cannot parse a CVC4 approximate value from: " ++ show x
 
         -- Deal with CVC5's algebraic reals. This is very crude!
         cvt x@(EApp (ECon "_" : ECon "real_algebraic_number" : rest)) =

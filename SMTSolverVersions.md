@@ -11,9 +11,6 @@ report any issues you might see with newer releases.
   * Bitwuzla:
       * https://bitwuzla.github.io
       * Version 0.9.1
-  * CVC4:
-      * https://github.com/CVC4/CVC4
-      * Version 1.8
   * CVC5:
       * https://github.com/cvc5/cvc5
       * Version 1.5.0

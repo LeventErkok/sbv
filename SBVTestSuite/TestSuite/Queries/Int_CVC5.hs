@@ -1,19 +1,19 @@
 -----------------------------------------------------------------------------
 -- |
--- Module    : TestSuite.Queries.Int_CVC4
+-- Module    : TestSuite.Queries.Int_CVC5
 -- Copyright : (c) Levent Erkok
 -- License   : BSD3
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Testing CVC4 specific interactive features
+-- Testing CVC5 specific interactive features
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE ScopedTypeVariables #-}
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module TestSuite.Queries.Int_CVC4 (tests)  where
+module TestSuite.Queries.Int_CVC5 (tests)  where
 
 import Data.SBV.Control
 
@@ -25,8 +25,7 @@ import Utils.SBVTestFramework
 tests :: TestTree
 tests =
   testGroup "Basics.QueryIndividual"
-    [ goldenCapturedIO "query_cvc4" $ \rf -> runSMTWith cvc4{verbose=True, redirectVerbose=Just rf} q
-    , goldenCapturedIO "query_cvc5" $ \rf -> runSMTWith cvc5{verbose=True, redirectVerbose=Just rf} q
+    [ goldenCapturedIO "query_cvc5" $ \rf -> runSMTWith cvc5{verbose=True, redirectVerbose=Just rf} q
     ]
 
 q :: Symbolic ()

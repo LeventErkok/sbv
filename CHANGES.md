@@ -5,6 +5,8 @@
 
   * [BACKWARDS COMPATIBILITY]
 
+      - Removed CVC4 support. Use `cvc5` instead of `cvc4`.
+
       - `getValue`, `getModel`, `getFunction`, `getObservables` and `getAssignment` require
         an explicit satisfiability check. Recheck after adding constraints or calling
         `push`, `pop` or `resetAssertions`. The implicit check in `getValue` could switch
@@ -141,7 +143,7 @@
   * Fixed unsafe quoting in labels, observations, objectives and soft assertion groups,
     and accidental reuse of conflicting `smtFunction` definitions.
 
-  * Fixed hangs on double quotes in SMT names and, with CVC4 and cvc5, semicolons
+  * Fixed hangs on double quotes in SMT names and, with cvc5, semicolons
     in strings and quoted names.
 
   * Fixed false proofs from `select` with signed indices and wraparound in

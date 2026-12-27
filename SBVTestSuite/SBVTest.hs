@@ -131,7 +131,7 @@ import qualified TestSuite.Queries.Enums
 import qualified TestSuite.Queries.FreshVars
 import qualified TestSuite.Queries.Int_ABC
 import qualified TestSuite.Queries.Int_Boolector
-import qualified TestSuite.Queries.Int_CVC4
+import qualified TestSuite.Queries.Int_CVC5
 import qualified TestSuite.Queries.Int_Mathsat
 import qualified TestSuite.Queries.Int_Yices
 import qualified TestSuite.Queries.Int_Z3
@@ -280,7 +280,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Queries.Int_Z3.tests
                       , TestSuite.Queries.Int_ABC.tests
                       , TestSuite.Queries.Int_Boolector.tests
-                      , TestSuite.Queries.Int_CVC4.tests
+                      , TestSuite.Queries.Int_CVC5.tests
                       , TestSuite.Queries.Int_Mathsat.tests
                       , TestSuite.Queries.Int_Yices.tests
                       , TestSuite.Queries.Lists.tests

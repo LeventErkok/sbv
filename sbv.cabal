@@ -360,7 +360,6 @@ Library
                   , Data.SBV.Provers.ABC
                   , Data.SBV.Provers.Boolector
                   , Data.SBV.Provers.Bitwuzla
-                  , Data.SBV.Provers.CVC4
                   , Data.SBV.Provers.CVC5
                   , Data.SBV.Provers.DReal
                   , Data.SBV.Provers.MathSAT
@@ -523,7 +522,7 @@ Test-Suite SBVTest
                   , TestSuite.Queries.FreshVars
                   , TestSuite.Queries.Int_ABC
                   , TestSuite.Queries.Int_Boolector
-                  , TestSuite.Queries.Int_CVC4
+                  , TestSuite.Queries.Int_CVC5
                   , TestSuite.Queries.Int_Mathsat
                   , TestSuite.Queries.Int_Yices
                   , TestSuite.Queries.Int_Z3

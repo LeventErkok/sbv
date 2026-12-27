@@ -98,6 +98,7 @@ tests = testGroup "Queries.Registration"
         checkSat
       result == Sat @? "Quantified uses must register their functions automatically"
   , testGroup "function discovery" $ map discoveryTests [("z3", z3), ("cvc5", cvc5)]
+  , goldenString "solverEnumeration" $ pure $ unlines $ map show [minBound .. maxBound :: Solver]
   , testGroup "query sObserve"
       [ testCase nm $ do
           (v, obs) <- runSMTWith cfg $ do
@@ -123,7 +124,7 @@ tests = testGroup "Queries.Registration"
   , floatingPointLogic
   , recursiveLogic
   , queryModelReads
-  , testGroup "modelSymbols" [modelSymbols "z3" z3, modelSymbols "cvc5" cvc5, modelSymbols "cvc4" cvc4]
+  , testGroup "modelSymbols" [modelSymbols "z3" z3, modelSymbols "cvc5" cvc5]
   , goldenVsStringShow "roundingModeFunction" $ satWith cvc5 $ do
       setLogic Logic_ALL
       let f = uninterpret "f" :: SRoundingMode -> SWord8
@@ -152,7 +153,7 @@ tests = testGroup "Queries.Registration"
       case result of
         Left e  -> "Expected a binding for" `isInfixOf` show (e :: SBVException) @? show e
         Right m -> assertFailure $ "Accepted a mismatched name: " ++ show m
-  , testGroup "large input model" [largeModel "z3" z3, largeModel "cvc5" cvc5, largeModel "cvc4" cvc4]
+  , testGroup "large input model" [largeModel "z3" z3, largeModel "cvc5" cvc5]
   , goldenString "queryTableNames" $ do
       let check cfg = runSMTWith cfg $ do
             i <- sInteger "i"
@@ -223,7 +224,7 @@ tests = testGroup "Queries.Registration"
   , queryUnsatReads
   , queryRawChecks
   , querySMTQuoting
-  , testGroup "initial commands" [initialCommands "z3" z3, initialCommands "cvc5" cvc5, initialCommands "cvc4" cvc4]
+  , testGroup "initial commands" [initialCommands "z3" z3, initialCommands "cvc5" cvc5]
   , testCase "solver numerals" $ do
       let number tok n width = case parseSExpr tok of
             Right (ENum v) -> v == (n, width, False) @? show (tok, v)
@@ -259,8 +260,6 @@ modelSymbols nm cfg = testGroup nm
   [ testCase "rounding abbreviations as constructors" $ do
       let ds = [RNE, RNA, RTP, RTN, RTZ]
       result <- runSMTWith cfg $ do
-        -- CVC4 crashes on redeclaring its built-in floating-point constants in ALL.
-        when (nm == "cvc4") $ setLogic (CustomLogic "QF_DT")
         xs <- mapM (const (free_ @Direction)) ds
         forM_ (zip xs ds) $ \(x, d) -> constrain $ x .== literal d
         query $ ensureSat >> mapM getValue xs
@@ -373,10 +372,9 @@ querySMTQuoting :: TestTree
 querySMTQuoting = testGroup "querySMTQuoting"
   [ forSolver "z3"   z3
   , forSolver "cvc5" cvc5
-  , forSolver "cvc4" cvc4
   , goldenString "querySMTQuoting_commands" $ do
       let cmd = "(assert\t(= |x\";(\t| ; ignore \" | )\n\"a\"\";|\tb\")) ; end"
-      pure $ unlines [show (preprocess (solver cfg) (T.pack cmd)) | cfg <- [cvc4, cvc5]]
+      pure $ show (preprocess (solver cvc5) (T.pack cmd)) ++ "\n"
   , testCase "multiline reply" $ do
       -- Only the first semicolon starts a comment.
       let body = "((|f\"1\n;name| \"a;\"\"b\n; )\nend\"))"
@@ -396,10 +394,6 @@ querySMTQuoting = testGroup "querySMTQuoting"
   , testCase "Z3 error with a backslash-escaped quote" $
       expectSolverError "unknown constant" $ runSMT $ query $
         sendRequestToSolver "(assert |x\"y|)"
-  , testCase "CVC4 error with truncated source" $
-      expectSolverError "Parse Error" $ satWith cvc4 $ \(x :: SList String) ->
-        x .== literal ["a b", "mid", "a b"]
-  , cvcErrors "cvc4" cvc4
   , cvcErrors "cvc5" cvc5
   ]
   where -- Outside strict mode Z3 echoes the contents verbatim, so we can

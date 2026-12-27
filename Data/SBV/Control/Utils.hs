@@ -1205,14 +1205,13 @@ recoverKindedValue si k e =
                                                                 , "While trying to parse: " ++ show te
                                                                 ]
 
-                      -- | Convert a sexpr of n-tuple to constituent sexprs. Z3 and CVC4 differ here on how they
-                      -- present tuples, so we accommodate both:
+                      -- | Convert a sexpr of n-tuple to constituent sexprs. Accept both plain and ascribed constructors.
                       args = try te
                         where -- Z3 way
                               try (EApp (ECon f : as)) = case splitAt (T.length "mkSBVTuple") f of
                                                              ("mkSBVTuple", c) | all isDigit c && read c == n && length as == n -> as
                                                              _  -> bad
-                              -- CVC4 way
+                              -- Ascribed constructor
                               try  (EApp (EApp [ECon "as", ECon f, _] : as)) = try (EApp (ECon f : as))
                               try  _ = bad
                               bad = error $ "Data.SBV.sexprToTuple: Impossible: Expected a constructor for " ++ show n ++ " tuple, but got: " ++ show te
@@ -2451,7 +2450,6 @@ getModelInputs mbi inputs = do
 
         batched Z3        = True
         batched CVC5      = True
-        batched CVC4      = True
         batched ABC       = False
         batched Boolector = False
         batched Bitwuzla  = False

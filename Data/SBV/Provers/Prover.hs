@@ -30,7 +30,7 @@ module Data.SBV.Provers.Prover (
        , runSMT, runSMTWith, checkProof
        , SatModel(..), Modelable(..), displayModels, extractModels
        , getModelDictionaries, getModelValues
-       , abc, boolector, bitwuzla, cvc4, cvc5, dReal, mathSAT, yices, z3, openSMT, defaultSMTCfg, defaultDeltaSMTCfg
+       , abc, boolector, bitwuzla, cvc5, dReal, mathSAT, yices, z3, openSMT, defaultSMTCfg, defaultDeltaSMTCfg
        , proveWithAny, proveWithAll, proveConcurrentWithAny, proveConcurrentWithAll
        , satWithAny,   satWithAll,   satConcurrentWithAny,   satConcurrentWithAll
        ) where
@@ -82,7 +82,6 @@ import GHC.Stack
 import qualified Data.SBV.Provers.ABC       as ABC
 import qualified Data.SBV.Provers.Boolector as Boolector
 import qualified Data.SBV.Provers.Bitwuzla  as Bitwuzla
-import qualified Data.SBV.Provers.CVC4      as CVC4
 import qualified Data.SBV.Provers.CVC5      as CVC5
 import qualified Data.SBV.Provers.DReal     as DReal
 import qualified Data.SBV.Provers.MathSAT   as MathSAT
@@ -141,12 +140,6 @@ boolector = mkConfig Boolector.boolector SMTLib2 []
 -- | Default configuration for the Bitwuzla SMT solver
 bitwuzla :: SMTConfig
 bitwuzla = mkConfig Bitwuzla.bitwuzla SMTLib2 []
-
--- | Default configuration for the CVC4 SMT Solver.
--- CVC4 1.8 can omit a closing parenthesis in floating-point model replies,
--- causing a timeout. Use 'cvc5' or 'z3' for floating-point models.
-cvc4 :: SMTConfig
-cvc4 = mkConfig CVC4.cvc4 SMTLib2 [allOnStdOut]
 
 -- | Default configuration for the CVC5 SMT Solver.
 cvc5 :: SMTConfig

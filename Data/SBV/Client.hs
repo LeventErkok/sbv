@@ -83,7 +83,6 @@ defaultSolverConfig :: Solver -> SMTConfig
 defaultSolverConfig ABC       = abc
 defaultSolverConfig Boolector = boolector
 defaultSolverConfig Bitwuzla  = bitwuzla
-defaultSolverConfig CVC4      = cvc4
 defaultSolverConfig CVC5      = cvc5
 defaultSolverConfig DReal     = dReal
 defaultSolverConfig MathSAT   = mathSAT
