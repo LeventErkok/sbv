@@ -11,6 +11,7 @@
 
 {-# LANGUAGE BangPatterns        #-}
 {-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TemplateHaskellQuotes #-}
 {-# LANGUAGE TupleSections       #-}
 {-# LANGUAGE ViewPatterns        #-}
 
@@ -74,6 +75,7 @@ import Data.SBV.Core.Symbolic
 import Data.SBV.Core.SizedFloats
 
 import Data.Ratio
+import qualified Data.Text as T
 
 import Data.SBV.Utils.Numeric (RoundingMode(..), divEucl, modEucl, {-fp2fp,-} fpIsEqualObjectH, fpIsNormalizedH, fpMaxH, fpMinH, fpRemH, fpRoundToIntegralH, floatToWord, doubleToWord, wordToFloat, wordToDouble)
 
@@ -484,6 +486,10 @@ compareSV op x y
            | KTuple ks <- k, op == GreaterThan = tupleLT ks y x
            | KTuple ks <- k, op == LessEq      = svNot (tupleLT ks y x)
            | KTuple ks <- k, op == GreaterEq   = svNot (tupleLT ks x y)
+           | KADT{} <- k, op == LessThan       = adtLT x y Nothing
+           | KADT{} <- k, op == GreaterThan    = adtLT y x Nothing
+           | KADT{} <- k, op == LessEq         = svNot (adtLT y x Nothing)
+           | KADT{} <- k, op == GreaterEq      = svNot (adtLT x y Nothing)
            | safeEq                            = symResultSafe
            | KTuple ks <- k, op == Equal False = tupleEq ks x y
            | KTuple ks <- k, op == NotEqual    = svNot (tupleEq ks x y)
@@ -598,14 +604,14 @@ cCompare k op x y =
                            -> error $ "cCompare: Received unexpected array comparison: " ++ show (op, k)
 
 
-      -- ADTs. Only equal/inequal on full ADTs. Compares on enumerations.
+      -- Fold equality on full ADTs and ordering on enumerations.
       (CADT (s, fks), CADT (s', fks'))
          -> case k of
               -- Uninterpreted sorts. Distinct names in the model denote distinct elements. Only allow equality/inequality.
               KADT _ [] [] | op `elem` [Equal True, Equal False, NotEqual]
                            -> Just $ if s == s' then EQ else GT  -- Pick GT if different; so equality test will fail, inequality will pass
                            | True
-                           -> error $ "cCompare: Received unexpected uninterpreted sort comparison: " ++ show (op, k)
+                           -> unsupportedOrder k
 
               -- Enumerations. We do a straight comparison on the constructor index
               KADT _ _ cstrs | all (null . snd) cstrs
@@ -614,9 +620,9 @@ cCompare k op x y =
                                      (Just i, Just j) -> Just (i `compare` j)
                                      r                -> error $ "cCompare: Unable to locate indexes for CADT: " ++ show (k, s, s', r)
 
-              -- Arbitrary ADTs. Only allow equality/inequality
+              -- Delegate ordering to adtLT, including the surrounding lexicographic context.
               _ | op `notElem` [Equal True, Equal False, NotEqual]
-                -> error $ "cCompare: Received unexpected ADT comparison: " ++ show (op, k)
+                -> Nothing
 
                 -- Different constructor
                 | s /= s'
@@ -2030,6 +2036,7 @@ svLexLess :: SVal -> SVal -> SVal -> SVal
 svLexLess x y rest
   | KTuple ks <- kindOf x = walk (tupleFields ks x) (tupleFields ks y)
   | KList k   <- kindOf x = walk (elements k x) (elements k y)
+  | KADT{}    <- kindOf x = adtLT x y (Just rest)
   | True                  = svLessThan x y `svOr` (svEqual x y `svAnd` rest)
   where walk []     []     = rest
         walk []     (_:_)  = svTrue
@@ -2038,6 +2045,48 @@ svLexLess x y rest
 
         elements k (SVal _ (Left (CV _ (CList vs)))) = [SVal k (Left (CV k v)) | v <- vs]
         elements _ t                                 = unsupportedListOrder (kindOf t)
+
+-- | A final tuple field uses (<), whereas an earlier field uses compare
+-- and continues on EQ. Pass that distinction down through Maybe and Either.
+-- Check the Haskell origin since users can declare unrelated types with
+-- the same name. Other ADTs have no ordering we can infer from their fields.
+adtLT :: SVal -> SVal -> Maybe SVal -> SVal
+adtLT x y rest
+  | KADT _ [(_, a)] _ <- k, adtOrigin k == Just (qualifiedADTName ''Maybe)
+  = svIte (test "Just" x) (svIte (test "Just" y) (payload "Just" a) svFalse)
+                          (svIte (test "Just" y) svTrue equal)
+  | KADT _ [(_, a), (_, b)] _ <- k, adtOrigin k == Just (qualifiedADTName ''Either)
+  = svIte (test "Left" x) (svIte (test "Left" y) (payload "Left" a) svTrue)
+                          (svIte (test "Left" y) svFalse (payload "Right" b))
+  | KADT _ _ cs@(_:_) <- k, all (null . snd) cs
+  = enumLT (map fst cs)
+  | True
+  = unsupportedOrder k
+  where k     = kindOf x
+        equal = fromMaybe svFalse rest
+
+        -- Enumeration order is declaration order. The last remaining
+        -- constructor needs no test, since both arguments must have it.
+        enumLT (c:cs@(_:_)) = svIte (matches x) (svIte (matches y) equal svTrue)
+                                               (svIte (matches y) svFalse (enumLT cs))
+          where matches v = svEqual v (SVal k (Left (CV k (CADT (c, [])))))
+        enumLT [_] = equal
+        enumLT []  = unsupportedOrder k
+
+        payload c a = case rest of
+                        Nothing -> svLessThan (field c a x) (field c a y)
+                        Just r  -> svLexLess  (field c a x) (field c a y) r
+
+        test c (SVal _ (Left (CV _ (CADT (d, _))))) = svBool (c == d)
+        test c v = apply KBool (ADTTester (T.pack ("is-" ++ c)) KBool) v
+
+        field _ a (SVal _ (Left (CV _ (CADT (_, [(_, v)]))))) = SVal a (Left (CV a v))
+        field c a v = apply a (ADTAccessor (T.pack ("get" ++ c ++ "_1")) a Nothing) v
+
+        apply a op v = SVal a $ Right $ cache $ \st -> svToSV st v >>= mkSymOp1 (ADTOp op) st a
+
+unsupportedOrder :: Kind -> a
+unsupportedOrder k = error $ "Data.SBV.OrdSymbolic: Cannot order values of type " ++ show k
 
 unsupportedListOrder :: Kind -> a
 unsupportedListOrder k = error $ "Data.SBV.OrdSymbolic: Cannot order symbolic lists of type " ++ show k

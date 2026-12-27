@@ -19,6 +19,7 @@
 
 module TestSuite.Queries.Registration (tests) where
 
+import Control.Concurrent (forkFinally, killThread, newEmptyMVar, putMVar, takeMVar, threadDelay)
 import Control.Monad (forM_, when)
 import Control.Monad.Reader (ReaderT(..), runReaderT)
 import qualified Control.Exception as C
@@ -26,6 +27,7 @@ import Data.List (isInfixOf, isPrefixOf, sort)
 import Data.Maybe (fromMaybe)
 import Data.Proxy
 import qualified Data.Text as T
+import GHC.Clock (getMonotonicTimeNSec)
 import System.FilePath ((</>))
 import System.IO.Temp (withSystemTempDirectory)
 import qualified System.Timeout as Timeout
@@ -121,6 +123,18 @@ tests = testGroup "Queries.Registration"
   , testGroup "reserved SMT names"
       [ testCase n $ expectSBVError ["reserved"] $ sat $ (uninterpret n :: SInteger) .== 1
       | n <- ["true", "false", "Int", "String", "Array", "Seq", "Set", "RegLan", "SBVTuple2", "|true|"]]
+  , testGroup "theory symbol"
+      [ testCase n $ expectSBVError ["reserved", n] $ satWith z3 $ do
+          setLogic QF_UFLIA
+          let f = uninterpret n :: SInteger -> SInteger
+          pure (f 1 .== 42) :: Symbolic SBool
+      | n <- ["and", "distinct", "not", "+", "bvadd", "|bvadd|", "str.len"]]
+  , testCase "theory symbol as constant" $ expectSBVError ["reserved", "bvadd"] $
+      satWith cvc5 $ (uninterpret "bvadd" :: SInteger) .== 1
+  , testCase "theory symbol as observable" $ do
+      r <- sat $ \(x :: SInteger) -> observe "bvadd" x .== 2
+      getModelValue "bvadd" r == Just (2 :: Integer) @? show r
+  , solverCancellation
   , floatingPointLogic
   , recursiveLogic
   , queryModelReads
@@ -254,6 +268,40 @@ tests = testGroup "Queries.Registration"
   , tableTests
   , fallbackTests
   ]
+
+-- Stop answering at check-sat. The sleep bounds even a failed cancellation
+-- and exec makes the sleeping process itself the one SBV must terminate.
+solverCancellation :: TestTree
+solverCancellation = testGroup "solver cancellation"
+  [ testCase "sat timeout"   $ timesOut $ satWith   cfg sTrue
+  , testCase "prove timeout" $ timesOut $ proveWith cfg sTrue
+  , testCase "timeout during solver setup" $
+      timesOut $ satWith cfg{solver = (solver cfg){options = const ["-c", "exec sleep 4"]}} sTrue
+  , testCase "killThread" $ do
+      ready <- newEmptyMVar
+      done  <- newEmptyMVar
+      let action = runSMTWith cfg $ query $ do
+            sendStringToSolver "(check-sat)"
+            io $ putMVar ready ()
+            retrieveResponseFromSolver "check" Nothing
+      tid <- forkFinally action (putMVar done)
+      started <- Timeout.timeout 2000000 (takeMVar ready)
+      started == Just () @? "Solver did not reach check-sat"
+      result <- Timeout.timeout 2000000 (killThread tid >> takeMVar done)
+      case result of
+        Just (Left e)  -> C.fromException e == Just C.ThreadKilled @? show e
+        Just (Right r) -> assertFailure $ "Unexpected solver reply: " ++ show r
+        Nothing        -> assertFailure "Cancellation waited for the solver"
+  ]
+  where cfg    = z3{solver = (solver z3){executable = "sh", options = const ["-c", script]}}
+        script = "while read -r cmd; do case \"$cmd\" in '(check-sat)'*) exec sleep 4;; *) echo success;; esac; done"
+        timesOut action = do
+          start  <- getMonotonicTimeNSec
+          result <- Timeout.timeout 500000 action
+          end    <- getMonotonicTimeNSec
+          case result of
+            Nothing -> end - start < 2000000000 @? "Cancellation waited for the solver"
+            Just{}  -> assertFailure "Expected a timeout"
 
 modelSymbols :: String -> SMTConfig -> TestTree
 modelSymbols nm cfg = testGroup nm
@@ -394,6 +442,16 @@ querySMTQuoting = testGroup "querySMTQuoting"
   , testCase "Z3 error with a backslash-escaped quote" $
       expectSolverError "unknown constant" $ runSMT $ query $
         sendRequestToSolver "(assert |x\"y|)"
+  , testCase "broken pipe preserves diagnostic" $
+      expectSolverError "Type 2: String" $ runSMTWith cvc5 $ query $ do
+        sendStringToSolver "(assert (= 1 \"a\"))"
+        io $ threadDelay 100000
+        checkSat
+  , testCase "query IO failure preserves diagnostic" $ do
+      result <- C.try @C.IOException $ runSMT $ query $ io $ ioError (userError "query failed")
+      case result of
+        Left e   -> "query failed" `isInfixOf` show e @? show e
+        Right () -> assertFailure "Expected a query IO error"
   , cvcErrors "cvc5" cvc5
   ]
   where -- Outside strict mode Z3 echoes the contents verbatim, so we can

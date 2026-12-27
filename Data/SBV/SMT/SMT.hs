@@ -44,9 +44,9 @@ module Data.SBV.SMT.SMT (
 
 import qualified Control.Exception as C
 
-import Control.Concurrent (newEmptyMVar, takeMVar, putMVar, forkIO)
+import Control.Concurrent.Async (concurrently)
 import Control.DeepSeq    (NFData(..))
-import Control.Monad      (zipWithM, mplus, unless, when)
+import Control.Monad      (zipWithM, mplus, when)
 import Data.Char          (isAscii, isSpace)
 import Data.Maybe         (isJust, isNothing, mapMaybe)
 import Data.Int           (Int8, Int16, Int32, Int64)
@@ -61,7 +61,8 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory   (findExecutable)
 import System.Environment (getEnv, lookupEnv)
 import System.Exit        (ExitCode(..))
-import System.IO          (hClose, hFlush, hGetContents, hGetLine, hReady, hGetChar)
+import System.IO          (hClose, hFlush, hGetContents', hGetLine, hReady, hGetChar)
+import System.IO.Error    (ioeGetHandle, isResourceVanishedError)
 import System.Process     (runInteractiveProcess, waitForProcess, terminateProcess)
 
 import qualified Data.Map.Strict as M
@@ -735,14 +736,6 @@ pipeProcess cfg ctx execName opts pgm continuation = do
                                       ]
 
       Just execPath -> runSolver cfg ctx execPath opts pgm continuation
-                       `C.catches`
-                        [ C.Handler (\(e :: SBVException)    -> C.throwIO e)
-                        , C.Handler (\(e :: C.ErrorCall)     -> C.throwIO e)
-                        , C.Handler (\(e :: C.SomeException) -> handleAsync e $ error $ unlines [ "Failed to start the external solver:\n" ++ show e
-                                                                                                , "Make sure you can start " ++ show execPath
-                                                                                                , "from the command line without issues."
-                                                                                                ])
-                        ]
 
 -- Communication-level timeouts (microseconds). These are NOT solver timeouts
 -- (i.e., how long check-sat takes); they govern how long SBV waits for the
@@ -808,20 +801,11 @@ data SolverLine = SolverRegular   String -- ^ All is well
 -- | A variant of @readProcessWithExitCode@; except it deals with SBV continuations
 runSolver :: SMTConfig -> State -> FilePath -> [String] -> T.Text -> (State -> IO a) -> IO a
 runSolver cfg ctx execPath opts pgm continuation
- = do scaler <- commTimeOutScaler
-      finished <- newIORef False
+ = C.mask $ \restore -> do
+      scaler <- commTimeOutScaler
 
       let nm  = show (name (solver cfg))
           msg = debug cfg . map ("*** " <>)
-
-          -- On a query exception the handler below runs before queryTerminate.
-          -- Finish there, since even closing the solver's input can fail.
-          finish ec = do
-            done <- readIORef finished
-            unless done $ do
-              finalizeTranscript (transcript cfg) ec
-              writeIORef finished True
-              recordEndTime cfg ctx
 
           clean = preprocess (solver cfg)
 
@@ -853,8 +837,13 @@ runSolver cfg ctx execPath opts pgm continuation
                              , sbvExceptionHint        = Nothing
                              }
 
-      (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp, pid) <- do
+      (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp) <- do
                 (inh, outh, errh, pid) <- runInteractiveProcess execPath opts Nothing Nothing
+                  `C.catch` \(e :: C.IOException) -> error $ unlines [ "Failed to start the external solver:\n" ++ show e
+                                                                   , "Make sure you can start " ++ show execPath
+                                                                   , "from the command line without issues."
+                                                                   ]
+                stopped <- newIORef Nothing
 
                 let writeBatch commands = TIO.hPutStr inh (T.unlines commands) >> hFlush inh
 
@@ -929,7 +918,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                                                         else pure sofar
 
                                              -- grab the contents of a handle, and return it trimmed if any
-                                             grab handle = do mbCts <- (Just <$> collectH handle) `C.catch` (\(_ :: C.SomeException) -> pure Nothing)
+                                             grab handle = do mbCts <- (Just <$> collectH handle) `C.catch` (\(_ :: C.IOException) -> pure Nothing)
                                                               pure $ dropWhile isSpace <$> mbCts
 
                                          in case timeOutToUse isFirst of
@@ -1017,21 +1006,43 @@ runSolver cfg ctx execPath opts pgm continuation
                                                                  else Nothing
                                         }
 
-                    terminateSolver = do hClose inh
-                                         outMVar <- newEmptyMVar
-                                         out <- hGetContents outh `C.catch`  (\(e :: C.SomeException) -> handleAsync e (pure (show e)))
-                                         _ <- forkIO $ C.evaluate (length out) >> putMVar outMVar ()
-                                         err <- hGetContents errh `C.catch`  (\(e :: C.SomeException) -> handleAsync e (pure (show e)))
-                                         _ <- forkIO $ C.evaluate (length err) >> putMVar outMVar ()
-                                         takeMVar outMVar
-                                         takeMVar outMVar
-                                         hClose outh `C.catch`  (\(e :: C.SomeException) -> handleAsync e (pure ()))
-                                         hClose errh `C.catch`  (\(e :: C.SomeException) -> handleAsync e (pure ()))
-                                         ex <- waitForProcess pid `C.catch` (\(e :: C.SomeException) -> handleAsync e (pure (ExitFailure (-999))))
-                                         pure (out, err, ex)
+                    -- A rejected command may already have collected the exit status.
+                    -- Drain both pipes concurrently so neither can block the other.
+                    terminateSolver = do
+                      previous <- readIORef stopped
+                      case previous of
+                        Just result -> pure result
+                        Nothing     -> do
+                          hClose inh `C.catch` \(_ :: C.IOException) -> pure ()
+                          (out, err) <- concurrently (drain outh) (drain errh)
+                          ex <- waitForProcess pid
+                          let result = (out, err, ex)
+                          writeIORef stopped (Just result)
+                          pure result
+                      where drain h = hGetContents' h `C.catch` \(e :: C.IOException) -> pure (show e)
+
+                    -- A solver can write its diagnostic and exit before the next
+                    -- command is flushed. Recover that reply only for its own pipe.
+                    failure e out err ex
+                      | Just ioe <- C.fromException e
+                      , isResourceVanishedError ioe, ioeGetHandle ioe == Just inh
+                      = let reply = intercalate "\n" $ dropWhile (not . isPrefixOf "(error ") (lines out)
+                            desc  | null reply = "Solver closed its input pipe"
+                                  | True       = reply
+                            exc   = solverException desc
+                        in C.toException exc { sbvExceptionExitCode = Just ex
+                                             , sbvExceptionStdOut   = if null reply then Just out else Nothing
+                                             , sbvExceptionStdErr   = sbvExceptionStdErr exc `mplus` Just err
+                                             }
+                      | True = e
 
                     cleanUp maybeForwardedException
-                      = do (out, err, ex) <- terminateSolver
+                      = do -- Cancel before waiting for EOF, including on timeout and killThread.
+                           when (isJust maybeForwardedException) $ terminateProcess pid
+                           (out, err, ex) <- terminateSolver `C.onException` (do
+                             terminateProcess pid
+                             _ <- waitForProcess pid
+                             pure ())
 
                            msg $   [ "Solver   : " <> T.pack nm
                                    , "Exit code: " <> showText ex
@@ -1039,9 +1050,12 @@ runSolver cfg ctx execPath opts pgm continuation
                                 <> [ "Std-out  : " <> T.pack (intercalate "\n           " (lines out)) | not (null out)]
                                 <> [ "Std-err  : " <> T.pack (intercalate "\n           " (lines err)) | not (null err)]
 
-                           finish ex
+                           let exception = (\e -> failure e out err ex) <$> maybeForwardedException
+                           mapM_ (recordException (transcript cfg) . show) exception
+                           finalizeTranscript (transcript cfg) ex
+                           recordEndTime cfg ctx
 
-                           case (ex, maybeForwardedException) of
+                           case (ex, exception) of
                              (_,           Just forwardedException) -> C.throwIO forwardedException
                              (ExitSuccess, _)                       -> pure ()
                              _                                      -> if ignoreExitCode cfg
@@ -1055,7 +1069,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                                                                                                                 else Nothing
                                                                                                       }
 
-                pure (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp, pid)
+                pure (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp)
 
       let executeSolver = do let sendAndGetSuccess :: Maybe Int -> T.Text -> IO ()
                                  sendAndGetSuccess mbTimeOut l
@@ -1204,15 +1218,11 @@ runSolver cfg ctx execPath opts pgm continuation
                              -- off we go!
                              continuation ctx
 
-      -- NB. Don't use 'bracket' here, as it wouldn't have access to the exception.
-      let launchSolver = do startTranscript (transcript cfg) cfg
-                            executeSolver
-
-      launchSolver `C.catch` \(e :: C.SomeException) -> handleAsync e $ do
-        terminateProcess pid
-        ec <- waitForProcess pid
-        recordException (transcript cfg) (show e)
-        finish ec
+      -- Until the query is registered we own the process. From that point
+      -- executeQuery calls queryTerminate on both success and failure.
+      restore (startTranscript (transcript cfg) cfg >> executeSolver) `C.catch` \e -> do
+        qs <- readIORef (rQueryState ctx)
+        when (isNothing qs) $ cleanUp (Just e)
         C.throwIO e
 
 -- We should not be catching/processing asynchronous exceptions.

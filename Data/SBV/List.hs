@@ -1007,7 +1007,7 @@ minimum xs
   | Just lxs@(_:_) <- unliteral xs
   = literal (P.minimum lxs)
   | True
-  = ite (null xs) (sbvSome "minimum" (const sTrue)) (foldl (smin @(SBV a)) h t)
+  = ite (null xs) (sbvUndefined "minimum" "minimum of an empty list") (foldl (smin @(SBV a)) h t)
   where (h, t) = uncons xs
 
 -- | Maximum of a list that has symbolic-ordering. If the list is empty, then
@@ -1023,7 +1023,7 @@ maximum xs
   | Just lxs@(_:_) <- unliteral xs
   = literal (P.maximum lxs)
   | True
-  = ite (null xs) (sbvSome "maximum" (const sTrue)) (foldl (smax @(SBV a)) h t)
+  = ite (null xs) (sbvUndefined "maximum" "maximum of an empty list") (foldl (smax @(SBV a)) h t)
   where (h, t) = uncons xs
 
 -- | Delete the first occurrence of an element from a list, if there is one.
@@ -1336,12 +1336,12 @@ class EnumSymbolic a where
 
 -- | 'EnumSymbolic' instance for words
 instance {-# OVERLAPPABLE #-} (SymVal a, Bounded a, Integral a, Num a, Num (SBV a)) => EnumSymbolic a where
-  succ = sbvFunction "enum.succ" (\x -> ite (x .== maxBound) (sbvSome "enum.succ.maxBound" (const sTrue)) (x+1))
-  pred = sbvFunction "enum.pred" (\x -> ite (x .== minBound) (sbvSome "enum.pred.minBound" (const sTrue)) (x-1))
+  succ = sbvFunction "enum.succ" (\x -> ite (x .== maxBound) (sbvUndefined "enum.succ.maxBound" "succ of maxBound") (x+1))
+  pred = sbvFunction "enum.pred" (\x -> ite (x .== minBound) (sbvUndefined "enum.pred.minBound" "pred of minBound") (x-1))
 
   toEnum = sbvFunction "enum.toEnum" $ \x ->
-                         ite (x .< sFromIntegral (minBound @(SBV a))) (sbvSome "enum.toEnum.<minBound" (const sTrue))
-                       $ ite (x .> sFromIntegral (maxBound @(SBV a))) (sbvSome "enum.toEnum.>maxBound" (const sTrue))
+                         ite (x .< sFromIntegral (minBound @(SBV a))) (sbvUndefined "enum.toEnum.<minBound" "toEnum below minBound")
+                       $ ite (x .> sFromIntegral (maxBound @(SBV a))) (sbvUndefined "enum.toEnum.>maxBound" "toEnum above maxBound")
                        $ sFromIntegral x
 
   fromEnum = sFromIntegral
@@ -1602,7 +1602,7 @@ enumFromThenToAlgReal x zIn delta = ite (delta .== 0)
 lookup :: (SymVal k, SymVal v) => SBV k -> SList (k, v) -> SBV v
 lookup = sbvFunction "lookup"
        $ \k lst -> [sCase| lst of
-                       []                        -> sbvSome "lookup_notFound" (const sTrue)
+                       []                        -> sbvUndefined "lookup_notFound" "lookup found no matching key"
                        (k', v) : rest | k .== k' -> v
                                       | True     -> lookup k rest
                    |]

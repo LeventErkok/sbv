@@ -318,11 +318,11 @@ isAsciiLower = liftPredL1 C.isAsciiLower
 
 -- | Symbolic enum instance for symbolic characters
 instance EnumSymbolic Char where
-   succ     = sbvFunction "enum.Char.succ"   (\x -> ite (x .== maxBound) (sbvSome "enum.Char.succ_maxBound" (const sTrue)) (chr (ord x + 1)))
-   pred     = sbvFunction "enum.Char.pred"   (\x -> ite (x .== minBound) (sbvSome "enum.Char.pred_minBound" (const sTrue)) (chr (ord x - 1)))
+   succ     = sbvFunction "enum.Char.succ"   (\x -> ite (x .== maxBound) (sbvUndefined "enum.Char.succ_maxBound" "succ of maxBound") (chr (ord x + 1)))
+   pred     = sbvFunction "enum.Char.pred"   (\x -> ite (x .== minBound) (sbvUndefined "enum.Char.pred_minBound" "pred of minBound") (chr (ord x - 1)))
    toEnum   = sbvFunction "enum.Char.toEnum" (\x ->
-                            ite (x .< ord (minBound :: SChar)) (sbvSome "enum.Char.toEnum.<minBound" (const sTrue))
-                          $ ite (x .> ord (maxBound :: SChar)) (sbvSome "enum.Char.toEnum.>maxBound" (const sTrue))
+                            ite (x .< ord (minBound :: SChar)) (sbvUndefined "enum.Char.toEnum.<minBound" "toEnum below minBound")
+                          $ ite (x .> ord (maxBound :: SChar)) (sbvUndefined "enum.Char.toEnum.>maxBound" "toEnum above maxBound")
                           $ chr x)
 
    fromEnum = ord

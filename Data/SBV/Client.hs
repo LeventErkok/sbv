@@ -58,7 +58,7 @@ import Language.Haskell.TH.ExpandSyns as TH
 
 import Data.SBV.Core.Concrete (cvRank)
 import Data.SBV.Core.Data
-import Data.SBV.Core.Kind (sameModelKind, withADTDependencies, withADTOrigin)
+import Data.SBV.Core.Kind (qualifiedADTName, sameModelKind, withADTDependencies, withADTOrigin)
 import Data.SBV.Core.Model
 import Data.SBV.Core.SizedFloats
 
@@ -116,6 +116,8 @@ data ADTKind = ADTUninterpreted -- Completely uninterpreted
 
 -- | Create a mutually recursive group of ADTs. SMT sort names omit module
 -- qualifiers, so distinct types with the same name cannot share a solver session.
+-- Use named constructors. An operator such as @:+:@ cannot be prefixed with
+-- @s@ to form a symbolic constructor name.
 mkSymbolic :: [TH.Name] -> TH.Q [TH.Dec]
 mkSymbolic ts = concat <$> mapM mkSymbolicADT ts
 
@@ -311,10 +313,9 @@ mkADT adtKind typeName params cstrs = do
                         (TH.AppT (TH.ConT ''HasKind) typeCon)
                         [TH.FunD 'kindOf [TH.Clause [TH.WildP] (TH.NormalB completeKindDef) []]]
 
-        qualifiedName   = maybe "" (++ ":") (TH.namePackage origin) ++ show origin
         completeKindDef = foldl1 TH.AppE [ TH.VarE 'withADTDependencies
                                          , TH.ListE [TH.AppE (TH.VarE 'kindOf) (TH.AppTypeE (TH.ConE 'Proxy) t) | t <- dependencies]
-                                         , foldl1 TH.AppE [TH.VarE 'withADTOrigin, TH.LitE (TH.StringL qualifiedName), kindDef]
+                                         , foldl1 TH.AppE [TH.VarE 'withADTOrigin, TH.LitE (TH.StringL (qualifiedADTName origin)), kindDef]
                                          ]
 
     hasArbitrary <- TH.isInstance ''Arbitrary [typeCon]
@@ -570,6 +571,11 @@ unmod = reverse . takeWhile (/= '.') . reverse . show
 dissect :: TH.Name -> TH.Q (ADTKind, [TH.Name], [(TH.Name, [(Maybe TH.Name, TH.Type, Kind)])])
 dissect typeName = do
         (args, tcs) <- getConstructors typeName
+
+        case [nm | (c, _) <- tcs, let nm = TH.nameBase c, ':' : _ <- [nm]] of
+          []   -> pure ()
+          nm:_ -> bad ("Unsupported symbolic constructor name: " ++ nm)
+                      ["Use a named constructor such as Add instead."]
 
         let mk n (mbfn, t) = do k <- expandSyns t >>= toSBV typeName n
                                 pure (mbfn, t, k)

@@ -48,6 +48,8 @@
 
       - SBV reserves `Unicode` as a sort name and `sbv.`, `sN`, `lN_sN` and `argsN` for
         internal names. It also checks SMT-LIB sort names, `true` and `false`.
+        User declarations cannot shadow theory symbols such as `bvadd`, even
+        in logics where the solver would allow them.
         SBV rejects names containing `|`, `\` or control characters, conflicting
         declarations and distinct `mkSymbolic` types sharing an unqualified name.
 
@@ -137,6 +139,9 @@
   * `softConstrain` reports unsupported solvers directly. Solver transcripts now
     have a single footer when a query throws an exception.
 
+  * Cancelling a query stops the solver process. Broken pipes now preserve the
+    solver's final diagnostic.
+
   * Fixed nested timeouts and lost definitions, tables and restrictions across `pop` and
     `resetAssertions`. The latter also preserves objectives.
 
@@ -159,6 +164,9 @@
     a catch-all. Internal fallback values no longer appear in models or multiply
     `allSat` solutions.
 
+  * Tuples and literal lists can order `Maybe`, `Either` and enumeration fields.
+    `mkSymbolic` diagnoses operator constructors such as `:+:`.
+
   * Fixed `complement` on `SWord 1` in both C backends.
 
   * Fixed `.===` and `./==` on Booleans and native bit-vectors in generated C,
@@ -166,8 +174,9 @@
 
   * Generated C supports tuple equality, indexing an `SList String` and `distinct` on ADTs.
 
-  * C generation checks driver values before writing files. Only library components
-    that use LibBF include its header.
+  * C generation checks driver values and external identifiers before writing files.
+    Only library components that use LibBF include its header.
+    Empty-list `minimum` and `maximum` and failed `lookup` now report a runtime error.
 
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
     Reading a field of the wrong constructor reports both constructors and the

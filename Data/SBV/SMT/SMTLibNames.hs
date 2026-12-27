@@ -11,10 +11,11 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLibNames (isReserved, isSBVInternalName, sbvPrefix, sbvHiddenPrefix, hasSBVPrefix, sbvName, sbvHiddenName) where
+module Data.SBV.SMT.SMTLibNames (isReserved, isTheorySymbol, isSBVInternalName, sbvPrefix, sbvHiddenPrefix, hasSBVPrefix, sbvName, sbvHiddenName) where
 
 import Data.Char (isDigit)
 import Data.List (isPrefixOf)
+import qualified Data.Set as Set
 
 -- | SMT-LIB symbols are case sensitive. Include the lowercase spellings
 -- historically reserved by SBV as well as the built-in sort names.
@@ -35,6 +36,30 @@ smtLibReservedNames = [ "Int", "Real", "List", "Array", "Bool", "FP", "FloatingP
 -- | Quoting a symbol does not distinguish it from the same unquoted name.
 isReserved :: String -> Bool
 isReserved nm = unBar nm `elem` smtLibReservedNames
+
+-- | A declaration can shadow a built-in when SBV changes the logic to ALL.
+-- Check user function and constant names independently of the chosen logic.
+-- Labels, observables and external C functions do not declare SMT functions.
+isTheorySymbol :: String -> Bool
+isTheorySymbol nm = unBar nm `Set.member` symbols
+  where symbols = Set.fromList $ concatMap words
+          [ "not => and or xor = distinct ite"
+          , "+ - * / div mod abs <= < >= > to_real to_int is_int divisible"
+          , "select store const"
+          , "concat extract bvnot bvneg bvand bvor bvxor bvnand bvnor bvxnor bvcomp"
+          , "bvadd bvsub bvmul bvudiv bvsdiv bvurem bvsrem bvsmod bvshl bvlshr bvashr"
+          , "bvult bvule bvugt bvuge bvslt bvsle bvsgt bvsge repeat zero_extend sign_extend rotate_left rotate_right"
+          , "bv2nat bv2int int2bv ubv_to_int sbv_to_int int_to_bv bvnego bvuaddo bvsaddo bvumulo bvsmulo bvsdivo bvusubo bvssubo"
+          , "str.++ str.len str.< str.<= str.at str.substr str.prefixof str.suffixof str.contains str.indexof"
+          , "str.replace str.replace_all str.replace_re str.replace_re_all str.is_digit str.to_code str.from_code"
+          , "str.to_int str.from_int str.to_re str.in_re re.none re.all re.allchar re.++ re.union re.inter re.*"
+          , "re.+ re.opt re.range re.comp re.diff re.^ re.loop"
+          , "seq.empty seq.unit seq.++ seq.len seq.extract seq.at seq.nth seq.contains seq.prefixof seq.suffixof seq.indexof seq.replace"
+          , "roundNearestTiesToEven roundNearestTiesToAway roundTowardPositive roundTowardNegative roundTowardZero RNE RNA RTP RTN RTZ"
+          , "+oo -oo +zero -zero NaN fp.abs fp.neg fp.add fp.sub fp.mul fp.div fp.fma fp.sqrt fp.rem fp.roundToIntegral fp.min fp.max"
+          , "fp.leq fp.lt fp.geq fp.gt fp.eq fp.isNormal fp.isSubnormal fp.isZero fp.isInfinite fp.isNaN fp.isNegative fp.isPositive"
+          , "to_fp to_fp_unsigned fp.to_ubv fp.to_sbv fp.to_real fp.to_ieee_bv"
+          ]
 
 -- | Does this name coincide with the names SBV generates for the variables it creates? These are of the
 -- form @s12@ for top-level values, @l3_s12@ for values at a nested level (i.e., variables bound by quantifiers,

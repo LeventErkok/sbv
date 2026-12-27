@@ -236,6 +236,23 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "Boolean ite guards recursive calls" guardedBooleanRecursion
   , testCase "Boolean ite guards external calls" guardedBooleanCalls
   , goldenString "cgWrongConstructor" wrongConstructor
+  , goldenString "cgPartialLists" partialLists
+  , testCase "invalid external C identifiers" $ forM_ ["foo bar", "x-y", "switch", "_Bool"] $ \nm ->
+      withSystemTempDirectory "sbv-external-name" $ \dir -> do
+        expectSBVError ["Invalid", "name", nm] $ compileToC (Just dir) "external" $ do
+          x <- cgInput "x" :: SBVCodeGen SWord8
+          cgReturn ((uninterpret nm :: SWord8 -> SWord8) x)
+        expectSBVError ["Invalid", "name", nm] $ compileToC (Just dir) "external" $
+          cgReturn (uninterpret nm :: SWord8)
+        assertEqual "No files written" [] =<< listDirectory dir
+  , testCase "theory symbol as external C function" $
+      withSystemTempDirectory "sbv-external-lib" $ \dir -> do
+        compileToC (Just dir) "externalAbs" $ do
+          cgGenerateDriver False
+          cgAddDecl ["int main(void) { return externalAbs(-42) != 42; }"]
+          x <- cgInput "x" :: SBVCodeGen SInt32
+          cgReturn ((uninterpret "abs" :: SInt32 -> SInt32) x)
+        runEmbeddedCaller dir "externalAbs"
   , testCase "exhaustive nested sCase" nestedSCase
   , goldenString "cgUnmatchedSCase" $
       unmatchedSCase "guardedCase" (\x -> guardedCase (ite (x .== 0) SM.sNothing (SM.sJust x)))
@@ -987,6 +1004,30 @@ wrongConstructor = withSystemTempDirectory "sbv-wrong-constructor" $ \dir -> do
     (rc, _, err) <- readProcessWithExitCode (dir </> "projectField") [show mode] ""
     assertEqual (scenario ++ ": " ++ err) (ExitFailure 1) rc
     pure (scenario ++ ": " ++ err)
+
+-- Only the selected undefined branch should fail at run time.
+partialLists :: IO String
+partialLists = withSystemTempDirectory "sbv-partial-lists" $ \dir -> do
+  compileToC (Just dir) "partialLists" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgAddDecl [ "int main(int argc, char **argv) {"
+              , "  if (argc > 1) return partialLists(atoi(argv[1]), 0);"
+              , "  return partialLists(1, 2) != 7 || partialLists(2, 2) != 2 || partialLists(3, 2) != 9 || partialLists(4, 2) != 2;"
+              , "}"
+              ]
+    op <- cgInput "op" :: SBVCodeGen SWord8
+    x  <- cgInput "x"  :: SBVCodeGen SWord8
+    let xs = ite (x .== 0) SL.nil (x .: literal [7])
+    cgReturn $ ite (op .== 1) (SL.maximum xs)
+             $ ite (op .== 2) (SL.minimum xs)
+             $ ite (op .== 3) (SL.lookup x (literal [(2, 9)]))
+             $ SL.succ (x - 1)
+  runEmbeddedCaller dir "partialLists"
+  fmap concat $ forM ["1", "2", "3", "4"] $ \arg -> do
+    (rc, _, err) <- readProcessWithExitCode (dir </> "partialLists") [arg] ""
+    assertEqual err (ExitFailure 1) rc
+    pure err
 
 -- | Exercise all three paths of an exhaustive match on nested constructors.
 nestedSCase :: Assertion

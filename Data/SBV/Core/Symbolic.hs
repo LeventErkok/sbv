@@ -227,7 +227,7 @@ data Op = Plus
         | LkUp (Int, Kind, Kind, Int) !SV !SV   -- (table-index, arg-type, res-type, length of the table) index out-of-bounds-value
         | KindCast Kind Kind
         | Uninterpreted T.Text
-        | UnmatchedSCase T.Text FilePath Int    -- C only. Keep the free symbol for rendering lambda bodies.
+        | CError T.Text String                  -- C only. Keep the free symbol for rendering lambda bodies.
         | QuantifiedBool T.Text                 -- When we generate a forall/exists (nested etc.) boolean value. NB. This used to be "QuantifiedBool [Op] String", keeping track of Ops. That turned out to cause memory leaks. So avoid that.
         | SpecialRelOp Kind SpecialRelOp        -- Generate the equality to the internal operation
         | Label String                          -- Essentially no-op; useful for code generation to emit comments.
@@ -676,7 +676,7 @@ instance Show Op where
   show (QuantifiedBool i)   = "[quantified boolean] " ++ T.unpack i
   show (SpecialRelOp _ op)  = show op
 
-  show (UnmatchedSCase _ file line) = "unmatched sCase at " ++ file ++ ":" ++ show line
+  show (CError _ reason) = reason
 
   show (Label s)            = "[label] " ++ s
 
@@ -1475,7 +1475,7 @@ data UICodeKind = UINone Bool     -- no code. If bool is true, then curried.
 -- | The origin of an uninterpreted symbol determines its naming and C translation.
 data UIName = UIGiven    String -- ^ Full name, given by the user. Cannot start with @sbvPrefix@.
             | UIInternal String -- ^ Full name, of something SBV itself defines. Must start with @sbvPrefix@.
-            | UISCase    String FilePath Int -- ^ Free fallback for an sCase, with the location of the quotation.
+            | UIFallback String String -- ^ Free value in SMT, with a diagnostic for generated C.
             | UIADT      ADTOp  -- ^ The name of an ADT operation based on the constructor
 
 -- | Uninterpreted constants and functions. An uninterpreted constant is
@@ -1507,10 +1507,10 @@ newUninterpreted st uiName mbArgNames t uiCode = do
   let rootState = getRootState st
 
       (adtOp, candName) = case uiName of
-                            UIGiven    n  -> (False, n)
-                            UIInternal n  -> (False, n)
-                            UISCase n _ _ -> (False, n)
-                            UIADT      o  -> case o of
+                            UIGiven    n   -> (False, n)
+                            UIInternal n   -> (False, n)
+                            UIFallback n _ -> (False, n)
+                            UIADT      o   -> case o of
                                            ADTConstructor n _ -> (True, T.unpack n)
                                            ADTTester      n _ -> (True, T.unpack n)
                                            ADTAccessor    n _ _ -> (True, T.unpack n)
@@ -1531,19 +1531,25 @@ newUninterpreted st uiName mbArgNames t uiCode = do
 
   -- The names SBV uses and the names users pick must be kept apart:
   case uiName of
-    UIGiven n     -> when (hasSBVPrefix n) $
+    UIGiven n      -> when (hasSBVPrefix n) $
       error $ unlines [ ""
                       , "*** Data.SBV: User given name " ++ show n ++ " starts with " ++ show sbvPrefix ++ "."
                       , "***"
                       , "*** Names starting with " ++ show sbvPrefix ++ " are reserved for the functions and values SBV itself defines."
                       , "*** Please use a different name to avoid collisions."
                       ]
-    UIInternal n  -> checkInternal n
-    UISCase n _ _ -> checkInternal n
-    UIADT{}       -> pure ()
+    UIInternal n   -> checkInternal n
+    UIFallback n _ -> checkInternal n
+    UIADT{}        -> pure ()
 
-  -- Check if reserved:
-  when (isReserved nm) $
+  -- Generated constructors have their own namespace checks. Only user
+  -- declarations can shadow theory symbols here.
+  let shadowsTheory = case uiName of
+                        UIGiven{}    -> not (stForCodeGen st) && isTheorySymbol nm
+                        UIInternal{} -> False
+                        UIFallback{} -> False
+                        UIADT{}      -> False
+  when (isReserved nm || shadowsTheory) $
       error $ unlines [ ""
                       , "*** Data.SBV: User given name " ++ show nm ++ " is a reserved name in SMTLib."
                       , "***"
@@ -1597,9 +1603,9 @@ newUninterpreted st uiName mbArgNames t uiCode = do
          in case uiName of
               UIGiven{}                  -> Uninterpreted tnm
               UIInternal{}               -> Uninterpreted tnm
-              UISCase _ file line
-                | stForCodeGen st          -> UnmatchedSCase tnm file line
-                | otherwise                -> Uninterpreted tnm
+              UIFallback _ reason
+                | stForCodeGen st          -> CError tnm reason
+                | True                     -> Uninterpreted tnm
               UIADT (ADTConstructor _ k) -> ADTOp (ADTConstructor tnm k)
               UIADT (ADTTester      _ k) -> ADTOp (ADTTester      tnm k)
               -- Keep call sites distinct in C, but never let them affect SMT sharing.

@@ -138,6 +138,8 @@ an input named @values@. Driver output labels retain the requested names.
 Library component files must also have distinct names ignoring ASCII case,
 so a bundle is safe to render on case-insensitive filesystems.
 
+External constants and functions must also have valid C identifiers.
+They may refer to library functions and macros.
 User-supplied C prototypes, declarations, and external implementations remain
 the caller's responsibility; their identifiers must not conflict with the
 generated runtime or entry points.
@@ -190,6 +192,11 @@ conditionals and short-circuit Boolean operations. Put the guard first, as in
 selector, expected and actual constructors, and generated C file and line on
 standard error, then exits with failure. It includes the Haskell call site
 when available. This check applies even when 'cgPerformRTCs' is disabled.
+
+Generated C also reports an error and exits when evaluating @minimum@ or
+@maximum@ on an empty symbolic list, or @lookup@ with no matching key.
+The same applies to out-of-range @succ@, @pred@ and @toEnum@ on bounded
+integers and characters. The corresponding SMT results are unspecified.
 
 An inactive branch does not evaluate its ADT selectors or function calls.
 Total bit-vector work may be shared outside branches. Dependencies needed by

@@ -31,7 +31,7 @@
 module Data.SBV.Core.Kind (
           Kind(KBool, KBounded, KUnbounded, KReal, KFloat, KDouble, KFP, KRational, KChar, KString, KVar, KApp, KADT, KList, KSet, KTuple, KArray)
         , HasKind(..), smtType, hasUninterpretedSorts
-        , withADTDependencies, withADTOrigin, adtOrigin, adtKindDependencies, adtDefinitions, resolveADT, sameModelKind, modelFieldKind
+        , withADTDependencies, withADTOrigin, qualifiedADTName, adtOrigin, adtKindDependencies, adtDefinitions, resolveADT, sameModelKind, modelFieldKind
         , BVIsNonZero, ValidFloat, intOfProxy
         , showBaseKind, needsFlattening
         , eqCheckIsObjectEq, containsFloats, containsFloatsIn, isSomeKindOfFloat, expandKinds
@@ -164,6 +164,10 @@ withADTOrigin :: String -> Kind -> Kind
 withADTOrigin origin (KADTWithDependencies n ps cs (ADTDependencies _ ds))
   = KADTWithDependencies n ps cs (ADTDependencies (Just origin) ds)
 withADTOrigin _ k = error $ "SBV: Expected an ADT kind when recording its origin, received " ++ show k
+
+-- | Include the package as well as the module when identifying an ADT.
+qualifiedADTName :: TH.Name -> String
+qualifiedADTName nm = maybe "" (++ ":") (TH.namePackage nm) ++ show nm
 
 -- | Manually built kinds have no Haskell origin.
 adtOrigin :: Kind -> Maybe String

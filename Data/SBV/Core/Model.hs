@@ -35,7 +35,7 @@ module Data.SBV.Core.Model (
     Mergeable(..), Equality(..), EqSymbolic(..), OrdSymbolic(..)
   , Zero(..), MeasureOf, Measure(..), MeasureHelper(..)
   , ContractOf, smtFunction, smtFunctionWithMeasure, smtFunctionWithContract, smtProductiveFunction, smtFunctionNoTermination
-  , sbvFunction, sbvFunctionWithMeasure, sbvProductiveFunction, sbvHOFunction, sbvSome, sbvUninterpret, sCaseFallback
+  , sbvFunction, sbvFunctionWithMeasure, sbvProductiveFunction, sbvHOFunction, sbvUndefined, sbvUninterpret, sCaseFallback
   , checkMutualGroup
   , SDivisible(..), SMTDefinable(..), QSaturate, qSaturateSavingObservables
   , Metric(..), minimize, maximize, assertWithPenalty, SIntegral, SFiniteBits(..)
@@ -2699,7 +2699,7 @@ replayDAG cfg st recFuncNames definedFuncs startMap LambdaInfo{liAssignments, li
                       -- For everything else that's Uninterpreted (free functions, sentinels, etc.),
                       -- create fresh values since they aren't defined in the proveWith session
                       Uninterpreted{} -> newInternalVariable st (kindOf sv)
-                      UnmatchedSCase{} -> newInternalVariable st (kindOf sv)
+                      CError{}        -> newInternalVariable st (kindOf sv)
                       -- For all other operations (arithmetic, list ops, etc.), replay properly
                       _ -> newExpr st (kindOf sv) (SBVApp mappedOp mappedArgs)
           go (Map.insert sv newSV' svMap') rest
@@ -4232,11 +4232,11 @@ instance {-# OVERLAPPING #-} Bounded SChar where
 some :: forall a. (SymVal a, HasKind a) => String -> (SBV a -> SBool) -> SBV a
 some = someGen UIGiven
 
--- | Same as 'some', for the values SBV itself picks. The name gets the prefix SBV reserves for itself.
-sbvSome :: forall a. (SymVal a, HasKind a) => String -> (SBV a -> SBool) -> SBV a
-sbvSome = someGen UIInternal . sbvName
+-- | An arbitrary value in SMT. In generated C, fail if execution reaches it.
+sbvUndefined :: SymVal a => String -> String -> SBV a
+sbvUndefined nm reason = someGen (`UIFallback` reason) (sbvName nm) (const sTrue)
 
--- | Common implementation of 'some' and 'sbvSome'.
+-- | Common implementation of 'some' and 'sbvUndefined'.
 someGen :: forall a. (SymVal a, HasKind a) => (String -> UIName) -> String -> (SBV a -> SBool) -> SBV a
 someGen mkName inpName cond = mk f
   where mk = SBV . SVal k . Right . cache
@@ -4565,7 +4565,8 @@ sbvProductiveFunction nm = smtFunctionDef UIInternal (sbvName nm) Productive
 -- | Keep unmatched results free in SMT, but out of models and allSat blocking
 -- clauses. In C, identify the failure path by the location of the quotation.
 sCaseFallback :: SMTDefinable a => FilePath -> Int -> String -> a
-sCaseFallback file line nm = sbvDefineValue (UISCase (sbvHiddenName nm) file line) Nothing $ UIFree True
+sCaseFallback file line nm = sbvDefineValue (UIFallback (sbvHiddenName nm) reason) Nothing $ UIFree True
+  where reason = "sCase: no alternative matched\n  at " ++ file ++ ":" ++ show line
 
 -- | Kind of uninterpretation
 data UIKind a = UIFree  Bool                            -- ^ completely uninterpreted. If Bool is true, then this is curried.
@@ -4579,10 +4580,10 @@ retrieveUICode :: UIName -> State -> Kind -> UIKind a -> IO UICodeKind
 retrieveUICode (UIADT _) _  _  (UIFree c) = pure $ UINone c
 retrieveUICode (UIADT _) _  _  _          = pure $ UINone True
 retrieveUICode uiName    st fk uiKind     = retrieveNamedUICode (uiGivenName uiName) st fk uiKind
-  where uiGivenName (UIGiven    n) = n
-        uiGivenName (UIInternal n) = n
-        uiGivenName (UISCase n _ _) = n
-        uiGivenName (UIADT      _) = error "Data.SBV.retrieveUICode: Impossible happened: ADT name"
+  where uiGivenName (UIGiven    n)   = n
+        uiGivenName (UIInternal n)   = n
+        uiGivenName (UIFallback n _) = n
+        uiGivenName (UIADT      _)   = error "Data.SBV.retrieveUICode: Impossible happened: ADT name"
 
 -- Same as 'retrieveUICode', for the names the user gave, or we picked.
 retrieveNamedUICode :: String -> State -> Kind -> UIKind a -> IO UICodeKind
@@ -4707,9 +4708,9 @@ instance SymVal a => SMTDefinable (SBV a) where
                                           mapM_ forceSVArg svs
                                           newExpr st ka $ SBVApp op svs
     where -- Give each result kind of a polymorphic sCase its own fallback symbol.
-          nm | UISCase n file line <- name, SymValsNil <- insts
-             = UISCase (n ++ "_" ++ show (kindOf (Proxy @a))) file line
-             | otherwise = name
+          nm | UIFallback n reason <- name, SymValsNil <- insts
+             = UIFallback (n ++ "_" ++ show (kindOf (Proxy @a))) reason
+             | True = name
 
   registerFunction x = do st <- symbolicEnv
                           liftIO $ sbvToSV st x >>= forceSVArg

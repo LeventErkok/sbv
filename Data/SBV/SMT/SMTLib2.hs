@@ -1000,7 +1000,7 @@ renderExp cfg curProgInfo tableMap expr@(SBVApp _ arguments) = sh expr
         sh (SBVApp WriteArray                   [a, i, e]) = "(store "  <> cvtSV a <> " " <> cvtSV i <> " " <> cvtSV e <> ")"
 
         -- Code generation also renders the SMT text of defined functions.
-        sh (SBVApp (UnmatchedSCase nm _ _) args) = sh (SBVApp (Uninterpreted nm) args)
+        sh (SBVApp (CError nm _) args) = sh (SBVApp (Uninterpreted nm) args)
         sh (SBVApp (Uninterpreted nm) [])   = nm
         sh (SBVApp (Uninterpreted nm) args) = "(" <> nm <> " " <> T.unwords (map cvtSV args) <> ")"
 

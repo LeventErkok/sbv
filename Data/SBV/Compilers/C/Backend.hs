@@ -161,6 +161,7 @@ validateCName :: String -> String -> ()
 validateCName role nm
   | not validIdentifier = reject "expected an ASCII C identifier"
   | nm `elem` keywords  = reject "C keyword"
+  | role == "external"  = ()  -- Library functions and macros are valid references.
   | reserved            = reject "reserved C/backend name"
   | True                = ()
  where reject reason = error $ "SBV->C: Invalid " ++ role ++ " name " ++ show nm ++ ": " ++ reason ++ "."
@@ -170,7 +171,9 @@ validateCName role nm
                            []           -> False
        keywords = words ("auto break case char const continue default do double else enum extern float for goto if inline int long register"
                   ++ " restrict return short signed sizeof static struct switch typedef union unsigned void volatile while alignas alignof"
-                  ++ " bool constexpr false nullptr static_assert thread_local true typeof typeof_unqual")
+                  ++ " bool constexpr false nullptr static_assert thread_local true typeof typeof_unqual"
+                  ++ " _Alignas _Alignof _Atomic _BitInt _Bool _Complex _Decimal32 _Decimal64 _Decimal128 _Generic _Imaginary"
+                  ++ " _Noreturn _Static_assert _Thread_local")
        reserved = any (`isPrefixOf` nm)
                     ["_", "sbv_", "SBV", "SWord", "SInt", "SFP", "mp_", "mpz_", "mpq_", "mpf_", "gmp_", "bf_", "BF_", "GMP_"
                     , "FLT_", "DBL_", "LDBL_", "FP_", "FE_", "va_"]
@@ -2580,9 +2583,9 @@ ppExpr :: CRenderEnv
        -> (Doc, Set.Set CRequirement, [Doc])
 -- The scheduler emits this statement only on the path that reaches the
 -- fallback. Exit before any use of the result, regardless of its C type.
-ppExpr _ _ _ (SBVApp (UnmatchedSCase _ file line) _) _ _ _ _
-  = ( text "fprintf(stderr," <+> cStringLiteral "%s:%d: SBV: sCase: no alternative matched\n  at %s\n"
-         P.<> text ", __FILE__, __LINE__," <+> cStringLiteral (file ++ ":" ++ show line) P.<> text ");"
+ppExpr _ _ _ (SBVApp (CError _ reason) _) _ _ _ _
+  = ( text "fprintf(stderr," <+> cStringLiteral "%s:%d: SBV: %s\n"
+         P.<> text ", __FILE__, __LINE__," <+> cStringLiteral reason P.<> text ");"
       $$ text "exit(EXIT_FAILURE);"
     , Set.empty, []
     )
@@ -2671,7 +2674,9 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
 
         rtc = cgRTC cfg
 
-        functionName symbol = fromMaybe (T.unpack symbol) (lookup symbol functionNames)
+        functionName symbol = case lookup symbol functionNames of
+                                Just nm -> nm
+                                Nothing -> let nm = T.unpack symbol in validateCName "external" nm `seq` nm
 
         functionArguments symbol arguments
           | isJust (lookup symbol functionNames) = text "&sbv_local_function_ctx" : arguments

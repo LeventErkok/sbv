@@ -38,7 +38,7 @@ import qualified Data.SBV.RegExp  as R
 import qualified Data.SBV.Set     as S
 import qualified Data.SBV.Maybe   as M
 import qualified Data.SBV.Either  as E
-import Data.SBV.Tuple ((^.), _1, untuple)
+import Data.SBV.Tuple ((^.), _1, tuple, untuple)
 
 import Control.Monad (forM_)
 import Control.Monad.Except (catchError)
@@ -203,10 +203,37 @@ run nm act = goldenString nm $ do
 valueOf :: SymVal a => (SBV a -> SBool) -> IO String
 valueOf f = show <$> satWith z3 f
 
+-- | Enumeration with declaration order different from alphabetical order.
+data Priority = Low | Medium | High deriving (Eq, Ord, Show)
+mkSymbolic [''Priority]
+
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.Regressions"
    [ concreteTests
+   , mkCompileTest "SBVTestSuite/TestSuite/CompileTests/SCase/InfixConstructor.hs"
+   , testGroup "nested ADT order"
+       [ goldenString "regress_adtOrder" $ pure $ unlines
+           [ show $ (literal (Just 1, 1) :: STuple (Maybe Integer) Integer) .< literal (Just 2, 1)
+           , show $ (literal [Nothing, Just 1] :: SList (Maybe Integer)) .< literal [Nothing, Just 2]
+           , show $ (literal [Right 3] :: SList (Either Bool Integer)) .< literal [Left True]
+           , show $ (literal (High, 0) :: STuple Priority Integer) .<= literal (Medium, 1)
+           ]
+       , testCase "Maybe and Either" $ assertIsThm $ \(x :: STuple (Maybe Integer) (Either Integer Word8)) y ->
+           let (a, b) = untuple x
+               (c, d) = untuple y
+           in (x .< y) .== (a .< c .|| (a .== c .&& b .< d))
+       , testCase "enum" $ assertIsThm $ \(x :: STuple Priority Integer) y ->
+           let (a, b) = untuple x
+               (c, d) = untuple y
+           in (x .>= y) .== (a .> c .|| (a .== c .&& b .>= d))
+       , testCase "nested constructors on cvc5" $ assert $ isTheoremWith cvc5 $ \(x :: STuple Integer (Maybe (Either Integer Word8))) y ->
+           let (a, b) = untuple x
+               (c, d) = untuple y
+           in (x .< y) .== (a .< c .|| (a .== c .&& b .< d))
+       , testCase "unsupported field" $ expectSBVError ["Cannot order", "Letter"] $
+           sat $ \(x :: STuple Letter Integer) y -> x .< y
+       ]
    , goldenString "regress_bmcDeadEnd" $ do
        let step (x :: SInteger) y = x .< 1 .&& y .== x + 1
            search bound = do
@@ -782,6 +809,9 @@ concreteTests = testGroup "concrete"
           , ("list of Maybe",   \a b x y -> matches [Just a] [Just b] [M.sJust x] [M.sJust y])
           , ("list of Either",  \a b x y -> matches [Right a :: Either Integer Float] [Right b]
                                                  [E.sRight x :: SEither Integer Float] [E.sRight y])
+          , ("tuple of Maybe",  \a b x y -> matches (Just a, a) (Just b, b) (tuple (M.sJust x, x)) (tuple (M.sJust y, y)))
+          , ("tuple of Either", \a b x y -> matches (a, left a) (b, left b)
+                                                 (tuple (x, E.sLeft x :: SEither Float Float)) (tuple (y, E.sLeft y)))
           , ("Maybe extrema",   \a b x y -> smin (M.sJust x) (M.sJust y) .=== literal (min (Just a) (Just b))
                                     .&& smax (M.sJust x) (M.sJust y) .=== literal (max (Just a) (Just b)))
           , ("list extrema",    \a b x y -> smin [x] [y] .=== map literal (min [a] [b])
@@ -793,6 +823,10 @@ concreteTests = testGroup "concrete"
         checkLiteral [a] [b]
         checkLiteral [a,a] [b]
         checkLiteral [[a]] [[b]]
+        checkLiteral [Just a] [Just b]
+        checkLiteral [left a] [left b]
+        checkLiteral (Just a, a) (Just b, b)
+        checkLiteral (a, left a) (b, left b)
         checkLiteral [(a,a)] [(b,b)]
         checkLiteral ([a],a) ([b],b)
         checkLiteral (0 :: Integer,[a]) (0,[b])

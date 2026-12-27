@@ -1,0 +1,4 @@
+partialLists.c:698: SBV: maximum of an empty list
+partialLists.c:733: SBV: minimum of an empty list
+partialLists.c:594: SBV: lookup found no matching key
+partialLists.c:441: SBV: succ of maxBound
