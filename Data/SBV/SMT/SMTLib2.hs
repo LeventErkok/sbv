@@ -16,7 +16,8 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, setSMTOption, kindRestrictions, declAssertions, smtAssert, trailingComment) where
+module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, tableName, tableInitializer
+                           , setSMTOption, kindRestrictions, declAssertions, smtAssert, trailingComment) where
 
 import Control.Monad (mapAndUnzipM)
 import Data.Char  (isPrint)
@@ -36,7 +37,7 @@ import Data.SBV.Core.Kind (smtType, needsFlattening, expandKinds, substituteADTV
                           , needsValidityIn, recursiveADTs, byName)
 import Data.SBV.Core.Concrete (setNonElements)
 import Data.SBV.SMT.Rational (rationalRoot, scaleRationals)
-import Data.SBV.SMT.SMTLibNames (sbvName)
+import Data.SBV.SMT.SMTLibNames (sbvName, sbvHiddenName)
 import Data.SBV.Core.SizedFloats (fpZero)
 import Data.SBV.Control.Types
 
@@ -705,14 +706,22 @@ declUserFuns ds = map declGroup sorted
                            close1 n = if n == ld then ")"  else ""
                            close2 n = if n == ld then "))" else ""
 
+-- | Keep both global and lambda-local tables separate from user symbols.
+tableName :: Int -> Text
+tableName i = T.pack (sbvHiddenName "table") <> showText i
+
+-- | The assertion to restore after pop or reset-assertions.
+tableInitializer :: Int -> Text
+tableInitializer i = tableName i <> "_initializer"
+
 mkTable :: (((Int, Kind, Kind), [SV]), [Text]) -> (Text, [Text])
 mkTable (((i, ak, rk), _elts), is) = (decl, zipWith wrap [(0::Int)..] is <> setup)
-  where t       = "table" <> showText i
+  where t       = tableName i
         decl    = "(declare-fun " <> t <> " (" <> smtType ak <> ") " <> smtType rk <> ")"
 
         -- Arrange for initializers
-        mkInit idx   = "table" <> showText i <> "_initializer_" <> showText (idx :: Int)
-        initializer  = "table" <> showText i <> "_initializer"
+        mkInit idx   = initializer <> "_" <> showText (idx :: Int)
+        initializer  = tableInitializer i
 
         wrap index s = "(define-fun " <> mkInit index <> " () Bool " <> s <> ")"
 
@@ -729,7 +738,7 @@ mkTable (((i, ak, rk), _elts), is) = (decl, zipWith wrap [(0::Int)..] is <> setu
                              ]
 nonConstTable :: (((Int, Kind, Kind), [SV]), [Text]) -> Text
 nonConstTable (((i, ak, rk), _elts), _) = decl
-  where t    = "table" <> showText i
+  where t    = tableName i
         decl = "(declare-fun " <> t <> " (" <> smtType ak <> ") " <> smtType rk <> ")"
 
 constructTables :: [(SV, CV)] -> [((Int, Kind, Kind), [SV])]
@@ -743,7 +752,7 @@ constructTables consts tbls = (tableMap, constTables, nonConstTables)
        nonConstTables = [(t, d) | (t, Right d) <- allTables]
        tableMap       = IM.fromList $ map grab allTables
 
-       grab (((t, _, _), _), _) = (t, "table" <> showText t)
+       grab (((t, _, _), _), _) = (t, tableName t)
 
 -- Left if all constants, Right if otherwise
 genTableData :: [SV] -> ((Int, Kind, Kind), [SV]) -> Either [Text] [Text]
@@ -751,7 +760,7 @@ genTableData consts ((i, aknd, _), elts)
   | null post = Left  (map (mkEntry . snd) pre)
   | True      = Right (map (mkEntry . snd) (pre ++ post))
   where (pre, post) = partition fst (zipWith mkElt elts [(0::Int)..])
-        t           = "table" <> showText i
+        t           = tableName i
 
         mkElt x k   = (isReady, (idx, cvtSV x))
           where idx = cvtCV (mkConstCV aknd k)
@@ -784,7 +793,7 @@ cvtCV = cvToSMTLib
 getTable :: TableMap -> Int -> Text
 getTable m i
   | Just tn <- i `IM.lookup` m = tn
-  | True                       = "table" <> showText i
+  | True                       = tableName i
 
 -- The rational root theorem relies on rationality at every use. SBV
 -- restricts declarations (including uninterpreted function results), guards

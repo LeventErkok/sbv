@@ -8,6 +8,9 @@
 --
 -- Bounded model checking interface. See "Documentation.SBV.Examples.ProofTools.BMC"
 -- for an example use case.
+--
+-- If the initial condition is unsatisfiable, both searches return 'Left'
+-- without taking a transition, even when no depth limit was given.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE FlexibleContexts #-}
@@ -114,6 +117,11 @@ bmcWith kind cfg mbLimit chatty setup initial trans goal
                                     Unk    -> do when chatty $ io $ putStrLn $ what ++ ": Backend solver said unknown at iteration " ++ show  i
                                                  pure $ Left $ what ++ ": Solver said unknown in iteration " ++ show i
                                     Unsat  -> do pop 1
-                                                 nextState <- create
-                                                 constrain $ curState `trans` nextState
-                                                 go (i+1) nextState (curState : sofar)
+                                                 -- At depth zero, check the initial condition alone.
+                                                 -- An impossible start makes every longer path impossible.
+                                                 emptyStart <- if i == 0 then (== Unsat) <$> checkSat else pure False
+                                                 if emptyStart
+                                                    then pure $ Left $ what ++ ": Unsatisfiable initial condition."
+                                                    else do nextState <- create
+                                                            constrain $ curState `trans` nextState
+                                                            go (i+1) nextState (curState : sofar)

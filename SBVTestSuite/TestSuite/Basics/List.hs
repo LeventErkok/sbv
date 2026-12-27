@@ -53,6 +53,14 @@ tests =
     , goldenCapturedIO "listFloat2"    $ run listFloat2
     , goldenCapturedIO "listFloat3"    $ run listFloat3
     , testCase         "seqExamples9"  $ assert seqExamples9
+    , testCase "sEnum nested expressions" $ do
+        let check actual expected = unliteral (actual :: SList Integer) == Just expected @? show actual
+        unliteral ([sEnum|fst (254, True) ..|] :: SList Word8) == Just [254, 255] @? "open range"
+        unliteral ([sEnum|251, snd (True, 253) ..|] :: SList Word8) == Just [251, 253, 255] @? "open range with step"
+        check [sEnum|fst (1, 0 :: Int) .. 3|] [1, 2, 3]
+        check [sEnum|fst (1, 0 :: Int), snd (0 :: Int, 3) .. 7|] [1, 3, 5, 7]
+        check [sEnum|literal (sum ([1..2] :: [Integer])) .. 5|] [3, 4, 5]
+        check [sEnum|literal (if ",.." == "x" then 1 else 2) .. 3|] [2, 3]
     , testCase "seq.power in a model" $ do
         r <- sat $ do xs <- sList "xs" :: Symbolic (SList Integer)
                       pure $ L.length xs .== 43

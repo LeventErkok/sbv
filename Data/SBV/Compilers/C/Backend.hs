@@ -239,7 +239,7 @@ cgen retainBuildMetadata cfg nm st sbvProg
    -- Force type declarations, the signature, and the main program so any
    -- type-conversion exceptions appear while constructing the bundle.
    = foldr (seq . validateCName "parameter") () interfaceNames `seq`
-     rnf (render extraTypes) `seq` rnf (render sig) `seq` rnf (render (vcat body)) `seq` result
+     rnf (render extraTypes) `seq` rnf (render sig) `seq` rnf (render (vcat body)) `seq` driver `seq` result
   where result = CgPgmBundle bundleKind
                         $ filt [ ("Makefile"   , (CgMakefile flags          , [genMake usesFloating (cgGenDriver cfg) nm nmd flags]))
                                , (nm  ++ ".h"  , (CgCHeader (CgCHeaderInfo usesFloating extraTypes [sig] extProtos), [genHeader usesFloating bundleKind nm [sig] extProtos extraTypes]))
@@ -290,8 +290,8 @@ cgen retainBuildMetadata cfg nm st sbvProg
 
         usesRoundingModeType = any (any isRoundingMode . expandKinds) kinds
 
-        randVals = cgDriverVals cfg
-        driver   = genDriver cfg adts randVals nm ins allOuts mbRet
+        driver | cgGenDriver cfg = genDriver cfg adts (cgDriverVals cfg) nm ins allOuts mbRet
+               | True            = []
 
         filt xs  = [c | c@(_, (k, _)) <- xs, need k]
           where need k | isCgDriver   k = cgGenDriver cfg
@@ -722,7 +722,9 @@ isOwnedADT cfg adts sv = isADT sv
 -- | Generate an example driver program
 genDriver :: CgConfig -> [Kind] -> [Integer] -> String -> [(String, CgVal)] -> [(String, CgVal)] -> Maybe SV -> [Doc]
 genDriver cfg adts randVals fn publicInputs publicOutputs mbRet
-  = [pre, include, callbacks, printHelpers, header, body, post]
+  -- Check the seed list before any file is written. It can be infinite,
+  -- so force only the spine of the groups assigned to the actual inputs.
+  = length groups `seq` [pre, include, callbacks, printHelpers, header, body, post]
  where env  = CRenderEnv cfg adts []
        inps = privateParameters "sbv_driver_input_" publicInputs
        outs = privateParameters "sbv_driver_output_" publicOutputs
@@ -804,27 +806,21 @@ genDriver cfg adts randVals fn publicInputs publicOutputs mbRet
                 | True
                 = []
                where nextVisited = Set.insert kind visited
-       pairedInputs = matchRands randVals inps
-       inputSeeds   = matchInputSeeds randVals inps
-       matchRands _      []                                 = []
-       matchRands []     _                                  = die "Run out of driver values!"
-       matchRands (r:rs) ((n, CgAtomic sv)            : cs)
-         | KArray _ valueKind <- kindOf sv                   = ([mkRValKind valueKind r], n, CgAtomic sv) : matchRands rs cs
-       matchRands (r:rs) ((n, CgAtomic sv)            : cs) = ([mkRVal sv r], n, CgAtomic sv) : matchRands rs cs
-       matchRands _      ((n, CgArray [])             : _ ) = die $ "Unsupported empty array input " ++ show n
-       matchRands rs     ((n, a@(CgArray sws@(sv:_))) : cs)
-          | length frs /= l                                 = die "Run out of driver values!"
-          | True                                            = (map (mkRVal sv) frs, n, a) : matchRands srs cs
-          where l          = length sws
-                (frs, srs) = splitAt l rs
-       matchInputSeeds _      []                            = []
-       matchInputSeeds []     _                             = die "Run out of driver values!"
-       matchInputSeeds (r:rs) ((n, CgAtomic{})        : cs) = (n, [r]) : matchInputSeeds rs cs
-       matchInputSeeds _      ((n, CgArray [])        : _ ) = die $ "Unsupported empty array input " ++ show n
-       matchInputSeeds rs     ((n, CgArray values@(_:_)) : cs)
-         | length seeds == length values                       = (n, seeds) : matchInputSeeds rest cs
-         | True                                                = die "Run out of driver values!"
-        where (seeds, rest) = splitAt (length values) rs
+       groups       = matchInputs randVals inps
+       pairedInputs = [(map (mkRValKind k) seeds, n, v) | (n, v, k, seeds) <- groups]
+       inputSeeds   = [(n, seeds) | (n, _, _, seeds) <- groups]
+
+       matchInputs _  [] = []
+       matchInputs rs ((n, v) : cs)
+         | length seeds == count = (n, v, k, seeds) : matchInputs rest cs
+         | True = error $ "SBV->C: Not enough driver values for input " ++ show (publicName n) ++ " of " ++ fn
+        where (seeds, rest) = splitAt count rs
+              (count, k)    = case v of
+                                CgAtomic sv | KArray _ valueKind <- kindOf sv -> (1, valueKind)
+                                            | True                           -> (1, kindOf sv)
+                                CgArray []        -> die $ "Unsupported empty array input " ++ show n
+                                CgArray vs@(sv:_) -> (length vs, kindOf sv)
+
        inputSeed n = case inputGroupSeeds n of
                        seed:_ -> seed
                        []     -> die $ "Missing driver seed for composite input " ++ show n
@@ -835,7 +831,6 @@ genDriver cfg adts randVals fn publicInputs publicOutputs mbRet
        inputNeedsInitialization kind
          | isConcreteADTReference kind = adtNeedsOwnership cfg adts kind
          | True                        = valueDriverNeedsInitialization cfg kind
-       mkRVal sv = mkRValKind (kindOf sv)
        mkRValKind kind r
          | isRoundingMode kind            = roundingModeDriverValue r
          | isExactGMPKind cfg kind         = integer r
@@ -1206,14 +1201,16 @@ genCProg cfg adts lists sets fn proto
               $$ text ""
 
        header = text "#include" <+> doubleQuotes (nm P.<> text ".h")
-             $$ (if requires CRequiresLibBF then text "#include <libbf.h>" else empty)
 
        wideKinds        = wideBVKinds kindInfo
        fpKinds          = arbitraryFPKinds kindInfo
        arrays           = arrayKinds kindInfo
        unsupportedLists = filter (not . listSupported cfg) lists
        unsupportedSets  = filter (not . setSupported cfg) sets
-       post   = text ""
+       -- Library assembly replaces the header above. Keep private includes
+       -- with the component that uses them.
+       post   = (if requires CRequiresLibBF then text "#include <libbf.h>" else empty)
+             $$ text ""
              $$ (if any (cFloatingKind cfg) kindInfo then nativeFPCompilePragmas else empty)
              $$ vcat (map codeSeg cgs)
              $$ extDecls
@@ -3034,8 +3031,7 @@ mergeToLib libName cfgBundles
         replaceHeader f _ = die $ "Invalid C source bundle layout for " ++ f
         sourceNms   = map fst sources
         libHeader   = (libName ++ ".h", (CgCHeader (CgCHeaderInfo floating (vcat typeDecls) sigs extProtos), [genHeader floating bundleKind libName sigs extProtos (vcat typeDecls)]))
-        libHInclude =  text "#include" <+> text (show (libName ++ ".h"))
-                    $$ if "-lbf" `elem` mkFlags then text "#include <libbf.h>" else empty
+        libHInclude = text "#include" <+> text (show (libName ++ ".h"))
         libMake     = ("Makefile", (CgMakefile mkFlags, [genLibMake floating anyDriver libName sourceNms mkFlags]))
         libDriver   = (libName ++ "_driver.c", (CgDriver, mergeDrivers libName libHInclude drivers))
         resultFiles = sources ++ libHeader : [libDriver | anyDriver] ++ [libMake | anyMake]

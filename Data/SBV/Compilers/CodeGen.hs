@@ -280,7 +280,9 @@ cgGenerateDriver b = modify' (\s -> s { cgFinalConfig = (cgFinalConfig s) { cgGe
 cgGenerateMakefile :: Bool -> SBVCodeGen ()
 cgGenerateMakefile b = modify' (\s -> s { cgFinalConfig = (cgFinalConfig s) { cgGenMakefile = b } })
 
--- | Sets driver program run time values, useful for generating programs with fixed drivers for testing. Default: None, i.e., use random values.
+-- | Set the driver inputs for repeatable tests. Supply one value per 'cgInput'
+-- and one per element of a 'cgInputArr'. Extra values are ignored, so the
+-- list may be infinite. By default the driver uses random values.
 cgSetDriverValues :: [Integer] -> SBVCodeGen ()
 cgSetDriverValues vs = modify' (\s -> s { cgFinalConfig = (cgFinalConfig s) { cgDriverVals = vs } })
 

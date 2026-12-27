@@ -28,6 +28,7 @@ import Utils.SBVTestFramework
 import Data.SBV.Control
 import Data.SBV.Internals (SBV(..), needsValidity, showTDiff)
 import Data.Proxy (Proxy(..))
+import Data.SBV.Tools.BMC (bmcCover, bmcRefute)
 import Data.SBV.Tools.BVOptimize (maxBV)
 
 import qualified Data.SBV.Char    as C
@@ -205,6 +206,15 @@ valueOf f = show <$> satWith z3 f
 tests :: TestTree
 tests = testGroup "Basics.Regressions"
    [ concreteTests
+   , goldenString "regress_bmcInitial" $ do
+       let impossible (x :: SInteger) = x .> 3 .&& x .< 1
+           -- Fail immediately if the unbounded search tries to extend an empty path.
+           noStep _ _ = error "BMC took a step from an impossible initial state"
+           next x y   = y .== x + (1 :: SInteger)
+       cover  <- bmcCover  Nothing False (pure ()) impossible noStep (.== 2)
+       refute <- bmcRefute Nothing False (pure ()) impossible noStep (./= 2)
+       path   <- bmcCover (Just 3) False (pure ()) (.== 0) next (.== 2)
+       pure $ unlines (map show [cover, refute, path])
    , testCase "smin and smax on Haskell lists" $ do
        let x = uninterpret "x" :: SInteger
            y = uninterpret "y" :: SInteger

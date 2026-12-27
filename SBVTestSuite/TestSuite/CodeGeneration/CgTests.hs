@@ -161,6 +161,8 @@ tests = testGroup "CodeGeneration.CgTests"
         cgReturn (distinct [a, c, sCGPair x 0, b])
   , testCase "declare rounding modes in nested collections" collectionRoundingModes
   , testCase "relink library drivers after component changes" libraryDriverDependencies
+  , testCase "component LibBF headers" componentLibBF
+  , testCase "insufficient driver values" insufficientDriverValues
   , testCase "compare lists and strings with nil by length" emptySequenceComparisons
   , arrayCollectionComparisons
   , testCase "preserve external prototypes in libraries" libraryExternalPrototypes
@@ -723,6 +725,38 @@ collectionRoundingModes = withSystemTempDirectory "sbv-collection-rounding" $ \d
   assertEqual makeError ExitSuccess makeExit
   _ <- compileAndRunGenerated dir "collectionRounding"
   pure ()
+
+-- | The combined library needs LibBF, but only one component uses its API.
+componentLibBF :: Assertion
+componentLibBF = withSystemTempDirectory "sbv-component-libbf" $ \dir -> do
+  let ordinary = do cgOverwriteFiles True
+                    v <- cgInput "v" :: SBVCodeGen SWord8
+                    cgReturn (v + 1)
+      custom   = do cgOverwriteFiles True
+                    v <- cgInput "v" :: SBVCodeGen (SFloatingPoint 7 19)
+                    cgReturn (v + 1)
+  _ <- compileToCLib (Just dir) "mixedLib" [("ordinary", ordinary), ("custom", custom)]
+  forM_ ["ordinary.c", "custom.c", "mixedLib_driver.c"] $ \file -> do
+    source <- readFile (dir </> file)
+    assertEqual file (file == "custom.c") ("#include <libbf.h>" `isInfixOf` source)
+  void $ compileAndRunGenerated dir "mixedLib"
+
+-- | Reject short seed lists before writing any part of the program or library.
+insufficientDriverValues :: Assertion
+insufficientDriverValues = do
+  let program seeds = do
+        cgOverwriteFiles True
+        cgSetDriverValues seeds
+        x  <- cgInput "x" :: SBVCodeGen SWord8
+        ys <- cgInputArr 2 "ys" :: SBVCodeGen [SWord8]
+        cgReturn (x + sum ys)
+      reject input action = withSystemTempDirectory "sbv-short-driver" $ \dir -> do
+        expectSBVError ["driver values", show (input :: String)] $ action dir
+        assertEqual "partial C project" [] =<< listDirectory dir
+  reject "x" $ \dir -> compileToC (Just dir) "shortScalar" (program [])
+  reject "ys" $ \dir -> compileToCLib (Just dir) "shortLib" [("valid", program [1..]), ("shortArray", program [1,2])]
+  withSystemTempDirectory "sbv-no-driver" $ \dir ->
+    compileToC (Just dir) "noDriver" (cgGenerateDriver False >> program [])
 
 -- | The driver must wait for its archive in parallel builds and become stale
 -- whenever a component source changes, even if the public header is unchanged.

@@ -444,7 +444,7 @@ toLambda level curProgInfo cfg expectedKind self result@Result{resAsgns = SBVPgm
                        shift = T.replicate (24 + 16 * (fromMaybe 0 level - 1)) " "
 
                        mkTable (((i, ak, rk), elts), _) = mkBind nm (lambdaTable (T.map (const ' ') nm) ak rk elts)
-                          where nm = "table" <> showText i
+                          where nm = tableName i
 
                        totalClose = length constBindings
                                   + length svBindings

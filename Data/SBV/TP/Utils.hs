@@ -15,6 +15,7 @@
 {-# LANGUAGE DerivingStrategies         #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 {-# LANGUAGE NamedFieldPuns             #-}
+{-# LANGUAGE RoleAnnotations            #-}
 {-# LANGUAGE ScopedTypeVariables        #-}
 {-# LANGUAGE TupleSections              #-}
 {-# LANGUAGE TypeAbstractions           #-}
@@ -23,7 +24,7 @@
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.TP.Utils (
-         TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), ProofObj(..), getObjProof, assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
+         TP, runTP, runTPWith, tryTP, whenDryRun, unlessDryRun, Proof(..), proofOf, ProofObj(..), getObjProof, assumptionFromProof, sorry, quickCheckProof, uncheckedProofs, noTermCheckProof
        , startTP, finishTP, getTPState, getTPConfig, setTPConfig, tpGetNextUnique, rejectDryRunProofs, TPState(..), TPStats(..), RootOfTrust(..)
        , TPProofContext(..), message, updStats, rootOfTrust, concludeModulo, printLemmaResult
        , ProofTree(..), TPUnique(..), showProofTree, showProofTreeHTML
@@ -478,13 +479,17 @@ data TPUnique = TPInternal        -- Axioms of TP itself, such as the induction 
               | TPDryRun Int64    -- produced by the dry run of a proof script: Nothing was proven. See 'rejectDryRunProofs'.
               deriving (NFData, Generic, Eq, Ord)
 
--- | Proof for a property. This type is left abstract, i.e., the only way to create on is via a
--- call to lemma/theorem etc., ensuring soundness. (Note that the trusted-code base here
--- is still large: The underlying solver, SBV, and TP kernel itself. But this
--- mechanism ensures we can't create proven things out of thin air, following the standard LCF
--- methodology.)
-newtype Proof a = Proof { proofOf :: ProofObj -- ^ Get the underlying proof object
-                        }
+-- The nominal role prevents changing the proposition with coerce.
+type role Proof nominal
+-- | A proof of a proposition. The public interface keeps the constructor
+-- private so that proofs must come from TP. The trusted code includes
+-- the solver, SBV and the TP kernel.
+newtype Proof a = Proof ProofObj
+
+-- | Get the underlying proof object. A record field would also allow
+-- changing the proposition via a record update.
+proofOf :: Proof a -> ProofObj
+proofOf (Proof p) = p
 
 -- | Grab the underlying boolean in a proof. Useful in assumption contexts where we need a boolean
 assumptionFromProof :: Proof a -> SBool

@@ -42,6 +42,7 @@ import Data.IORef        (newIORef, readIORef, writeIORef)
 import Data.List         (isInfixOf, isPrefixOf)
 import Data.Typeable     (Typeable)
 import Language.Haskell.TH (lookupValueName)
+import qualified Language.Haskell.TH as TH
 
 -- | Run an exploit. The gold file should show SBV rejecting it, or at least not trusting the result. The exploit
 -- receives a function to prepare the solvers it wants to use, so that all the output lands in the gold file.
@@ -115,6 +116,15 @@ tests = testGroup "Basics.TPSoundness"
         $(lookupValueName "MeasureHelper" >>= maybe [| True |] (const [| False |])) @? "MeasureHelper constructor is public"
    , testCase "tpSound_measureHelperField" $
         $(lookupValueName "runMeasureHelper" >>= maybe [| True |] (const [| False |])) @? "runMeasureHelper field is public"
+   -- A record update p { proofOf = proofOf p } or coerce could change the proposition.
+   , testCase "tpSound_proofField" $
+        $(do TH.TyConI (TH.NewtypeD _ _ _ _ con _) <- TH.reify ''Proof
+             case con of
+               TH.RecC _ fields | any (\(n, _, _) -> n == 'proofOf) fields -> [| False |]
+               _ -> [| True |]) @? "proofOf is an updatable record field"
+   , testCase "tpSound_proofRole" $
+        $(do roles <- TH.reifyRoles ''Proof
+             if roles == [TH.NominalR] then [| True |] else [| False |]) @? "Proof allows coercing the proposition"
    ]
 
 -- | Are all the elements of the list the same?

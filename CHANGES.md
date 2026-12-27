@@ -57,6 +57,9 @@
         distinct functions distinct names within `runTP`. `rootOfTrust` now lists user
         axioms and the assumptions behind strong induction measures.
 
+      - `Proof` no longer permits changing the proposition through record updates or
+        `coerce`. Use `proofOf` as before to read the proof object.
+
       - `MeasureHelper` is abstract. Use `measureLemma` or `measureLemmaWith` with
         axiom-free proofs. Termination checks reject circular or unchecked dependencies,
         unguarded recursive field accesses and recursion under quantifiers or
@@ -88,6 +91,11 @@
 
   * `wpProve` checks every measure component and nested loop termination. `traceExecution`
     checks invariants after the final iteration.
+
+  * Bounded model checking stops when the initial condition is unsatisfiable.
+
+  * Fixed `select` table names colliding with user symbols. `sEnum` now accepts
+    commas and nested ranges inside expressions.
 
   * `allSat` tracks equality of uninterpreted values across variables, named constants,
     tuples, ADTs and lists. It rejects blocking arrays or sets containing uninterpreted
@@ -144,6 +152,9 @@
     along with `(.:)`, `map` and `filter` on strings.
 
   * Generated C supports indexing an `SList String` and `distinct` on ADTs.
+
+  * C generation checks driver values before writing files. Only library components
+    that use LibBF include its header.
 
   * Generated C now preserves short-circuit evaluation when simplifying Boolean `ite`.
     Reading a field of the wrong constructor reports both constructors and the

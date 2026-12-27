@@ -51,7 +51,7 @@ import Data.SBV.Core.Data
 import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), ModelState(..), incrementInternalCounter, getSV, Inputs(..), ProgInfo(..), objectiveName)
 
 import Data.SBV.SMT.SMT     (OptimizeResult(..))
-import Data.SBV.SMT.SMTLib2 (declAssertions)
+import Data.SBV.SMT.SMTLib2 (declAssertions, tableInitializer)
 import Data.SBV.SMT.Utils   (mergeSExpr)
 
 import Data.SBV.Utils.SExpr
@@ -387,12 +387,12 @@ restoreTablesAndArrays = do st <- queryState
 
                             tCount <- M.size  <$> (io . readIORef) (rtblMap   st)
 
-                            let inits = [ "table"  ++ show i ++ "_initializer" | i <- [0 .. tCount - 1]]
+                            let inits = map tableInitializer [0 .. tCount - 1]
 
                             case inits of
                               []  -> pure ()   -- Nothing to do
-                              [x] -> send True $ "(assert " <> T.pack x <> ")"
-                              xs  -> send True $ "(assert (and " <> T.pack (unwords xs) <> "))"
+                              [x] -> send True $ "(assert " <> x <> ")"
+                              xs  -> send True $ "(assert (and " <> T.unwords xs <> "))"
 
 -- | Upon a pop, we need to put back the assertions that came with the declarations made in the popped frames: The
 -- restrictions on the values of the declared names (for instance, a Rational must be a ratio of integers),

@@ -128,6 +128,21 @@ tests = testGroup "Queries.Registration"
         Left e  -> "Expected a binding for" `isInfixOf` show (e :: SBVException) @? show e
         Right m -> assertFailure $ "Accepted a mismatched name: " ++ show m
   , testGroup "large input model" [largeModel "z3" z3, largeModel "cvc5" cvc5, largeModel "cvc4" cvc4]
+  , goldenString "queryTableNames" $ do
+      let check cfg = runSMTWith cfg $ do
+            i <- sInteger "i"
+            let f = uninterpret "table0" :: SInteger -> SInteger
+                a = uninterpret "table0_initializer" :: SBool
+                b = uninterpret "|table0_initializer_0|" :: SBool
+                t = select [10, 20, 30 :: SInteger] 0 i
+            constrain $ i .== 1 .&& f i .== 99 .&& sNot a .&& sNot b .&& t .> 0
+            query $ do
+              push 1
+              ensureSat
+              pop 1
+              ensureSat
+              (,,,) <$> getValue t <*> getValue (f i) <*> getValue a <*> getValue b
+      unlines <$> mapM (fmap show . check) [z3, cvc5]
   , testGroup "soft constraints"
       [ testCase "cvc5 before query" $ expectSBVError ["CVC5", "does not support soft constraints"] $
           runSMTWith cvc5 $ do x <- sBool "x"

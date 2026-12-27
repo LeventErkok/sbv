@@ -1574,7 +1574,7 @@ recallWith cfgIn prf = do
                    Left (_ :: SomeException) ->
                      -- Re-run with original config so failure details are visible
                      restoring cfg topCfg prf >> pure (error "unreachable")
-                   Right r@Proof{proofOf = po@ProofObj{dependencies, aliases = aka, wasCached = cached}} -> do
+                   Right r@(Proof po@ProofObj{dependencies, aliases = aka, wasCached = cached}) -> do
                      let nm = proofName po
                      liftIO $ printLemmaResult cfg (verbose cfg) nm dependencies cached aka
                      pure r

@@ -21,7 +21,7 @@
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.TP.Kernel (
-         Proposition,  Proof(..)
+         Proposition, Proof(..), proofOf
        , axiom
        , lemma,          lemmaWith
        , inductiveLemma, inductiveLemmaWith

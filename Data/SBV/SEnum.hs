@@ -36,13 +36,9 @@ import qualified Language.Haskell.Exts                  as Exts
 import qualified Language.Haskell.Meta.Parse            as Meta
 import qualified Language.Haskell.Meta.Syntax.Translate as Meta
 
-import Data.Char (isSpace)
-
+import Data.List (intercalate)
 import Prelude hiding (enumFrom, enumFromThen, enumFromTo, enumFromThenTo)
 import Data.SBV.List  (enumFrom, enumFromThen, enumFromTo, enumFromThenToH)
-
-import Control.Monad (unless)
-import Data.List (isInfixOf, intercalate)
 
 -- | The `sEnum` quasiquoter.
 --
@@ -62,67 +58,25 @@ sEnum = QuasiQuoter { quoteExp  = parseSEnumExpr
                     }
   where err ctx = error $ "Data.SBV.sEnum does not support " ++ ctx
 
--- | Parse the sequence syntax into a TH Exp. This isn't the most robust parser, but it gets the job done.
+-- | Parse the entire Haskell range so commas and dots inside an endpoint
+-- belong to that expression. The newline ends a possible trailing comment.
 parseSEnumExpr :: String -> Q Exp
 parseSEnumExpr input = do
   loc <- location
-
-  -- Make sure there's a .. somewhere
-  unless (".." `isInfixOf` input) $ errorWithLoc loc "There must be exactly one occurrence of '..'"
-
-  -- Find that occurrence of ..
-  (prefix, mEnd) <- do
-        let walk ('.':'.':cs) sofar
-             | ".." `isInfixOf` cs = errorWithLoc loc "Unexpected multiple occurrences of '..'"
-             | True                = pure (reverse sofar, cs)
-            walk (c:cs)         sofar = walk cs (c : sofar)
-            walk ""             sofar = pure (reverse sofar, "")
-
-        (pre, post) <- walk (trim input) ""
-        pure (trim pre, case trim post of
-                          "" -> Nothing
-                          s  -> Just s)
-
-  -- Now find the comma in the prefix. We only expect one comma here; though I suspect there might be more
-  -- in complicated expressions. Let's ignore that for now.
-  prefixParts <- do
-       let walk (',':cs) sofar
-            | ',' `elem` cs = errorWithLoc loc "Unexpected multiple commas."
-            | True          = pure (reverse sofar, cs)
-           walk (c:cs) sofar = walk cs (c : sofar)
-           walk ""     sofar = pure (reverse sofar, "")
-
-           hasComma = ',' `elem` prefix
-
-       (pre, post) <- walk prefix ""
-
-       -- post can be empty but pre can't
-       case (trim pre, trim post) of
-         ("", _)  | hasComma -> errorWithLoc loc "parse error on input ','"
-                  | True     -> errorWithLoc loc "parse error on input '..'"
-         (a,  "") | hasComma -> errorWithLoc loc "parse error on input '..'"
-                  | True     -> pure [a]
-         (a,  b)             -> pure [a, b]
-
-  case (prefixParts, mEnd) of
-    ([a],    Nothing) -> varE 'enumFrom       `appE` parseHaskellExpr loc a
-    ([a, b], Nothing) -> varE 'enumFromThen   `appE` parseHaskellExpr loc a `appE` parseHaskellExpr loc b
-    ([a],    Just c)  -> varE 'enumFromTo     `appE` parseHaskellExpr loc a `appE`                               parseHaskellExpr loc c
-    ([a, b], Just c)  -> do ea <- parseHaskellExpr loc a
-                            eb <- parseHaskellExpr loc b
-                            ec <- parseHaskellExpr loc c
-                            -- Pass the from/then step as a hint when it's a statically-known integer
-                            -- (e.g. @[m, m-1 .. n]@ => @-1@). Exact-arithmetic instances fold it; the
-                            -- rest ignore it. See 'constStep'.
-                            varE 'enumFromThenToH `appE` pure ea `appE` pure eb `appE` pure ec `appE` liftMStep (constStep ea eb)
-
-    _ -> errorWithLoc loc $ unlines [ "Data.SBV.Enum: Invalid format. Use one of:"
-                                    , ""
-                                    , "  [sEnum| a    ..   |]"
-                                    , "  [sEnum| a, b ..   |]"
-                                    , "  [sEnum| a    .. c |]"
-                                    , "  [sEnum| a, b .. c |]"
-                                    ]
+  range <- case Meta.parseResultToEither (Exts.parseExpWithMode mode ("[" ++ input ++ "\n]")) of
+             Left err -> errorWithLoc loc $ "Could not parse [" ++ input ++ "]\n" ++ err
+             Right e | ArithSeqE r <- Meta.toExp e -> pure r
+                     | True -> errorWithLoc loc "Expected a range: a .., a, b .., a .. c, or a, b .. c."
+  case range of
+    FromR a           -> varE 'enumFrom     `appE` pure a
+    FromThenR a b     -> varE 'enumFromThen `appE` pure a `appE` pure b
+    FromToR a c       -> varE 'enumFromTo   `appE` pure a `appE` pure c
+    -- Preserve a statically known step for exact arithmetic, e.g. m, m-1 .. n.
+    FromThenToR a b c -> varE 'enumFromThenToH `appE` pure a `appE` pure b `appE` pure c `appE` liftMStep (constStep a b)
+ where mode = Exts.defaultParseMode
+                { Exts.extensions = Exts.extensions Exts.defaultParseMode
+                                 ++ map Exts.EnableExtension [Exts.TypeApplications, Exts.DataKinds]
+                }
 
 -- | Read a parsed expression as @base + offset@: a single opaque atom plus an integer constant.
 -- @Nothing@ base means the whole thing is a pure integer constant. We only look through @+@ and @-@
@@ -168,25 +122,6 @@ liftMStep :: Maybe Integer -> Q Exp
 liftMStep Nothing  = conE 'Nothing
 liftMStep (Just n) = conE 'Just `appE` litE (integerL n)
 
--- | Parses a string into a Haskell TH Exp using haskell-src-meta
-parseHaskellExpr :: Loc -> String -> Q Exp
-parseHaskellExpr loc s = case parse (trim s) of
-                           Left err -> errorWithLoc loc $ intercalate "\n"
-                                                             [ "*** Could not parse expression:"
-                                                             , "***"
-                                                             , "***   " ++ s ++ if all isSpace s then "<empty>" else ""
-                                                             , "***"
-                                                             , "*** Error: " ++ err
-                                                             ]
-                           Right e  -> return e
-  where parse = fmap Meta.toExp . Meta.parseResultToEither . Exts.parseExpWithMode mode
-        mode = Exts.defaultParseMode {
-                  Exts.extensions = Exts.extensions Exts.defaultParseMode
-                                        ++ [ Exts.EnableExtension Exts.TypeApplications
-                                           , Exts.EnableExtension Exts.DataKinds
-                                           ]
-              }
-
 -- | Utility: add filename and line number to an error
 errorWithLoc :: Loc -> String -> Q a
 errorWithLoc loc msg = fail $ intercalate "\n" $ ("Data.SBV.sEnum: error at " ++ formatLoc loc)
@@ -196,8 +131,3 @@ errorWithLoc loc msg = fail $ intercalate "\n" $ ("Data.SBV.sEnum: error at " ++
 formatLoc :: Loc -> String
 formatLoc loc = loc_filename loc ++ ":" ++ show line ++ ":" ++ show col
   where (line, col) = loc_start loc
-
--- | Trim whitespace from both ends
-trim :: String -> String
-trim = f . f
-  where f = reverse . dropWhile isSpace
