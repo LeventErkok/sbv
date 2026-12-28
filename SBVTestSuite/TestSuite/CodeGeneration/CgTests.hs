@@ -278,6 +278,7 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "theory symbol as external C function" $
       withSystemTempDirectory "sbv-external-lib" $ \dir -> do
         compileToC (Just dir) "externalAbs" $ do
+          cgOverwriteFiles True
           cgGenerateDriver False
           cgAddDecl ["int main(void) { return externalAbs(-42) != 42; }"]
           x <- cgInput "x" :: SBVCodeGen SInt32

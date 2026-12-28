@@ -40,7 +40,7 @@ module Data.SBV.Tools.WeakestPreconditions (
         , wpProve, wpProveWith
 
         -- * Concrete runs of programs
-        , traceExecution, Status(..)
+        , traceExecution, traceExecutionWith, Status(..)
         ) where
 
 import Data.List   (intercalate)
@@ -405,11 +405,16 @@ instance Show st => Show (Status st) where
 -- The return value will have a 'Good' state to indicate the program ended successfully, if that is the case. The
 -- result will be 'Stuck' if the program aborts without completing: This can happen either by executing an 'Abort'
 -- statement, or some invariant gets violated, or if a metric fails to go down through a loop body.
-traceExecution :: forall st. Show st
+traceExecution :: Show st
                => Program st            -- ^ Program
                -> st                    -- ^ Starting state. It must be fully concrete.
                -> IO (Status st)
-traceExecution Program{precondition, program, postcondition, stability} start = do
+traceExecution = traceExecutionWith putStrLn
+
+-- | Like 'traceExecution', sending each trace message to the supplied
+-- action. Use @traceExecutionWith (const (pure ()))@ to run silently.
+traceExecutionWith :: forall st. Show st => (String -> IO ()) -> Program st -> st -> IO (Status st)
+traceExecutionWith emit Program{precondition, program, postcondition, stability} start = do
 
                 status <- if unwrap [] "checking precondition" (precondition start)
                           then go [Line 1] program =<< step [] start "*** Precondition holds, starting execution:"
@@ -429,12 +434,12 @@ traceExecution Program{precondition, program, postcondition, stability} start = 
                 sh (Iteration i) = "{" ++ show i ++ "}"
 
         step :: Loc -> st -> String -> IO (Status st)
-        step l st m = do putStrLn $ sLoc l m
+        step l st m = do emit $ sLoc l m
                          printST st
                          pure $ Good st
 
         stop :: Loc -> VC st Integer -> String -> IO (Status st)
-        stop l vc m = do putStrLn $ sLoc l m
+        stop l vc m = do emit $ sLoc l m
                          pure $ Stuck vc
 
         giveUp :: st -> VC st Integer -> String -> IO (Status st)
@@ -446,7 +451,7 @@ traceExecution Program{precondition, program, postcondition, stability} start = 
         dispST st = intercalate "\n" ["  " ++ l | l <- lines (show st)]
 
         printST :: st -> IO ()
-        printST = putStrLn . dispST
+        printST = emit . dispST
 
         unwrap :: SymVal a => Loc -> String -> SBV a -> a
         unwrap l m v = case unliteral v of
@@ -513,4 +518,4 @@ traceExecution Program{precondition, program, postcondition, stability} start = 
                                 while (c+1) is (Just mCur) nextState
                            where mCur  = currentMeasure is
 
-{- HLint ignore traceExecution "Use fromMaybe" -}
+{- HLint ignore traceExecutionWith "Use fromMaybe" -}

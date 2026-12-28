@@ -110,7 +110,7 @@ tests = testGroup "Basics.WeakestPreconditions"
    [ goldenString "wp_measureUnboundedBelow" $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unboundedBelow
    , goldenString "wp_measureLexicographic"  $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} countDown
    , goldenString "wp_unreachableInnerLoop"  $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unreachableInner
-   , goldenString "wp_traceBreaksInvariant"  $ show <$> traceExecution breaksInvariant (S 0 0)
+   , goldenString "wp_traceBreaksInvariant"  $ show <$> traceExecutionWith (const (pure ())) breaksInvariant (S 0 0)
    , goldenString "wp_unreachableAbort"      $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} unreachableAbort
    , goldenString "wp_reachableAbort"        $ show <$> wpProveWith defaultWPCfg{wpSolver = z3} reachableAbort
    ]

@@ -25,7 +25,7 @@ import Utils.SBVTestFramework
 
 import Data.SBV.Control
 import Data.SBV.Tuple (tuple)
-import Data.SBV.TP    (runTP, lemma)
+import Data.SBV.TP    (runTPWith, tpQuiet, lemma)
 import qualified Data.SBV.List as L
 import qualified Data.SBV.Maybe as M
 
@@ -91,7 +91,8 @@ tests = testGroup "Basics.Rational"
    , record "rational_roundTrip" $ prove $ \(q :: SRational) -> sRealToSRational (sRationalToSReal q) .== q
 
      -- Same, in TP. Note that the conversion is under a quantifier here, which used to be rejected with an internal error.
-   , record "rational_roundTripTP" $ fmap (takeWhile (/= ' ') . show) $ runTP $ lemma "roundTrip" (\(Forall @"q" q) -> sRealToSRational (sRationalToSReal q) .== q) []
+   , record "rational_roundTripTP" $ fmap (takeWhile (/= ' ') . show) $ runTPWith (tpQuiet True defaultSMTCfg) $
+        lemma "roundTrip" (\(Forall @"q" q) -> sRealToSRational (sRationalToSReal q) .== q) []
 
      -- The conversion is a function: Theorem.
    , record "rational_conversionFunction" $ prove $ \(x :: SReal) y -> x .== y .=> sRealToSRational x .== sRealToSRational y
