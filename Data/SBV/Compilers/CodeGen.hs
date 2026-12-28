@@ -237,8 +237,7 @@ cgSetRegexLimits limits = cgRegexLimits (regexMaxStates limits) (regexMaxNodes l
 -- The argument must be one of @8@, @16@, @32@, or @64@. Note that this is essentially unsafe as
 -- the semantics of unbounded Haskell integers becomes reduced to the corresponding bit size, as
 -- typical in most C implementations. Without this setting, generated C uses
--- exact GMP integers in the current backend. The Legacy backend instead rejects
--- SInteger programs unless this mapping is specified.
+-- exact GMP integers.
 cgIntegerSize :: Int -> SBVCodeGen ()
 cgIntegerSize i
   | i `notElem` [8, 16, 32, 64]
@@ -266,8 +265,7 @@ instance Show CgSRealType where
 -- on the precision needed. Note that this is essentially unsafe as the semantics of
 -- infinite precision SReal values becomes reduced to the corresponding floating point type in
 -- C, and hence it is subject to rounding errors. Without this setting,
--- generated C uses exact GMP rationals for rational-valued computations in the
--- current backend. The Legacy backend requires an explicit mapping instead.
+-- generated C uses exact GMP rationals for rational-valued computations.
 cgSRealType :: CgSRealType -> SBVCodeGen ()
 cgSRealType rt = modify' (\s -> s {cgFinalConfig = (cgFinalConfig s) { cgReal = Just rt }})
 
@@ -419,14 +417,14 @@ data CgPgmKind = CgMakefile [String]  -- list of flags to pass to linker
                | CgSource
                | CgDriver
 
--- | Header signatures, as exposed by the original bundle interface. Matches
--- headers from both backends; construction produces a header without private
--- merge metadata. Existing four-way matches on 'CgPgmKind' remain exhaustive.
+-- | Match header signatures with or without merge metadata. Construction
+-- produces a header without metadata. Existing four-way matches on
+-- 'CgPgmKind' remain exhaustive.
 pattern CgHeader :: [Doc] -> CgPgmKind
 pattern CgHeader signatures <- CgHeaderInternal signatures _
   where CgHeader signatures = CgHeaderInternal signatures Nothing
 
--- | Structured metadata for current-backend header merging. This is a more
+-- | Structured metadata for merging C headers. This is a more
 -- specific view of 'CgHeader', not an additional kind of generated file.
 pattern CgCHeader :: CgCHeader -> CgPgmKind
 pattern CgCHeader metadata <- CgHeaderInternal _ (Just metadata)
@@ -434,8 +432,8 @@ pattern CgCHeader metadata <- CgHeaderInternal _ (Just metadata)
 
 {-# COMPLETE CgMakefile, CgHeader, CgSource, CgDriver #-}
 
--- | Structured C header metadata used when combining current-backend bundles.
--- 'CgHeader' provides the compatibility view for both backends.
+-- | Structured C header metadata used when combining bundles.
+-- Use 'CgHeader' to access just the signatures.
 data CgCHeader = CgCHeaderInfo
   { cgHeaderFloating   :: Bool  -- ^ Requires IEEE floating-point compilation.
   , cgHeaderTypes      :: Doc   -- ^ Runtime type declarations.

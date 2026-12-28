@@ -6,9 +6,7 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Code-generation from SBV programs. This module selects the current C
--- backend. Import "Data.SBV.Tools.CodeGen.Legacy" instead to use the original
--- compatibility backend.
+-- Generate C programs and libraries from SBV programs.
 -----------------------------------------------------------------------------
 
 {-# OPTIONS_GHC -Wall -Werror #-}
@@ -52,16 +50,6 @@ native bit-vector arithmetic retains compact straight-line code. Programs
 using arbitrary-width bit-vectors, arbitrary floating-point values, or exact
 numbers can additionally contain generated runtime helpers, loops, and managed
 temporary storage appropriate to those representations.
-
-The original, native-scalar-only implementation remains available from
-"Data.SBV.Tools.CodeGen.Legacy" for compatibility during the transition to the
-new backend.
-
-Migration changes: without an explicit mapping, 'Data.SBV.SInteger' and
-rational-valued 'Data.SBV.SReal' now use exact GMP storage and require GMP at
-C build time. Legacy rejects these types without 'cgIntegerSize' or
-'cgSRealType'. Retain those settings if native, precision-losing mappings are
-intentional, or use the Legacy import to retain the original backend.
 
 == Building generated code
 
@@ -503,7 +491,4 @@ Real-to-integer flooring preserves the mathematical floor of the represented
 native real, then retains the low bits selected by 'cgIntegerSize'. This applies
 to @CgFloat@, @CgDouble@, and @CgLongDouble@ without an out-of-range C integer
 cast. Flooring a non-finite mapped real terminates the process with a diagnostic.
-
-The compatibility backend in "Data.SBV.Tools.CodeGen.Legacy" retains the
-original requirement that these mappings be supplied explicitly.
 -}

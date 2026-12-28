@@ -6,9 +6,7 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Default SBV-to-C compiler. This module deliberately remains a thin facade
--- so the implementation can coexist with the compatibility backend in
--- "Data.SBV.Compilers.C.Legacy".
+-- SBV-to-C compiler.
 --
 -- == Execution model and supported values
 --
@@ -52,9 +50,6 @@
 -- outer symbolic values is rejected during generation. The C backend compiles
 -- higher-order uses after SBV has firstified them; it does not expose symbolic
 -- functions as runtime C values.
---
--- Import "Data.SBV.Compilers.C.Legacy" to retain the previous compiler while
--- migrating code that encounters one of these boundaries.
 -----------------------------------------------------------------------------
 
 {-# OPTIONS_GHC -Wall -Werror #-}

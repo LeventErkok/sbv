@@ -899,6 +899,18 @@ concreteTests = testGroup "concrete"
         checkLiteral [(a,a)] [(b,b)]
         checkLiteral ([a],a) ([b],b)
         checkLiteral (0 :: Integer,[a]) (0,[b])
+  , testCase "typed and dynamic float extrema agree" $ do
+      let check :: (IEEEFloating a, Num (SBV a)) => SBV a -> Assertion
+          check n = forM_ [(fpMin, D.svFPMin, 1), (fpMax, D.svFPMax, 2)] $ \(typed, dynamic, extreme) -> do
+            let both a b = [typed a b, SBV (dynamic (unSBV a) (unSBV b))]
+            forM_ [(n,2,2), (2,n,2), (n,n,n), (0,0,0), (-0,-0,-0), (1,2,extreme), (2,1,extreme)] $ \(a,b,want) ->
+              forM_ (both a b) $ \v -> assertEqual "folded extremum" (Just True) (unliteral (v .=== want))
+            forM_ [(0,-0), (-0,0)] $ \(a,b) -> forM_ (both a b) $ \v -> do
+              assert $ isSymbolic v
+              assertIsThm $ fpIsZero v
+      check (literal nan :: SFloat)
+      check (literal nan :: SDouble)
+      check (literal nan :: SFPHalf)
   , testGroup "dynamic signed zero"
       [ testCase (op ++ " " ++ show k) $ do
           let p = D.svFPZero k False

@@ -43,7 +43,7 @@ import qualified Data.Foldable   as F
 
 
 import Data.Char      (toLower, isControl)
-import Data.List      (intercalate, nubBy, partition)
+import Data.List      (intercalate, nubBy)
 import Data.Maybe     (fromMaybe, maybeToList)
 import Data.Function  (on)
 
@@ -52,7 +52,7 @@ import Data.SBV.Core.Data
 import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), ModelState(..), incrementInternalCounter, getSV, Inputs(..), ProgInfo(..), objectiveName)
 
 import Data.SBV.SMT.SMT     (OptimizeResult(..))
-import Data.SBV.SMT.SMTLib2 (declAssertions, tableInitializer)
+import Data.SBV.SMT.SMTLib2 (declAssertions)
 import Data.SBV.SMT.SMTLibNames (hasSBVPrefix, isSBVInternalName, isReserved, isTheorySymbol, sbvHiddenName)
 import Data.SBV.SMT.Utils   (mergeSExpr)
 
@@ -379,39 +379,6 @@ checkSatAssumingHelper getAssumptions sBools = do
                            else pure Nothing
         pure (result, assumptionsUsed)
 
--- | Generalization of 'Data.SBV.Control.getAssertionStackDepth'
-getAssertionStackDepth :: (MonadIO m, MonadQuery m) => m Int
-getAssertionStackDepth = queryAssertionStackDepth <$> getQueryState
-
--- | Upon a pop, we need to restore all arrays and tables. See: http://github.com/LeventErkok/sbv/issues/374
-restoreTablesAndArrays :: (MonadIO m, MonadQuery m) => m ()
-restoreTablesAndArrays = do st <- queryState
-
-                            tCount <- M.size  <$> (io . readIORef) (rtblMap   st)
-
-                            let inits = map tableInitializer [0 .. tCount - 1]
-
-                            case inits of
-                              []  -> pure ()   -- Nothing to do
-                              [x] -> send True $ "(assert " <> x <> ")"
-                              xs  -> send True $ "(assert (and " <> T.unwords xs <> "))"
-
--- | Upon a pop, we need to put back the assertions that came with the declarations made in the popped frames: The
--- restrictions on the values of the declared names (for instance, a Rational must be a ratio of integers),
--- and the definitions of transitive closures. The declarations themselves are global, so they survive the pop, and without
--- these assertions the names would be free to take values that do not belong to their types. The argument is the depth after the pop.
-restoreDeclAssertions :: (MonadIO m, MonadQuery m) => Int -> m ()
-restoreDeclAssertions depth = do
-        QueryState{queryDeclAssertions} <- getQueryState
-
-        let (lost, kept) = partition ((> depth) . fst) queryDeclAssertions
-            asserts      = concatMap snd (reverse lost)
-
-        mapM_ (send True) asserts
-
-        -- They now live at the current depth. Nothing can remove them from the bottom, except for a reset, which handles this itself.
-        modifyQueryState $ \s -> s{queryDeclAssertions = [(depth, asserts) | depth > 0, not (null asserts)] ++ kept}
-
 -- | Upon a reset, we need to put back the assertions that came with all the declarations made so far, for the
 -- same reason as in 'restoreDeclAssertions'.
 restoreAllDeclAssertions :: (MonadIO m, MonadQuery m) => m ()
@@ -432,43 +399,6 @@ restoreAllDeclAssertions = do
         mapM_ (send True) asserts
 
         modifyQueryState $ \s -> s{queryDeclAssertions = []}
-
--- | Generalization of 'Data.SBV.Control.inNewAssertionStack'
-inNewAssertionStack :: (MonadIO m, MonadQuery m) => m a -> m a
-inNewAssertionStack q = do push 1
-                           r <- q
-                           pop 1
-                           pure r
-
--- | Generalization of 'Data.SBV.Control.push'
-push :: (MonadIO m, MonadQuery m) => Int -> m ()
-push i
- | i <= 0 = error $ "Data.SBV: push requires a strictly positive level argument, received: " ++ show i
- | True   = do depth <- getAssertionStackDepth
-               send True $ "(push " <> showText i <> ")"
-               modifyQueryState $ \s -> s{queryAssertionStackDepth = depth + i}
-
--- | Generalization of 'Data.SBV.Control.pop'
-pop :: (MonadIO m, MonadQuery m) => Int -> m ()
-pop i
- | i <= 0 = error $ "Data.SBV: pop requires a strictly positive level argument, received: " ++ show i
- | True   = do depth <- getAssertionStackDepth
-               if i > depth
-                  then error $ "Data.SBV: Illegally trying to pop " ++ shl i ++ ", at current level: " ++ show depth
-                  else do QueryState{queryConfig} <- getQueryState
-                          if not (supportsGlobalDecls (capabilities (solver queryConfig)))
-                             then error $ unlines [ ""
-                                                  , "*** Data.SBV: Backend solver does not support global-declarations."
-                                                  , "***           Hence, calls to 'pop' are not supported."
-                                                  , "***"
-                                                  , "*** Request this as a feature for the underlying solver!"
-                                                  ]
-                             else do send True $ "(pop " <> showText i <> ")"
-                                     restoreTablesAndArrays
-                                     modifyQueryState $ \s -> s{queryAssertionStackDepth = depth - i}
-                                     restoreDeclAssertions (depth - i)
-   where shl 1 = "one level"
-         shl n = show n ++ " levels"
 
 -- | Generalization of 'Data.SBV.Control.caseSplit'
 caseSplit :: (MonadIO m, MonadQuery m) => Bool -> [(String, SBool)] -> m (Maybe (String, SMTResult))
@@ -505,6 +435,7 @@ resetAssertions = do send True "(reset-assertions)"
 
                      -- Make sure we restore tables and arrays after resetAssertions: See: https://github.com/LeventErkok/sbv/issues/535
                      restoreTablesAndArrays
+                     restoreDefinitionAssertions
 
                      -- Likewise for the assertions that came with the declarations
                      restoreAllDeclAssertions

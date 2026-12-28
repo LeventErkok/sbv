@@ -24,20 +24,21 @@ import System.Process (readProcessWithExitCode)
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
 import Data.SBV.Tools.CodeGen
-import qualified Data.SBV.Tools.CodeGen.Legacy as Legacy
+import Data.SBV.Internals (compileToCLib')
+import Utils.CCodeGen (writeBundle)
 import Utils.SBVTestFramework
 
 -- | Generate a library named @buildLibrary@ with the supplied components.
 type LibraryGenerator = FilePath -> [(String, SBVCodeGen ())] -> IO ()
 
--- | Exercise both the current and legacy public library generators.
+-- | Exercise direct library generation and explicit bundle rendering.
 tests :: TestTree
 tests = testGroup "CodeGeneration.LibraryBuild"
-  [ testsWith "current" $ \dir components -> void $        compileToCLib (Just dir) "buildLibrary" components
-  , testsWith "legacy"  $ \dir components -> void $ Legacy.compileToCLib (Just dir) "buildLibrary" components
+  [ testsWith "public" $ \dir components -> void $ compileToCLib (Just dir) "buildLibrary" components
+  , testsWith "bundle" $ \dir components -> writeBundle dir $ compileToCLib' "buildLibrary" components
   ]
 
--- | Apply the same archive and driver checks to either public C backend.
+-- | Apply the same archive and driver checks to both entry points.
 testsWith :: String -> LibraryGenerator -> TestTree
 testsWith groupName generate = testGroup groupName
   [ testCase "driver archive dependency" (driverDependencies generate)

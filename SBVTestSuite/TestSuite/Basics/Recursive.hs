@@ -125,6 +125,14 @@ tests = testGroup "Basics.Recursive"
    , testCase "recursive2"                $ assertIsThm $ \x -> mgcd    x 0 .== x
    , testCase "recursiveDyn1"             $ checkThm =<< mgcdDyn 0
    , testCase "recursiveDyn2"             $ checkThm =<< mgcdDyn 1
+   , testCase "same descent for explicit, contract and mutual measures" $ do
+       let single, contract, evenStep, oddStep :: SInteger -> SInteger
+           step f n = ite (n .<= 0) 0 (1 + f (n - 1))
+           single   = smtFunctionWithMeasure "singleStep" (abs, []) (step single)
+           contract = smtFunctionWithContract "contractStep" (abs, \_ r -> r .>= 0, []) (step contract)
+           evenStep = smtFunction "evenStep" (step oddStep)
+           oddStep  = smtFunction "oddStep" (step evenStep)
+       assertIsThm $ \n -> n .== 3 .=> sAnd [f n .== 3 | f <- [single, contract, evenStep]]
    , testGroup "measure tables"
        [ testCase "all on an arbitrary list" $ runSMT $ do
            -- Entering query mode checks termination and submits the definition.

@@ -26,27 +26,27 @@ import System.Process (readProcessWithExitCode)
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
 import Data.SBV.Tools.CodeGen
-import qualified Data.SBV.Tools.CodeGen.Legacy as Legacy
+import Data.SBV.Internals (compileToC', compileToCLib')
+import Utils.CCodeGen (writeBundle)
 import Utils.SBVTestFramework
 
 -- | Generate a standalone function or a single-component static library.
 type Generator = FilePath -> Bool -> SBVCodeGen () -> IO ()
 
--- | Exercise both public backends with the same scalar safety matrix.
+-- | Exercise direct generation and explicit bundle rendering with the same scalar safety matrix.
 tests :: TestTree
 tests = testGroup "CodeGeneration.ScalarSafety"
-  [ testsWith "current" $ \dir library program ->
+  [ testsWith "public" $ \dir library program ->
       if library
          then void $ compileToCLib (Just dir) "scalarLibrary" [("scalarChecks", program)]
          else compileToC (Just dir) "scalarChecks" program
-  , testsWith "legacy" $ \dir library program ->
+  , testsWith "bundle" $ \dir library program ->
       if library
-         then void $ Legacy.compileToCLib (Just dir) "scalarLibrary" [("scalarChecks", program)]
-         else Legacy.compileToC (Just dir) "scalarChecks" program
+         then writeBundle dir $ compileToCLib' "scalarLibrary" [("scalarChecks", program)]
+         else writeBundle dir $ compileToC' "scalarChecks" program
   ]
 
--- | Reuse the same strict-warning, optimization, and sanitizer matrix for a
--- compatibility backend. Independent C callers supply fractional inputs and
+-- | Independent C callers supply fractional inputs and
 -- check against mathematical integer results rather than C casts.
 testsWith :: String -> Generator -> TestTree
 testsWith groupName generate = testGroup groupName $

@@ -60,6 +60,11 @@ exploit nm prf = goldenCapturedIO nm $ \rf -> do
 tests :: TestTree
 tests = testGroup "Basics.TPSoundness"
    [ exploit "tpSound_cacheClash"          cacheClash
+   , goldenString "tpSound_recallPartialMeasure" $ do
+        result <- try $ runTPWith (tpQuiet True z3) recallPartialMeasure
+        case result of
+          Left (ErrorCall msg) -> pure msg
+          Right p              -> error $ "Accepted a non-terminating definition: " ++ show p
    , exploit "tpSound_terminationClash"    terminationClash
    , exploit "tpSound_circularMeasure"     circularMeasure
    , exploit "tpSound_circularHelper"      circularHelper
@@ -85,6 +90,16 @@ tests = testGroup "Basics.TPSoundness"
    , exploit "tpSound_inductBaseScope"     inductBaseScope
    , exploit "tpSound_hypothesisLeak"      hypothesisLeak
    , testCase "tpSound_hypothesisAtLeak"   hypothesisAtLeak
+   , testCase "tpSound_inductionDischargesOnlyHypothesis" $ do
+        p <- runTPWith (tpQuiet True z3) $ do
+               h <- axiom "external" sTrue
+               induct "lengthNonNegative" (\(Forall @"xs" (xs :: SList Integer)) -> length xs .>= 0) $
+                 \ih (_, xs) -> [] |- sTrue
+                                   ?? ih
+                                   ?? h
+                                   =: length xs .>= 0
+                                   =: qed
+        show (rootOfTrust p) == "Just [Axiom external]" @? show p
    , testCase "tpSound_hypothesisAtLocal" $ do
         p <- runTPWith (tpQuiet True z3)
            $ induct "lengthBound" (\(Forall @"xs" (xs :: SList Integer)) (Forall @"a" (a :: SInteger)) -> a .<= a + length xs) $
@@ -161,6 +176,15 @@ cacheClash _ = do
    recall $ lemma "allHorsesAreTheSameColor"
                   (\(Forall @"xs" xs) -> allSame xs)
                   []
+
+-- | The cross-reference to g passes the mutual recursion check, but f
+-- still calls itself on the same argument. When recall retries the lemma
+-- after that failure, it must check f again.
+recallPartialMeasure :: TP (Proof (Forall "x" Integer -> SBool))
+recallPartialMeasure = recall $ lemma "atZero" (\(Forall x) -> x .== 0 .=> f x .== 0) []
+  where f, g :: SInteger -> SInteger
+        f = smtFunction "f" $ \x -> ite (x .<= 0) 0 (g x + f x)
+        g = smtFunction "g" $ \x -> x + 1
 
 -- | Once a function is proven terminating, SBV remembers this by the name of the function, for the rest
 -- of the run. A later lemma that used a different function with the same name used to skip the termination check.

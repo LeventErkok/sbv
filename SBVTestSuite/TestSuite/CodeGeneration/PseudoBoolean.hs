@@ -23,24 +23,24 @@ import System.Process (readProcessWithExitCode)
 import Test.Tasty.HUnit (assertEqual)
 
 import Data.SBV.Tools.CodeGen
-import qualified Data.SBV.Tools.CodeGen.Legacy as Legacy
+import Data.SBV.Internals (compileToC', compileToCLib')
+import Utils.CCodeGen (writeBundle)
 import Utils.SBVTestFramework
 
--- | Exercise both backends through their public standalone and library APIs.
+-- | Exercise direct generation and explicit bundle rendering for programs and libraries.
 tests :: TestTree
 tests = testGroup "CodeGeneration.PseudoBoolean"
-  [ testsWith "current" $ \dir library functionName program ->
+  [ testsWith "public" $ \dir library functionName program ->
       if library
          then void $ compileToCLib (Just dir) "pbLibrary" [(functionName, program)]
          else compileToC (Just dir) functionName program
-  , testsWith "legacy" $ \dir library functionName program ->
+  , testsWith "bundle" $ \dir library functionName program ->
       if library
-         then void $ Legacy.compileToCLib (Just dir) "pbLibrary" [(functionName, program)]
-         else Legacy.compileToC (Just dir) functionName program
+         then writeBundle dir $ compileToCLib' "pbLibrary" [(functionName, program)]
+         else writeBundle dir $ compileToC' functionName program
   ]
 
--- | Reuse the execution matrix for a compatibility backend without changing its
--- import facade. Every truth assignment is checked against unbounded Haskell
+-- | Every truth assignment is checked against unbounded Haskell
 -- arithmetic, at both optimization levels and with undefined-behavior checking.
 testsWith :: String -> (FilePath -> Bool -> String -> SBVCodeGen () -> IO ()) -> TestTree
 testsWith groupName generate = testGroup groupName

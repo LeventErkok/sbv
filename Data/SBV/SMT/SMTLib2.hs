@@ -17,7 +17,7 @@
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, tableName, tableInitializer
-                           , setSMTOption, kindRestrictions, declAssertions, smtAssert, trailingComment) where
+                           , setSMTOption, kindRestrictions, declAssertions, definitionAssertions, smtAssert, trailingComment) where
 
 import Control.Monad (mapAndUnzipM)
 import Data.Char  (isPrint)
@@ -579,6 +579,14 @@ cvtInc curProgInfo inps newKs (allConsts, consts) tbls uis defs (SBVPgm asgnsSeq
           | True
           = []
           where solverCaps = capabilities (solver cfg)
+
+-- | Recover only the assertions emitted by 'defineFun' for constants
+-- and assignments. Never replay assertions supplied by the user.
+definitionAssertions :: SMTConfig -> ProgInfo -> [(SV, CV)] -> [((Int, Kind, Kind), [SV])] -> SBVPgm -> [Text]
+definitionAssertions cfg info consts tbls (SBVPgm asgns) =
+    filter ("(assert " `T.isPrefixOf`) $ concatMap (declConst cfg) consts
+                                     ++ declDefs info cfg tableMap M.empty consts (F.toList asgns)
+  where (tableMap, _, _) = constructTables consts tbls
 
 declDefs :: ProgInfo -> SMTConfig -> TableMap -> M.Map SV Text -> [(SV, CV)] -> [(SV, SBVExpr)] -> [Text]
 declDefs info cfg tableMap scaled consts assignments = concatMap decl assignments

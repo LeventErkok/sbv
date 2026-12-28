@@ -2642,7 +2642,7 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
         -- BV/FP reinterpretation, including interchange vectors wider than 64.
         -- Ite and short-circuit booleans are scheduled separately; only total
         -- bit-vector Ite can reach this dispatch through eager speculation.
-        regular = fromMaybe legacy $ chooseLowering
+        regular = fromMaybe scalar $ chooseLowering
           [ arrayExpr            cfg (`lookup` functionNames) (`lookup` structuredLambdaNames)
                                                   op opArgs resultSV          renderedArgs
           , tableExpr            cfg (showSV env) op        resultSV
@@ -2662,7 +2662,7 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
           , wideBVExpr                            op opArgs (kindOf resultSV) renderedArgs
           ]
 
-        legacy = expressionLowering [] (p op renderedArgs)
+        scalar = expressionLowering [] (p op renderedArgs)
 
         rhs = loweringExpression selected
 
@@ -3129,7 +3129,7 @@ mergeDrivers libName inc ds = pre : concatMap mkDFun ds ++ [callDrivers (map fst
                  lsep = replicate (length tag) '='
                  psep = "printf(\"" ++ lsep ++ "\\n\");"
 
--- | Return the runtime requirements introduced by a legacy scalar operation.
+-- | Return the runtime requirements introduced by a native scalar operation.
 operationRequirements :: CgConfig -> (Op, Kind) -> Set.Set CRequirement
 operationRequirements cfg (o, k) = Set.fromList (required o)
   where required (IEEEFP FP_Cast{}) = math

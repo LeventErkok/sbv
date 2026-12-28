@@ -36,7 +36,6 @@ import qualified Data.SBV.List as SL
 import qualified Data.SBV.Maybe as SM
 import qualified Data.SBV.Set as SS
 import Data.SBV.Tuple (tuple, untuple)
-import qualified Data.SBV.Tools.CodeGen.Legacy as PublicLegacy
 
 import System.Directory (listDirectory)
 import System.Exit      (ExitCode(..))
@@ -125,7 +124,7 @@ tests = testGroup "CodeGeneration.CgTests"
   [ goldenVsStringShow "selChecked"   $ genSelect True  "selChecked"
   , goldenVsStringShow "selUnchecked" $ genSelect False "selUnChecked"
   , goldenVsStringShow "codeGen1"       foo
-  , testCase "compile through the public legacy facade" legacyPublicFacade
+  , testCase "compile through the public C facade" publicFacade
   , testCase "execute guarded pseudo-Boolean reductions in functions and array lambdas" scopedPseudoBoolean
   , testCase "floor long doubles inside functions and array lambdas" scopedMappedRealFloor
   , testCase "collect C runtime requirements" dependencyRequirements
@@ -198,8 +197,16 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "compile mapped real non-linear operations" mappedRealNonLinearOperations
   , testCase "compile mapped integer exponentiation" mappedIntegerExponentiation
   , testCase "execute mapped integer arithmetic at every native width" mappedIntegerArithmetic
-  , testCase "dynamicDivision in generated C" $ dynamicDivision compileToC' [8, 65]
-  , testCase "dynamicDivision in legacy C" $ dynamicDivision PublicLegacy.compileToC' [8]
+  , testCase "one-bit addition, shift and truncation" $ withSystemTempDirectory "sbv-one-bit" $ \dir -> do
+      result <- compileProgramAndRunGenerated dir "oneBit" $ do
+        cgSetDriverValues [1, 1, 2]
+        x <- cgInput "x" :: SBVCodeGen (SWord 1)
+        y <- cgInput "y" :: SBVCodeGen (SWord 1)
+        w <- cgInput "w" :: SBVCodeGen (SWord 8)
+        cgReturn $ sAnd [v .== 0 | v <- [x + y, x + 1, x `sShiftLeft` y, sFromIntegral w]]
+      assertBool result (") = 1" `isInfixOf` result)
+  , testCase "dynamicDivision in generated C" $ dynamicDivision "signedDivisor" [8, 65]
+  , testCase "dynamicDivision with input s8" $ dynamicDivision "s" [8]
   , testCase "reject non-linear exact real operations" exactRealNonLinearDiagnostic
   , testCase "compile repeated exact rationals into a library" exactRationalLibrary
   , testCase "compile and execute persistent arrays" persistentArrays
@@ -290,7 +297,7 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "text arena rejects allocation-size overflow" textAllocationOverflow
   , testCase "shared arenas preserve allocation and cleanup contracts" ownershipArenaChecks
   , testCase "empty concatenation borrows internally and owns outputs" emptyConcatenation
-  , testCase "original bundle header patterns cover both backends" compatibleHeaderPatterns
+  , testCase "bundle header patterns cover programs and libraries" compatibleHeaderPatterns
   , testCase "merged configuration describes artifacts and protects existing files" mergedConfiguration
   , testCase "reject excess-precision floating-point compilation" excessFloatingPrecision
   , testCase "honor linker overrides, ignored assertions, and nonreserved macro prefixes" reviewedBuildOptions
@@ -1196,13 +1203,16 @@ literalADTRegistration = do
                (not ("SBVADT_CodeGenADT_7_integer" `isInfixOf` headerText))
 
 -- | The original four-way file-kind match must stay exhaustive under -Werror
--- and expose signatures for current and legacy generated headers alike.
+-- and expose signatures for standalone programs and libraries.
 compatibleHeaderPatterns :: Assertion
-compatibleHeaderPatterns = mapM_ check [compileToC', PublicLegacy.compileToC']
- where check compiler = do
-         (_, _, CgPgmBundle _ files) <- compiler "compatibleHeader" $ do
-           value <- cgInput "value" :: SBVCodeGen SWord8
-           cgReturn (value + 1)
+compatibleHeaderPatterns = do
+  check $ compileToC' "compatibleHeader" program
+  check $ compileToCLib' "compatibleLibrary" [("compatibleHeader", program)]
+ where program = do
+         value <- cgInput "value" :: SBVCodeGen SWord8
+         cgReturn (value + 1)
+       check compile = do
+         (_, _, CgPgmBundle _ files) <- compile
          assertEqual "One header with one public signature" [1]
            [count | (_, (fileKind, _)) <- files, Just count <- [signatures fileKind]]
        signatures (CgMakefile _) = Nothing
@@ -1812,39 +1822,38 @@ finiteADTSetUniverses = mapM_ check [1, 2]
          outputText <- compileProgramAndRunGenerated dir "finiteADTUniverses" program
          assertBool outputText ("= 1" `isInfixOf` outputText)
 
--- | Compile and execute a scalar program using only the public compatibility
--- module's code-generation interface.
-legacyPublicFacade :: Assertion
-legacyPublicFacade = withSystemTempDirectory "sbv-legacy-c-backend" $ \dir -> do
+-- | Compile and execute a scalar program and library through the public API.
+publicFacade :: Assertion
+publicFacade = withSystemTempDirectory "sbv-c-facade" $ \dir -> do
   let programDir = dir </> "program"
       libraryDir = dir </> "library"
 
-  PublicLegacy.compileToC (Just programDir) "legacyFacade" $ do
-    PublicLegacy.cgOverwriteFiles True
-    PublicLegacy.cgSetDriverValues [41]
-    value <- PublicLegacy.cgInput "value" :: PublicLegacy.SBVCodeGen SWord32
-    PublicLegacy.cgReturn (value + 1)
+  compileToC (Just programDir) "publicFacade" $ do
+    cgOverwriteFiles True
+    cgSetDriverValues [41]
+    value <- cgInput "value" :: SBVCodeGen SWord32
+    cgReturn (value + 1)
 
-  programOutput <- compileAndRunGenerated programDir "legacyFacade"
+  programOutput <- compileAndRunGenerated programDir "publicFacade"
   let expectedProgram = "0x0000002aUL"
-  assertBool ("Expected legacy generated output to contain " ++ expectedProgram ++ ", received:\n" ++ programOutput) (expectedProgram `isInfixOf` programOutput)
+  assertBool ("Expected generated output to contain " ++ expectedProgram ++ ", received:\n" ++ programOutput) (expectedProgram `isInfixOf` programOutput)
 
   let component operation = do
-        PublicLegacy.cgOverwriteFiles True
-        PublicLegacy.cgSetDriverValues [41]
-        value <- PublicLegacy.cgInput "value" :: PublicLegacy.SBVCodeGen SWord32
-        PublicLegacy.cgReturn (operation value)
-  _ <- PublicLegacy.compileToCLib (Just libraryDir) "legacyLibrary"
+        cgOverwriteFiles True
+        cgSetDriverValues [41]
+        value <- cgInput "value" :: SBVCodeGen SWord32
+        cgReturn (operation value)
+  _ <- compileToCLib (Just libraryDir) "publicLibrary"
          [ ("increment", component (+ 1))
          , ("twice", component (* 2))
          ]
-  libraryOutput <- compileAndRunGenerated libraryDir "legacyLibrary"
+  libraryOutput <- compileAndRunGenerated libraryDir "publicLibrary"
   let expectedLibrary = ["0x0000002aUL", "0x00000052UL"]
-  mapM_ (\expected -> assertBool ("Expected legacy library output to contain " ++ expected ++ ", received:\n" ++ libraryOutput) (expected `isInfixOf` libraryOutput)) expectedLibrary
-  (_, _, lowLevelProgram) <- PublicLegacy.compileToC' "legacyLowLevel" (component (+ 1))
-  (_, _, lowLevelLibrary) <- PublicLegacy.compileToCLib' "legacyLowLevelLibrary" [("increment", component (+ 1))]
-  assertBool "Public Legacy low-level entry points must generate bundles"
-             ("legacyLowLevel.c" `isInfixOf` show lowLevelProgram && "legacyLowLevelLibrary.a" `isInfixOf` show lowLevelLibrary)
+  mapM_ (\expected -> assertBool ("Expected library output to contain " ++ expected ++ ", received:\n" ++ libraryOutput) (expected `isInfixOf` libraryOutput)) expectedLibrary
+  (_, _, lowLevelProgram) <- compileToC' "lowLevel" (component (+ 1))
+  (_, _, lowLevelLibrary) <- compileToCLib' "lowLevelLibrary" [("increment", component (+ 1))]
+  assertBool "Low-level entry points must generate bundles"
+             ("lowLevel.c" `isInfixOf` show lowLevelProgram && "lowLevelLibrary.a" `isInfixOf` show lowLevelLibrary)
 
 -- | Build and execute a generated C program or library driver with strict
 -- warnings so representation and ownership qualifier errors cannot pass silently.
@@ -2629,8 +2638,8 @@ mappedIntegerExponentiation = withSystemTempDirectory "sbv-mapped-integer-expone
 
 -- | The Dynamic API uses the SMT-LIB quotient for a zero divisor, both
 -- for native C integers and for bit-vectors represented by limbs.
-dynamicDivision :: (String -> SBVCodeGen () -> IO ((), CgConfig, CgPgmBundle)) -> [Int] -> Assertion
-dynamicDivision compile widths = withSystemTempDirectory "sbv-dynamic-division" $ \dir -> do
+dynamicDivision :: String -> [Int] -> Assertion
+dynamicDivision signedPrefix widths = withSystemTempDirectory "sbv-dynamic-division" $ \dir -> do
   let program = do
         cgOverwriteFiles True
         cgSetDriverValues (repeat 0)
@@ -2638,14 +2647,14 @@ dynamicDivision compile widths = withSystemTempDirectory "sbv-dynamic-division" 
           let u = KBounded False width
               s = KBounded True  width
           y <- D.svCgInput u ("unsignedDivisor" ++ show width)
-          z <- D.svCgInput s ("signedDivisor" ++ show width)
+          z <- D.svCgInput s (signedPrefix ++ show width)
           pure $ D.svAnd (D.svQuot (D.svInteger u 5) y `D.svEqual` D.svInteger u (-1))
                $ D.svAnd (D.svDivide (D.svInteger s 5) z `D.svEqual` D.svInteger s (-1))
                          (D.svQuot (D.svInteger s (-5)) z `D.svEqual` D.svInteger s 1)
         divisor <- cgInput "divisor" :: SBVCodeGen SInt8
         let typed = sQuotRem (-5) divisor .== (0, -5)
         D.svCgReturn (foldr D.svAnd (unSBV typed) checks)
-  (_, cfg, bundle) <- compile "dynamicDivision" program
+  (_, cfg, bundle) <- compileToC' "dynamicDivision" program
   renderCgPgmBundle (Just dir) (cfg, bundle)
   result <- compileAndRunGenerated dir "dynamicDivision"
   assertBool result (") = 1" `isInfixOf` result)

@@ -93,7 +93,7 @@ import qualified Data.Array as DA (listArray)
 import Data.Bits   (Bits(..))
 import Data.Int    (Int8, Int16, Int32, Int64)
 import Data.Kind   (Type, Constraint)
-import Data.List   (stripPrefix, intersect, nub, genericLength, genericIndex, unzip4, unzip5, unzip6, unzip7
+import Data.List   (stripPrefix, intersect, nub, unzip4, unzip5, unzip6, unzip7
                    , intercalate, dropWhileEnd, isPrefixOf, partition
 #if !MIN_VERSION_base(4,20,0)
                    , foldl'
@@ -1571,7 +1571,7 @@ verifyMeasure cfg funcNm info meval helpers = do
               <> if Set.null curVerifying then "" else ", already verifying: " <> showText (Set.toList curVerifying)]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
    debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> showText (length axioms) <> " helper axiom(s) collected, checking measure"]
-   result <- explainingFailure cfg $ \c explain -> checkMeasure checkExplicit c explain funcNm False info meval axioms
+   result <- explainingFailure cfg $ \c explain -> checkMeasure checkExplicit c explain funcNm (SelfMeasure False axioms Nothing) info meval
    let prettyNm = prettyFuncNm funcNm
    case result of
      MeasureOK              -> pure ()
@@ -1625,103 +1625,99 @@ data MeasureCheckResult a = MeasureOK                   -- ^ Measure is valid
                           | MeasureNotNonNeg     a      -- ^ Measure can be negative
                           | MeasureNotDecreasing a      -- ^ Measure doesn't strictly decrease
 
--- | Check that a measure is valid: non-negative and strictly decreasing at each recursive call.
--- Returns 'MeasureOK' if valid, or the specific failure otherwise.
--- If @skipNonNeg@ is 'True', the non-negativity check is skipped (used for ADT size measures
--- where non-negativity is guaranteed by construction).
--- The @axioms@ list contains additional properties to assert in the verification session
--- (used for user-provided measures that depend on inductively-proven helper properties).
-checkMeasure :: CheckObligation a -> SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> [SBool] -> IO (MeasureCheckResult a)
-checkMeasure check cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liConsts} (MeasureEval applyM) axioms = do
-   let -- Use a separate transcript for the measure check, so it doesn't clobber the main one
-       addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
-       cfgChk         = verifyingTermination [funcNm] cfgIn
-       cfgNonNeg      = cfgChk{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
-       cfgDecrease    = cfgChk{transcript = addSuffix "decrease"  <$> transcript cfgIn}
-       barFuncNm      = barify funcNm
-       recCalls  = [(sv, args) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments, nm == T.pack barFuncNm]
+-- ADT size candidates are non-negative by construction. Mutually recursive
+-- functions must decrease on every edge within the group, including self calls.
+data MeasureScope = SelfMeasure { skipNonNegative :: Bool, measureAxioms :: [SBool], measureContract :: Maybe ContractEval }
+                  | MutualMeasure [String]
 
-   if null recCalls
-     then pure MeasureOK
-     else do
-       let reachConds = computeReachingConditions info
-           paramSVs   = map snd liParams
+-- | Prove non-negativity and strict decrease at every reachable recursive
+-- call. Each obligation runs in a fresh session with the same replay rules.
+checkMeasure :: CheckObligation a -> SMTConfig -> Bool -> String -> MeasureScope -> LambdaInfo -> MeasureEval -> IO (MeasureCheckResult a)
+checkMeasure check cfgIn explain funcNm scope info@LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM)
+  | null recCalls = pure MeasureOK
+  | True = do
+      nonNegResult <- if skipNonNeg
+                      then pure (Right ())
+                      else check (config "nonNeg") $ do
+                             (_, _, mFormal, _) <- mkProveEnv
+                             sObserve "measure" (unSBV mFormal)
+                             pure $ nonNeg mFormal
+      case nonNegResult of
+        Left r   -> pure $ MeasureNotNonNeg r
+        Right () -> either MeasureNotDecreasing (const MeasureOK) <$> check (config "decrease") decrease
+  where (members, prefix, skipNonNeg, axioms, contract) = case scope of
+          SelfMeasure{skipNonNegative, measureAxioms, measureContract}
+                          -> ([funcNm], "", skipNonNegative, measureAxioms, measureContract)
+          MutualMeasure ns -> (ns, "mutual_", False, [], Nothing)
 
-           -- Set up the proving environment: create fresh symbolic parameters,
-           -- constrain any axioms (which may register function definitions in this
-           -- session via the SVal cache mechanism), then replay the function body DAG.
-           -- The order matters: axioms must be constrained BEFORE replaying the DAG,
-           -- so that replayDAG knows which functions are available in this session.
-           mkProveEnv = do
-              st <- symbolicEnv
+        config part = (verifyingTermination members cfgIn){transcript = suffix <$> transcript cfgIn}
+          where suffix fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm
+                                             ++ "_" ++ prefix ++ part ++ takeExtension fp
 
-              let singleParam = length paramSVs == 1
-              freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (if singleParam then "arg" else "arg" ++ show i)) st
-                                               | (i, sv) <- zip [(0::Int)..] paramSVs
-                                               ]
-              freshConsts <- liftIO $ mapM (\(_, cv) -> svToSV st (SVal (kindOf cv) (Left cv))) liConsts
+        groupNames = Set.fromList (map barify members)
+        callees    = Set.map T.pack groupNames
+        recCalls   = [(sv, args) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments, nm `Set.member` callees]
+        reachConds = computeReachingConditions info
+        paramSVs   = map snd liParams
+        argName i  = if length paramSVs == 1 then "arg" else "arg" ++ show (i :: Int)
+        asVal sv   = SVal (kindOf sv) (Right (cache (const (pure sv))))
 
-              -- Constrain axioms first: forcing axiom SBools triggers newUninterpreted
-              -- for any functions they reference, registering those definitions in this session.
-              mapM_ constrain axioms
+        mkProveEnv = do
+          st <- symbolicEnv
+          freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (argName i)) st
+                                           | (i, sv) <- zip [0..] paramSVs]
+          freshConsts <- liftIO $ mapM (\(_, cv) -> svToSV st (SVal (kindOf cv) (Left cv))) liConsts
 
-              -- Now read which functions are actually available in this session
-              sessionDefns <- liftIO $ readIORef (rDefns st)
-              let sessionFuncs = Map.keysSet sessionDefns
+          -- Forcing the axioms registers definitions that replayDAG must see.
+          mapM_ constrain axioms
+          sessionFuncs <- liftIO $ Map.keysSet <$> readIORef (rDefns st)
+          let constants  = zip (map fst liConsts) freshConsts
+              builtins   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
+              replay vs  = replayDAG cfgIn st groupNames sessionFuncs (Map.union (Map.fromList (constants ++ zip paramSVs vs)) builtins) info
+              formals    = map asVal freshParams
+          svMap <- liftIO $ replay freshParams
+          pure (svMap, formals, applyM formals, replay)
 
-              let constMapping = zip (map fst liConsts) freshConsts
-                  paramMapping = zip paramSVs freshParams
-                  initMap      = Map.fromList (constMapping ++ paramMapping)
-                  builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
-                  startMap     = Map.union initMap builtinMap
+        decrease = do
+          (svMap, formals, mFormal, replay) <- mkProveEnv
+          let mapped sv  = Map.findWithDefault sv sv svMap
+              actuals    = map (asVal . mapped)
+              singleCall = length recCalls == 1
+              obligation (i, (rcSV, args)) = do
+                let mCall      = applyM (actuals args)
+                    reached    = reachingCondition svMap reachConds rcSV
+                    tag nm | singleCall = nm
+                           | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
+                sObserve (tag "then") (unSBV mCall)
+                when explain $ do sObserve (tag "reached")   (unSBV reached)
+                                  sObserve (tag "decreases") (unSBV (mFormal .> mCall))
+                pure $ reached .=> mFormal .> mCall
 
-              svMap <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap info
+          F.for_ contract $ \(ContractEval applyC) -> do
+            st <- symbolicEnv
+            -- One unfolding supplies base-case behavior without assuming totality.
+            liftIO $ F.for_ recCalls $ \(rcSV, args) -> do
+              unfolded <- replay (map mapped args)
+              let outputSV = Map.findWithDefault liOutput liOutput unfolded
+              internalConstraint st False [] (svEqual (asVal (mapped rcSV)) (asVal outputSV))
 
-              let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
-                  mFormal     = applyM formalSVals
+            -- The induction hypothesis applies only at a strictly smaller
+            -- measure. An unconditional contract could make the check vacuous.
+            liftIO $ F.for_ recCalls $ \(rcSV, args) -> do
+              let smaller       = mFormal .> applyM (actuals args)
+                  contractHolds = applyC (actuals args) (asVal (mapped rcSV))
+              internalConstraint st False [] (unSBV (smaller .=> contractHolds))
 
-              pure (svMap, mFormal)
-
-       -- Check 1: Non-negativity (skipped for ADT size measures, which are non-negative by construction)
-       nonNegOK <- if skipNonNeg
-                   then pure (Right ())
-                   else check cfgNonNeg $ do
-                          (_, mFormal) <- mkProveEnv
-                          sObserve "measure" (unSBV mFormal)
-                          pure $ nonNeg mFormal
-
-       case nonNegOK of
-         Right () -> do
-           -- Check 2: Strict decrease at each recursive call
-           decResult <- check cfgDecrease $ do
-              (svMap, mFormal) <- mkProveEnv
-
-              let singleCall = length recCalls == 1
-                  mkObligation (i, (rcSV, callArgSVs)) = do
-                    let mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
-                        argSVals   = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
-                        mCall      = applyM argSVals
-
-                        reachSVal  = reachingCondition svMap reachConds rcSV
-
-                        tag nm | singleCall = nm
-                               | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
-
-                    sObserve (tag "then") (unSBV mCall)
-
-                    -- If we're explaining a failure, note what happens at this call. See 'explainMeasureFailure'.
-                    when explain $ do sObserve (tag "reached")   (unSBV reachSVal)
-                                      sObserve (tag "decreases") (unSBV (mFormal .> mCall))
-
-                    pure $ reachSVal .=> mFormal .> mCall
-
-              sObserve "before" (unSBV mFormal)
-              obligations <- mapM mkObligation (zip [1..] recCalls)
-              pure $ sAnd obligations
-
-           pure $ either MeasureNotDecreasing (const MeasureOK) decResult
-
-         Left nonNegResult -> pure $ MeasureNotNonNeg nonNegResult
+          sObserve "before" (unSBV mFormal)
+          obligations <- mapM obligation (zip [1..] recCalls)
+          case contract of
+            Nothing                    -> pure $ sAnd obligations
+            Just (ContractEval applyC) -> do
+              let resultSVal  = asVal (mapped liOutput)
+                  contractObl = applyC formals resultSVal
+              when explain $ do sObserve "result"   resultSVal
+                                sObserve "contract" (unSBV contractObl)
+              pure $ sAnd obligations .&& contractObl
 
 -- | Verify a measure with a contract for nested recursive functions.
 -- Uses well-founded induction: the inductive hypothesis provides the contract
@@ -1736,7 +1732,7 @@ verifyMeasureWithContract cfg funcNm info meval ceval helpers = do
    debug cfg ["[MEASURE] " <> T.pack funcNm <> " (contract): verifying with " <> showText (length helpers) <> " helper(s)"]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
    debug cfg ["[MEASURE] " <> T.pack funcNm <> " (contract): " <> showText (length axioms) <> " helper axiom(s) collected, checking measure+contract"]
-   result <- explainingFailure cfg $ \c explain -> checkMeasureWithContract c explain funcNm False info meval ceval axioms
+   result <- explainingFailure cfg $ \c explain -> checkMeasure checkExplicit c explain funcNm (SelfMeasure False axioms (Just ceval)) info meval
    let prettyNm = prettyFuncNm funcNm
    case result of
      MeasureOK              -> pure ()
@@ -1844,162 +1840,6 @@ measureFailureReasons (ThmResult (Satisfiable _ m)) =  [ "The measure does not d
         which ""  = "the recursive call"
         which tag = "recursive call " ++ filter (`notElem` ("[]" :: String)) tag
 measureFailureReasons _ = []
-
--- | Check a measure with contract: non-negative, strictly decreasing, and contract holds.
--- Uses one-step unfolding at each recursive call site to give the solver base-case behavior,
--- and assumes the inductive hypothesis (contract on recursive call results) to handle
--- nested recursion where a call's argument depends on another call's result.
-checkMeasureWithContract :: SMTConfig -> Bool -> String -> Bool -> LambdaInfo -> MeasureEval -> ContractEval -> [SBool] -> IO (MeasureCheckResult ThmResult)
-checkMeasureWithContract cfgIn explain funcNm skipNonNeg info@LambdaInfo{liAssignments, liParams, liOutput, liConsts} (MeasureEval applyM) (ContractEval applyC) axioms = do
-   let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
-       cfgChk         = verifyingTermination [funcNm] cfgIn
-       cfgNonNeg      = cfgChk{transcript = addSuffix "nonNeg"   <$> transcript cfgIn}
-       cfgDecrease    = cfgChk{transcript = addSuffix "decrease"  <$> transcript cfgIn}
-       barFuncNm      = barify funcNm
-       recCalls  = [(sv, args) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments, nm == T.pack barFuncNm]
-
-   if null recCalls
-     then pure MeasureOK
-     else do
-       -- Non-negativity: same as checkMeasure
-       nonNegOK <- if skipNonNeg
-                   then pure (Right ())
-                   else do nonNegResult <- proveWith cfgNonNeg (do
-                              st <- symbolicEnv
-
-                              let singleParam = length paramSVs == 1
-                              freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (if singleParam then "arg" else "arg" ++ show i)) st
-                                                                | (i, sv) <- zip [(0::Int)..] paramSVs
-                                                                ]
-                              freshConsts <- liftIO $ mapM (\(_, cv) -> svToSV st (SVal (kindOf cv) (Left cv))) liConsts
-
-                              mapM_ constrain axioms
-                              sessionDefns <- liftIO $ readIORef (rDefns st)
-                              let sessionFuncs = Map.keysSet sessionDefns
-
-                              let constMapping = zip (map fst liConsts) freshConsts
-                                  paramMapping = zip paramSVs freshParams
-                                  initMap      = Map.fromList (constMapping ++ paramMapping)
-                                  builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
-                                  startMap     = Map.union initMap builtinMap
-
-                              _ <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap info
-
-                              let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
-                                  mFormal     = applyM formalSVals
-
-                              sObserve "measure" (unSBV mFormal)
-                              pure $ nonNeg mFormal :: Symbolic SBool)
-                           pure $ case nonNegResult of
-                             ThmResult Unsatisfiable{} -> Right ()
-                             _                         -> Left nonNegResult
-
-       case nonNegOK of
-         Right () -> do
-           -- Decrease + contract check
-           decResult <- proveWith cfgDecrease (do
-              st <- symbolicEnv
-
-              let singleParam = length paramSVs == 1
-              freshParams <- liftIO $ sequence [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv) (Just (if singleParam then "arg" else "arg" ++ show i)) st
-                                                | (i, sv) <- zip [(0::Int)..] paramSVs
-                                                ]
-              freshConsts <- liftIO $ mapM (\(_, cv) -> svToSV st (SVal (kindOf cv) (Left cv))) liConsts
-
-              mapM_ constrain axioms
-              sessionDefns <- liftIO $ readIORef (rDefns st)
-              let sessionFuncs = Map.keysSet sessionDefns
-
-              let constMapping = zip (map fst liConsts) freshConsts
-                  paramMapping = zip paramSVs freshParams
-                  initMap      = Map.fromList (constMapping ++ paramMapping)
-                  builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
-                  startMap     = Map.union initMap builtinMap
-
-              svMap <- liftIO $ replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs startMap info
-
-              let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
-                  mFormal     = applyM formalSVals
-
-              -- One-step unfolding: for each recursive call, replay the function body
-              -- with the call's arguments substituted for the formal parameters.
-              -- This gives the solver base-case behavior without assuming totality.
-              liftIO $ F.for_ recCalls $ \(rcSV, callArgSVs) -> do
-                let -- Map the call's arguments through svMap to get the fresh session SVs
-                    mappedCallArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
-                    -- Build the initial map for the unfolded body: formal params -> call args
-                    unfoldParamMapping = zip paramSVs mappedCallArgs
-                    unfoldConstMapping = zip (map fst liConsts) freshConsts
-                    unfoldInitMap      = Map.fromList (unfoldConstMapping ++ unfoldParamMapping)
-                    unfoldStartMap     = Map.union unfoldInitMap builtinMap
-
-                -- Replay the entire function body with the call's args
-                unfoldSvMap <- replayDAG cfgIn st (Set.singleton barFuncNm) sessionFuncs unfoldStartMap info
-
-                -- The unfolded output SV
-                let unfoldedOutputSV = Map.findWithDefault liOutput liOutput unfoldSvMap
-                    -- The fresh variable that was assigned to this recursive call
-                    freshCallSV = Map.findWithDefault rcSV rcSV svMap
-                    -- Assert: fresh_call = unfolded_output
-                    freshSVal    = SVal (kindOf rcSV) (Right (cache (const (pure freshCallSV))))
-                    unfoldedSVal = SVal (kindOf rcSV) (Right (cache (const (pure unfoldedOutputSV))))
-                internalConstraint st False [] (svEqual freshSVal unfoldedSVal)
-
-              -- IH contract: for each recursive call, assume the contract holds on its result, provided
-              -- the call is at a strictly smaller measure. The guard is essential: The inductive hypothesis
-              -- only speaks about inputs with a smaller measure. Assuming the contract unconditionally would
-              -- let an unsatisfiable contract (or a non-decreasing call) make the whole check vacuous.
-              liftIO $ F.for_ recCalls $ \(rcSV, callArgSVs) -> do
-                let mappedArgs    = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
-                    argSVals      = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
-                    freshCallSV   = Map.findWithDefault rcSV rcSV svMap
-                    freshResult   = SVal (kindOf rcSV) (Right (cache (const (pure freshCallSV))))
-                    contractHolds = applyC argSVals freshResult
-                    smaller       = mFormal .> applyM argSVals
-                internalConstraint st False [] (unSBV (smaller .=> contractHolds))
-
-              -- Proof obligations:
-              -- 1. Measure strictly decreases at each reachable recursive call site
-              let reachConds = computeReachingConditions info
-                  singleCall = length recCalls == 1
-                  mkDecreaseObligation (i, (rcSV, callArgSVs)) = do
-                    let mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
-                        argSVals   = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
-                        mCall      = applyM argSVals
-
-                        reachSVal  = reachingCondition svMap reachConds rcSV
-
-                        tag nm | singleCall = nm
-                               | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
-
-                    sObserve (tag "then") (unSBV mCall)
-
-                    -- If we're explaining a failure, note what happens at this call. See 'explainMeasureFailure'.
-                    when explain $ do sObserve (tag "reached")   (unSBV reachSVal)
-                                      sObserve (tag "decreases") (unSBV (mFormal .> mCall))
-
-                    pure $ reachSVal .=> mFormal .> mCall
-
-              sObserve "before" (unSBV mFormal)
-              decreaseObligations <- mapM mkDecreaseObligation (zip [1..] recCalls)
-
-              -- 2. Contract holds for the function's output
-              let mappedOutput  = Map.findWithDefault liOutput liOutput svMap
-                  resultSVal   = SVal (kindOf liOutput) (Right (cache (const (pure mappedOutput))))
-                  contractObl  = applyC formalSVals resultSVal
-
-              -- If we're explaining a failure, note how the contract fares. See 'explainMeasureFailure'.
-              when explain $ do sObserve "result"   resultSVal
-                                sObserve "contract" (unSBV contractObl)
-
-              pure $ sAnd decreaseObligations .&& contractObl :: Symbolic SBool)
-
-           case decResult of
-             ThmResult Unsatisfiable{} -> pure MeasureOK
-             _                         -> pure $ MeasureNotDecreasing decResult
-
-         Left nonNegResult -> pure $ MeasureNotNonNeg nonNegResult
-   where paramSVs = map snd liParams
 
 -- | Verify that a function marked as productive is guarded-recursive:
 -- every recursive call must sit under a data constructor of the result, and must not be used in any other way.
@@ -2330,7 +2170,7 @@ autoGuess cfg funcNm info = do
                                 success
         UnguardedAccessor -> next "structural recursion: unguarded accessor"
         CheckWithSolver   -> do let skipNonNeg = "sbv.dt.size." `isPrefixOf` desc
-                                result <- checkMeasure checkCandidate cfg False funcNm skipNonNeg info m []
+                                result <- checkMeasure checkCandidate cfg False funcNm (SelfMeasure skipNonNeg [] Nothing) info m
                                 case result of
                                   MeasureOK              -> success
                                   MeasureNotNonNeg r     -> next ("non-negativity: " <> showText r)
@@ -2530,84 +2370,22 @@ checkMutualGroup cfg members mbMeasure = do
 -- Uses the same measure for all members. For each function f, check that at every call
 -- site to any function g in the group, measure(f's formals) > measure(g's actuals).
 checkMutualMeasure :: Show a => CheckObligation a -> SMTConfig -> [(String, LambdaInfo)] -> MeasureEval -> IO Bool
-checkMutualMeasure check cfgIn members (MeasureEval applyM) = go members
-  where
-    -- Set of barified names of all group members
-    groupBarNames = Set.fromList [barify nm | (nm, _) <- members]
+checkMutualMeasure check cfg members meval = go members
+  where scope = MutualMeasure (map fst members)
 
-    go []                                                                  = pure True
-    go ((funcNm, info@LambdaInfo{liAssignments, liParams, liConsts}):rest) = do
-       -- Find all calls to any member of the mutual group
-       let allGroupCalls = [(sv, args)
-                           | (sv, SBVApp (Uninterpreted calleeNm) args) <- F.toList liAssignments
-                           , calleeNm `Set.member` Set.map T.pack groupBarNames
-                           ]
-
-       if null allGroupCalls
-         then go rest  -- No calls to group members, no decrease needed
-         else do
-           let addSuffix s fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm ++ "_" ++ s ++ takeExtension fp
-               cfgChk         = verifyingTermination (map fst members) cfgIn
-               cfgDecrease    = cfgChk{transcript = addSuffix "mutual_decrease" <$> transcript cfgIn}
-               cfgNonNeg      = cfgChk{transcript = addSuffix "mutual_nonNeg"   <$> transcript cfgIn}
-               paramSVs       = map snd liParams
-               reachConds     = computeReachingConditions info
-
-               mkProveEnv = do
-                  st <- symbolicEnv
-                  let singleParam = length paramSVs == 1
-                  freshParams <- liftIO $ sequence
-                    [svToSV st =<< svMkSymVar (NonQueryVar Nothing) (kindOf sv)
-                                              (Just (if singleParam then "arg" else "arg" ++ show i)) st
-                    | (i, sv) <- zip [(0::Int)..] paramSVs
-                    ]
-                  freshConsts <- liftIO $ mapM (\(_, cv) -> svToSV st (SVal (kindOf cv) (Left cv))) liConsts
-                  sessionDefns <- liftIO $ readIORef (rDefns st)
-                  let sessionFuncs = Map.keysSet sessionDefns
-                      constMapping = zip (map fst liConsts) freshConsts
-                      paramMapping = zip paramSVs freshParams
-                      initMap      = Map.fromList (constMapping ++ paramMapping)
-                      builtinMap   = Map.fromList [(trueSV, trueSV), (falseSV, falseSV)]
-                      startMap     = Map.union initMap builtinMap
-                  svMap <- liftIO $ replayDAG cfgIn st groupBarNames sessionFuncs startMap info
-                  let formalSVals = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) freshParams
-                      mFormal     = applyM formalSVals
-                  pure (svMap, mFormal)
-
-           -- Check 1: Non-negativity of caller's measure
-           nonNegResult <- check cfgNonNeg $ do
-               (_, mFormal) <- mkProveEnv
-               sObserve "measure" (unSBV mFormal)
-               pure $ nonNeg mFormal
-
-           case nonNegResult of
-             Right () -> do
-               -- Check 2: Strict decrease at each call site
-               decResult <- check cfgDecrease $ do
-                   (svMap, mFormal) <- mkProveEnv
-                   let singleCall = length allGroupCalls == 1
-                       mkObligation (i, (rcSV, callArgSVs)) = do
-                         let mappedArgs = map (\sv -> Map.findWithDefault sv sv svMap) callArgSVs
-                             argSVals   = map (\sv -> SVal (kindOf sv) (Right (cache (\_ -> pure sv)))) mappedArgs
-                             mCall      = applyM argSVals
-                             reachSVal  = reachingCondition svMap reachConds rcSV
-                             tag nm | singleCall = nm
-                                    | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
-                         sObserve (tag "then") (unSBV mCall)
-                         pure $ reachSVal .=> mFormal .> mCall
-                   sObserve "before" (unSBV mFormal)
-                   obligations <- mapM mkObligation (zip [1..] allGroupCalls)
-                   pure $ sAnd obligations
-               case decResult of
-                 Right () -> do
-                   debug cfgIn ["[MEASURE] Mutual group: decrease verified for " <> T.pack funcNm]
-                   go rest
-                 Left r -> do
-                   debug cfgIn ["[MEASURE] Mutual group: decrease failed for " <> T.pack funcNm <> ": " <> showText r]
-                   pure False
-             Left{} -> do
-               debug cfgIn ["[MEASURE] Mutual group: non-negativity failed for " <> T.pack funcNm]
-               pure False
+        go []                    = pure True
+        go ((funcNm, info):rest) = do
+          result <- checkMeasure check cfg False funcNm scope info meval
+          case result of
+            MeasureOK -> do
+              debug cfg ["[MEASURE] Mutual group: decrease verified for " <> T.pack funcNm]
+              go rest
+            MeasureNotDecreasing r -> do
+              debug cfg ["[MEASURE] Mutual group: decrease failed for " <> T.pack funcNm <> ": " <> showText r]
+              pure False
+            MeasureNotNonNeg{} -> do
+              debug cfg ["[MEASURE] Mutual group: non-negativity failed for " <> T.pack funcNm]
+              pure False
 
 -- | Pretty-print a function name: turn @"insert @(SBV Integer -> SBV [Integer])"@ into @"insert :: SBV Integer -> SBV [Integer]"@
 prettyFuncNm :: String -> String
@@ -3915,26 +3693,7 @@ instance SymVal a => Mergeable (SBV a) where
     -- Carefully use the kindOf instance to avoid strictness issues.
        | force = symbolicMergeWithKind (kindOf x)          True  t x y
        | True  = symbolicMergeWithKind (kindOf (Proxy @a)) False t x y
-    -- Custom version of select that translates to SMT-Lib tables at the base type of words
-    select xs err ind
-      | SBV (SVal _ (Left c)) <- ind = case cvVal c of
-                                         CInteger i -> if i < 0 || i >= genericLength xs
-                                                       then err
-                                                       else xs `genericIndex` i
-                                         _          -> error $ "SBV.select: unsupported " ++ show (kindOf ind) ++ " valued select/index expression"
-    select xsOrig err ind = xs `seq` SBV (SVal kElt (Right (cache r)))
-      where kInd = kindOf ind
-            kElt = kindOf err
-            xs   = selectPrefix kInd xsOrig
-            r st  = do sws <- mapM (sbvToSV st) xs
-                       swe <- sbvToSV st err
-                       if all (== swe) sws  -- off-chance that all elts are the same. Note that this also correctly covers the case when list is empty.
-                          then pure swe
-                          else do idx <- getTableIndex st kInd kElt sws
-                                  swi <- sbvToSV st ind
-                                  let len = length xs
-                                  -- NB. No need to worry here that the index might be < 0; as the SMTLib translation takes care of that automatically
-                                  newExpr st kElt (SBVApp (LkUp (idx, kInd, kElt, len) swi swe) [])
+    select xs err ind = SBV $ svSelect (map unSBV xs) (unSBV err) (unSBV ind)
 
 -- | Construct a useful error message if we hit an unmergeable case.
 cannotMerge :: String -> String -> String -> a

@@ -1430,120 +1430,58 @@ enumFromThenBounded conv x y lo hi = ite (x .== y)
                                          (infiniteWhen "[x, y ..]" (x .== y) (map conv (enumFromThen x x)))
                                          (map conv (enumFromThenToIntegerNZ x (ite (y .>= x) hi lo) (y - x)))
 
--- | The Haskell 2010 Report (§6.3.4) describes stopping once the value
--- passes the limit adjusted by half the step. Follow the reference Prelude
--- (chapter 9) and GHC, which use @takeWhile@ with @<=@ or @>=@ to continue.
--- If either operand is NaN, these tests end the range. Testing for @>@
--- or @<@ to stop would loop.
+-- A floating-point step can saturate, even for a bounded range. These
+-- definitions are productive (each recursive call is guarded by a cons),
+-- but no termination measure can certify them for all inputs.
+enumFPFromThen :: (SymVal a, Num (SBV a)) => String -> SBV a -> SBV a -> SList a
+enumFPFromThen prefix x y = go 0 x (y - x)
+  where go = sbvProductiveFunction (prefix P.++ ".enumFromThen") $ \k n d -> (n + k * d) .: go (k+1) n d
+
+-- Adjust the limit by half a step, as in the Haskell 2010 Report. Like
+-- GHC, test whether to continue so a NaN ends the range in either direction.
+enumFPRange :: forall a. (SymVal a, Fractional (SBV a), OrdSymbolic (SBV a))
+            => String -> SBV a -> SBV a -> SBV a -> SList a
+enumFPRange prefix x limit delta = ite (delta .== 0)
+                                       (ite (x .<= z) repeated [])
+                                 $ ite (delta .> 0) (up 0 x delta z) (down 0 x delta z)
+  where z        = limit + delta / 2
+        repeated = infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFPFromThen prefix x x)
+
+        up, down :: SBV a -> SBV a -> SBV a -> SBV a -> SList a
+        up   = sbvProductiveFunction (prefix P.++ ".enumFromThenTo.up")
+             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
+        down = sbvProductiveFunction (prefix P.++ ".enumFromThenTo.down")
+             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
+
 instance {-# OVERLAPPING #-} EnumSymbolic Float where
-   succ x = x + 1
-   pred x = x - 1
+   succ x               = x + 1
+   pred x               = x - 1
+   toEnum               = sFromIntegral
+   fromEnum             = fromSFloat sRTZ
+   enumFrom n           = enumFromThen n (n+1)
+   enumFromThen         = enumFPFromThen "enum.Float"
+   enumFromTo n m       = enumFPRange "enum.Float" n m 1
+   enumFromThenTo x y z = enumFPRange "enum.Float" x z (y - x)
 
-   toEnum   = sFromIntegral
-   fromEnum = fromSFloat sRTZ
-
-   enumFrom   n   = enumFromThen        n (n+1)
-   enumFromTo n m = enumFromThenToFloat n m 1
-
-   enumFromThen x y = go 0 x (y-x)
-     where go = sbvProductiveFunction "enum.Float.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
-
-   enumFromThenTo x y zIn = enumFromThenToFloat x zIn (y - x)
-
--- When the step is 0 (i.e., y == x), Haskell produces an infinite list of x's
--- if x <= z, and the empty list otherwise. We mirror that here.
-enumFromThenToFloat :: SFloat -> SFloat -> SFloat -> SList Float
-enumFromThenToFloat x zIn delta = ite (delta .== 0)
-                                      (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
-                                $ ite (delta .>  0) (up 0 x delta z) (down 0 x delta z)
-  where z :: SFloat
-        z = zIn + delta / 2
-
-        -- Unlike the Integer/AlgReal instances, these are NOT given a termination measure:
-        -- floating-point enumeration is genuinely partial. The step @k * d@ can saturate (once
-        -- @k * d@ falls below the ULP of @n@, or once the float @k@ itself stops incrementing),
-        -- so for some inputs @n + k * d@ never exceeds @end@ and the recursion does not terminate
-        -- -- exactly as Haskell's own float enumeration diverges in those cases. A termination
-        -- measure would therefore be unsound: no measure can certify termination of a function
-        -- that does not always terminate. Instead we mark these productive -- each recursive call
-        -- is guarded by a cons, so the definition is well-formed corecursion (finite when the
-        -- enumeration terminates, infinite when it saturates). The d==0 case never reaches here:
-        -- it is routed to the infinite-list branch above.
-        up, down :: SFloat -> SFloat -> SFloat -> SFloat -> SList Float
-        up   = sbvProductiveFunction "enum.Float.enumFromThenTo.up"
-             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
-        down = sbvProductiveFunction "enum.Float.enumFromThenTo.down"
-             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
-
--- | 'EnumSymbolic instance for 'Double'
 instance {-# OVERLAPPING #-} EnumSymbolic Double where
-   succ x = x + 1
-   pred x = x - 1
+   succ x               = x + 1
+   pred x               = x - 1
+   toEnum               = sFromIntegral
+   fromEnum             = fromSDouble sRTZ
+   enumFrom n           = enumFromThen n (n+1)
+   enumFromThen         = enumFPFromThen "enum.Double"
+   enumFromTo n m       = enumFPRange "enum.Double" n m 1
+   enumFromThenTo x y z = enumFPRange "enum.Double" x z (y - x)
 
-   toEnum   = sFromIntegral
-   fromEnum = fromSDouble sRTZ
-
-   enumFrom   n   = enumFromThen         n (n+1)
-   enumFromTo n m = enumFromThenToDouble n m 1
-
-   enumFromThen x y = go 0 x (y-x)
-     where go = sbvProductiveFunction "enum.Double.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
-
-   enumFromThenTo x y zIn = enumFromThenToDouble x zIn (y - x)
-
--- When the step is 0 (i.e., y == x), Haskell produces an infinite list of x's
--- if x <= z, and the empty list otherwise. We mirror that here.
-enumFromThenToDouble :: SDouble -> SDouble -> SDouble -> SList Double
-enumFromThenToDouble x zIn delta = ite (delta .== 0)
-                                       (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
-                                 $ ite (delta .>  0) (up 0 x delta z) (down 0 x delta z)
-  where z :: SDouble
-        z = zIn + delta / 2
-
-        -- See the Float instance for why these are productive rather than measured:
-        -- floating-point enumeration is genuinely partial (the @k * d@ step can saturate), so a
-        -- termination measure would be unsound. Each recursive call is guarded by a cons, so the
-        -- definition is well-formed corecursion. The d==0 case is routed to the branch above.
-        up, down :: SDouble -> SDouble -> SDouble -> SDouble -> SList Double
-        up   = sbvProductiveFunction "enum.Double.enumFromThenTo.up"
-             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
-        down = sbvProductiveFunction "enum.Double.enumFromThenTo.down"
-             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
-
--- | 'EnumSymbolic instance for arbitrary floats
 instance {-# OVERLAPPING #-} ValidFloat eb sb => EnumSymbolic (FloatingPoint eb sb) where
-   succ x = x + 1
-   pred x = x - 1
-
-   toEnum   = sFromIntegral
-   fromEnum = fromSFloatingPoint sRTZ
-
-   enumFrom   n   = enumFromThen                 n (n+1)
-   enumFromTo n m = enumFromThenToFloatingPoint  n m 1
-
-   enumFromThen x y = go 0 x (y-x)
-     where go = sbvProductiveFunction "enum.FloatingPoint.enumFromThen" $ \k n d -> (n + k * d) .: go (k+1) n d
-
-   enumFromThenTo x y zIn = enumFromThenToFloatingPoint x zIn (y - x)
-
--- When the step is 0 (i.e., y == x), Haskell produces an infinite list of x's
--- if x <= z, and the empty list otherwise. We mirror that here.
-enumFromThenToFloatingPoint :: forall eb sb. ValidFloat eb sb => SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SList (FloatingPoint eb sb)
-enumFromThenToFloatingPoint x zIn delta = ite (delta .== 0)
-                                              (ite (x .<= z) (infiniteWhen "[x, y .. z]" (delta .== 0 .&& x .<= z) (enumFromThen x x)) [])
-                                        $ ite (delta .>  0) (up 0 x delta z) (down 0 x delta z)
-  where z :: SFloatingPoint eb sb
-        z = zIn + delta / 2
-
-        -- See the Float instance for why these are productive rather than measured:
-        -- floating-point enumeration is genuinely partial (the @k * d@ step can saturate), so a
-        -- termination measure would be unsound. Each recursive call is guarded by a cons, so the
-        -- definition is well-formed corecursion. The d==0 case is routed to the branch above.
-        up, down :: SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SFloatingPoint eb sb -> SList (FloatingPoint eb sb)
-        up   = sbvProductiveFunction "enum.FloatingPoint.enumFromThenTo.up"
-             $ \k n d end -> let c = n + k * d in ite (c .<= end) (c .: up   (k+1) n d end) []
-        down = sbvProductiveFunction "enum.FloatingPoint.enumFromThenTo.down"
-             $ \k n d end -> let c = n + k * d in ite (c .>= end) (c .: down (k+1) n d end) []
+   succ x               = x + 1
+   pred x               = x - 1
+   toEnum               = sFromIntegral
+   fromEnum             = fromSFloatingPoint sRTZ
+   enumFrom n           = enumFromThen n (n+1)
+   enumFromThen         = enumFPFromThen "enum.FloatingPoint"
+   enumFromTo n m       = enumFPRange "enum.FloatingPoint" n m 1
+   enumFromThenTo x y z = enumFPRange "enum.FloatingPoint" x z (y - x)
 
 -- | 'EnumSymbolic instance for arbitrary AlgReal. We don't have to use the multiplicative trick here
 -- since alg-reals are precise. But, following rational in Haskell, we do use the stopping point of @z + delta / 2@.

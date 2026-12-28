@@ -307,15 +307,17 @@ checkNewMeasures cfg st tpSt = do
         msg $ "[MEASURE] checkNewMeasures: " ++ show (length new) ++ " to verify"
 
      modifyIORef' (measuresEncountered tpSt) (Set.union allNames)
-     let verify (n, isProductive, c) = do
+     let verify (n, _, c) = do
            msg $ "[MEASURE] checkNewMeasures: verifying " ++ n
            -- Counterexamples to rejected measure candidates are internal; no need to validate them
            () <- c cfg{validateModel = False}
            msg $ "[MEASURE] checkNewMeasures: " ++ n ++ " verified"
-           if isProductive
-              then modifyIORef' (productiveVerified tpSt) (Set.insert n)
-              else modifyIORef' (measuresVerified   tpSt) (Set.insert n)
+     -- One name can have both a self and a mutual check. Publish names
+     -- only after all obligations succeed, even if the caller catches a failure.
      mapM_ verify new
+     let checked p = Set.fromList [n | (n, productiveCheck, _) <- new, productiveCheck == p]
+     modifyIORef' (productiveVerified tpSt) (Set.union (checked True))
+     modifyIORef' (measuresVerified   tpSt) (Set.union (checked False))
 
 -- | Capture the general flow of a proof-step. Note that this is the only point where we call the backend solver
 -- in a TP proof.

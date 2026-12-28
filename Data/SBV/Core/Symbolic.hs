@@ -1134,14 +1134,27 @@ newIncState = do
                       , rNewConstraints   = cstrs
                       }
 
--- | Get a new IncState
+-- | Collect one batch of declarations. Restore the enclosing buffer even
+-- on failure. If constructing the batch throws, roll back the symbolic
+-- changes too: reusing a cached node that never reached the solver is unsafe.
 withNewIncState :: State -> (State -> IO a) -> IO (IncState, a)
-withNewIncState st cont = do
-        is <- newIncState
-        R.modifyIORef' (rIncState st) (const is)
-        r  <- cont st
-        finalIncState <- readIORef (rIncState st)
-        pure (finalIncState, r)
+withNewIncState st cont = C.mask $ \restore -> do
+        old <- readIORef (rIncState st)
+        new <- newIncState
+        -- These are snapshots of persistent data structures, not deep copies.
+        let save :: (State -> IORef b) -> IO (IO ())
+            save field = writeIORef (field st) <$> readIORef (field st)
+        rollback <- sequence [ save rProgInfo, save rObservables, save rctr, save freshNameCtr
+                             , save rUsedKinds, save rUsedLbls, save rinps, save rConstraints
+                             , save rtblMap, save spgm, save rconstMap, save rexprMap, save rSVCache
+                             , save rUIMap, save rUserFuncs, save rNameRoles, save rRelations
+                             , save rInfiniteCases, save rCompilingFuncs, save rDefns, save rMeasureChecks
+                             , save rFuncLambdaInfos, save rNoTermCheckFunctions, save rAsserts
+                             ]
+        writeIORef (rIncState st) new
+        r <- restore (cont st) `C.onException` sequence_ rollback
+                               `C.finally` writeIORef (rIncState st) old
+        pure (new, r)
 
 -- | User defined inputs
 type UserInputs = S.Seq NamedSymVar
@@ -1647,6 +1660,11 @@ newSV :: State -> Kind -> IO NamedSymVar
 newSV st k = do ctr <- incrementInternalCounter st
                 ll  <- readIORef (rLambdaLevel st)
                 let sv = SV k (NodeId (sbvContext st, ll, ctr))
+                when (ll == Just 0 && ctr >= 0) $ do
+                   labels <- readIORef (rUsedLbls st)
+                   unless (Set.null labels) $ do
+                      let nm = show sv
+                      when (Set.member nm labels) $ labelCollision nm
                 registerKind st k
                 pure $ NamedSymVar sv $ showText sv
 {-# INLINE newSV #-}
@@ -1798,9 +1816,26 @@ registerLabel whence st nm
   = do old <- readIORef $ rUsedLbls st
        if nm `Set.member` old
           then err "is used multiple times. Please do not use duplicate names!"
-          else modifyState st rUsedLbls (Set.insert nm) (pure ())
+          else do checkNode nm
+                  modifyState st rUsedLbls (Set.insert nm) (pure ())
 
   where err w = error $ "SBV (" ++ whence ++ "): " ++ show nm ++ " " ++ w
+
+        -- Only inspect existing nodes for labels of the form sN. The counter
+        -- alone is insufficient, since assumption proxies also consume IDs.
+        -- 'newSV' handles the opposite order, including later query inputs.
+        checkNode ('s':ds) | not (null ds), all (`elem` ("0123456789" :: String)) ds = do
+          let root = getRootState st
+              same = (== nm) . show
+          inputs <- readIORef (rinps root)
+          consts <- readIORef (rconstMap root)
+          pgm    <- readIORef (spgm root)
+          when (any (same . getSV) (userInputs inputs) || any (same . getSV) (internInputs inputs)
+                || any same consts || any (same . fst) (pgmAssignments pgm)) $ labelCollision nm
+        checkNode _ = pure ()
+
+labelCollision :: String -> IO ()
+labelCollision nm = error $ "SBV (Constraint): " ++ show nm ++ " conflicts with an internal node. Please use a different name."
 
 -- | Create a new constant; hash-cons as necessary
 newConst :: State -> CV -> IO SV

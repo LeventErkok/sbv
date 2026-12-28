@@ -34,7 +34,7 @@ import qualified System.Timeout as Timeout
 
 import Data.SBV.Control
 import qualified Data.SBV.Trans as Trans
-import Data.SBV.Internals ( unSBV, QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
+import Data.SBV.Internals ( SolverCapabilities(..), unSBV, QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
                           , sendRequestToSolver, sendStringToSolver, retrieveResponseFromSolver)
 import Utils.SBVTestFramework hiding (sRNE, sRNA, sRTP, sRTN, sRTZ)
 
@@ -266,6 +266,7 @@ tests = testGroup "Queries.Registration"
       unlines . filter (isPrefixOf "[SEND, TimeOut: ") . lines <$> readFile logFile
   , queryAbducts
   , queryNames
+  , queryContexts
   , tableTests
   , fallbackTests
   ]
@@ -936,9 +937,75 @@ queryRawChecks = testGroup "queryRawChecks" $ map testsFor [("z3", z3), ("cvc5",
                 expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
           ]
 
+queryContexts :: TestTree
+queryContexts = testGroup "query contexts"
+  [ testCase "failed context leaves no partial declarations" $ runSMT $ do
+      x <- sInteger "x"
+      let positive = x .> 0
+      query $ do
+        expectQueryError "failed term" $ namedConstraint "retry" (ite positive (x .< 3) (error "failed term"))
+        namedConstraint "retry" positive
+        ensureSat
+  , testCase "retry a failed query measure check" $ runSMT $ do
+      x <- sInteger "x"
+      let f :: SInteger -> SInteger
+          f = smtFunction "loop" $ \n -> 1 + f n
+          attempt = expectQueryError "Cannot determine a termination measure" $ constrain (f x .== 0)
+      query $ do
+        attempt
+        attempt
+        ensureSat
+  , testCase "definition equalities survive pop and reset" $ do
+      let backend = solver z3
+          caps    = (capabilities backend){supportsDefineFun = False}
+          cfg     = z3{solver = backend{capabilities = caps}}
+      runSMTWith cfg $ do
+        x <- sInteger "x"
+        let y = x + 1
+        query $ do
+          inNewAssertionStack $ constrain (y .== 2)
+          let check = do constrain (x .== 0 .&& y ./= 1)
+                         cs <- checkSat
+                         io $ cs == Unsat @? show cs
+          check
+          resetAssertions
+          check
+  , goldenString "queryNestedDeclarations" $ runSMT $ do
+      setOption $ ProduceAssertions True
+      query $ do
+        (depth, t) <- inNewAssertionStack $ inNewAssertionStack $ do
+          d <- getAssertionStackDepth
+          _ <- freshVar "r" :: Query SRational
+          i <- freshVar "i" :: Query SWord8
+          let v = select [3, 7] 0 i :: SInteger
+          constrain (v .== 3)
+          pure (d, v)
+        d <- getAssertionStackDepth
+        restored <- getAssertions
+        constrain (t .== 9)
+        cs <- checkSat
+        pure $ unlines $ ["Depths " ++ show (depth, d)] ++ sort restored ++ [show cs]
+  ]
+
 queryNames :: TestTree
 queryNames = testGroup "query result names"
-  [ goldenString "queryNames_assignment" $ do
+  [ testCase "constraint collides with a constant" $ expectSBVError ["s3", "internal node"] $ runSMT $ do
+      x <- sInteger "x"
+      constrain (x .> 0)
+      namedConstraint "s3" (x .< 4)
+      query checkSat
+  , testCase "constraint collides with an existing input" $ expectSBVError ["s0", "internal node"] $ runSMT $ do
+      x <- sInteger "x"
+      query $ namedConstraint "s0" (x .> 0)
+  , testCase "input created after constraint" $ expectSBVError ["s1", "internal node"] $ runSMT $ do
+      b <- sBool "b"
+      namedConstraint "s1" b
+      query (freshVar "later" :: Query SInteger)
+  , testCase "node number with leading zero is a distinct name" $ runSMT $ do
+      b <- sBool "b"
+      namedConstraint "s00" b
+      query ensureSat
+  , goldenString "queryNames_assignment" $ do
       result <- runSMT $ do
         setOption $ ProduceAssignments True
         x <- sInteger "x"

@@ -66,7 +66,7 @@ import Data.IORef (readIORef, writeIORef, modifyIORef')
 
 import Data.Char  (isSpace)
 import Data.List  (intercalate, isPrefixOf, isSuffixOf)
-import Data.Maybe (catMaybes, maybeToList)
+import Data.Maybe (catMaybes)
 
 import Data.Proxy
 import Data.Kind    (Type)
@@ -199,7 +199,7 @@ class Calc a where
              liftIO $ do writeIORef (rSkipMeasureChecks st) True
                          checkNewMeasures cfg st tpSt
 
-             query $ proveProofTree cfg tpSt nm (result, calcGoal) calcIntros [] calcProofTree u calcQCInstance
+             query $ proveProofTree cfg tpSt nm (result, calcGoal) calcIntros (getDependencies calcProofTree) calcProofTree u calcQCInstance
 
           addToProofCache result (proofOf proof)
           pure proof
@@ -215,7 +215,7 @@ nextProofStep bs = case reverse bs of
 --      result           : The ultimate goal we want to prove. Note that this is a general proposition, and we don't actually prove it. See the next param.
 --      resultBool       : The instance of result that, if we prove it, establishes the result itself
 --      initialHypotheses: Hypotheses (conjuncted)
---      measureDeps      : Proofs used to justify the induction measure, if any
+--      proofDeps        : Dependencies of this calculation or induction
 --      calcProofTree    : A tree of steps, which give rise to a bunch of equalities
 --
 -- Note that we do not check the resultBool is the result itself just "instantiated" appropriately. This is the contract with the caller who
@@ -236,12 +236,12 @@ proveProofTree :: Proposition a
                -> String                    -- ^ the name of the top result
                -> (a, SBool)                -- ^ goal: as a proposition and as a boolean
                -> SBool                     -- ^ hypotheses
-               -> [ProofObj]                -- ^ induction measure dependencies
+               -> [ProofObj]                -- ^ proof dependencies
                -> TPProof                   -- ^ proof tree
                -> TPUnique                  -- ^ unique id
                -> ([Int] -> Symbolic SBool) -- ^ quick-checker
                -> Query (Proof a)
-proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses measureDeps calcProofTree uniq quickCheckInstance = do
+proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses proofDeps calcProofTree uniq quickCheckInstance = do
     results <- walk initialHypotheses 1 ([1], calcProofTree)
 
     queryDebug [T.pack nm <> ": Proof end: proving the result:"]
@@ -254,7 +254,7 @@ proveProofTree cfg tpSt nm (result, resultBool) initialHypotheses measureDeps ca
                  (Just (initialHypotheses .=> sAnd results))
                  resultBool [] $ \d ->
                    do mbElapsed <- getElapsedTime mbStartTime
-                      let allDeps = measureDeps ++ getDependencies calcProofTree ++ ntcDeps
+                      let allDeps = proofDeps ++ ntcDeps
 
                       rejectDryRunProofs tpSt allDeps
 
@@ -529,34 +529,17 @@ instance (KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, KnownSymbol nc, Sy
                                                        qcRun checkedLabel sb
                                (result (Forall a) (Forall b) (Forall c) (Forall d) (Forall e),) <$> mkCalcSteps (steps a b c d e) q
 
--- | Captures the schema for an inductive proof. Base case might be nothing, to cover strong induction.
+-- | Regular induction proves a base case. Strong induction instead proves
+-- that its measure is bounded below, possibly using additional lemmas.
+data InductionRule = RegularInduction SBool
+                   | StrongInduction SBool [ProofObj]
+
 data InductionStrategy = InductionStrategy { inductionIntros     :: SBool
-                                           , inductionMeasure    :: Maybe (SBool, [ProofObj])
-                                           , inductionBaseCase   :: Maybe SBool
+                                           , inductionRule       :: InductionRule
                                            , inductionProofTree  :: TPProof
                                            , inductiveStep       :: SBool
                                            , inductiveQCInstance :: [Int] -> Symbolic SBool
                                            }
-
--- | Are we doing regular induction or measure based general induction?
-data InductionStyle = RegularInduction | GeneralInduction
-
-getInductionStrategySaturatables :: InductionStrategy -> [SBool]
-getInductionStrategySaturatables (InductionStrategy inductionIntros
-                                                    inductionMeasure
-                                                    inductionBaseCase
-                                                    inductionProofSteps
-                                                    inductiveStep
-                                                    _inductiveQCInstance)
-  = inductionIntros
-  : inductiveStep
-  : proofTreeSaturatables inductionProofSteps
-  ++ measureDs
-  ++ maybeToList inductionBaseCase
-  where objDeps p = getObjProof p : concatMap objDeps (dependencies p)
-        measureDs = case inductionMeasure of
-                      Nothing      -> []
-                      Just (a, ps) -> a : concatMap objDeps ps
 
 -- | A class for doing regular inductive proofs.
 class Inductive a where
@@ -574,7 +557,7 @@ class Inductive a where
    inductWith :: (Proposition a, SymVal t, EqSymbolic (SBV t)) => SMTConfig -> String -> a -> (Proof (IHType a) -> IHArg a -> IStepArgs a t) -> TP (Proof a)
 
    induct         nm p steps = getTPConfig >>= \cfg  -> inductWith                       cfg                   nm p steps
-   inductWith cfg nm p steps = getTPConfig >>= \cfg' -> inductionEngine RegularInduction (tpMergeCfg cfg cfg') nm p (inductionStrategy p steps)
+   inductWith cfg nm p steps = getTPConfig >>= \cfg' -> inductionEngine (tpMergeCfg cfg cfg') nm p (inductionStrategy p steps)
 
    -- | Internal, shouldn't be needed outside the library
    {-# MINIMAL inductionStrategy #-}
@@ -594,15 +577,15 @@ class SInductive a where
    sInductWith :: (Proposition a, Zero m, SymVal t, EqSymbolic (SBV t)) => SMTConfig -> String -> a -> (MeasureArgs a m, [ProofObj]) -> (Proof a -> StepArgs a t) -> TP (Proof a)
 
    sInduct         nm p mhs steps = getTPConfig >>= \cfg  -> sInductWith                      cfg                   nm p mhs steps
-   sInductWith cfg nm p mhs steps = getTPConfig >>= \cfg' -> inductionEngine GeneralInduction (tpMergeCfg cfg cfg') nm p (sInductionStrategy p mhs steps)
+   sInductWith cfg nm p mhs steps = getTPConfig >>= \cfg' -> inductionEngine (tpMergeCfg cfg cfg') nm p (sInductionStrategy p mhs steps)
 
    -- | Internal, shouldn't be needed outside the library
    {-# MINIMAL sInductionStrategy #-}
    sInductionStrategy :: (Proposition a, Zero m, SymVal t, EqSymbolic (SBV t)) => a -> (MeasureArgs a m, [ProofObj]) -> (Proof a -> StepArgs a t) -> Symbolic InductionStrategy
 
 -- | Do an inductive proof, based on the given strategy
-inductionEngine :: Proposition a => InductionStyle -> SMTConfig -> String -> a -> Symbolic InductionStrategy -> TP (Proof a)
-inductionEngine style cfg nm result getStrategy = do
+inductionEngine :: Proposition a => SMTConfig -> String -> a -> Symbolic InductionStrategy -> TP (Proof a)
+inductionEngine cfg nm result getStrategy = do
    cached <- lookupProofCache result
    case cached of
      Just prf -> returnCachedProof cfg nm prf
@@ -614,26 +597,29 @@ inductionEngine style cfg nm result getStrategy = do
 
           qSaturateSavingObservables result -- make sure we saturate the result, i.e., get all it's UI's, types etc. pop out
 
-          let qual = case style of
-                       RegularInduction -> ""
-                       GeneralInduction  -> " (strong)"
+          InductionStrategy { inductionIntros, inductionRule, inductionProofTree
+                            , inductiveStep, inductiveQCInstance } <- getStrategy
 
-          let header = "Inductive lemma" ++ qual ++ ": " ++ nm
+          -- Step intros cannot be assumed in the base case. Both rules use
+          -- a separate assertion frame so this obligation cannot affect the step.
+          let (qual, title, assumptions, goal, helpers) = case inductionRule of
+                RegularInduction base   -> ("", "Base", sTrue, base, [])
+                StrongInduction bound hs -> (" (strong)", "Measure is non-negative", sAnd (inductionIntros : map getObjProof hs), bound, hs)
+              header    = "Inductive lemma" ++ qual ++ ": " ++ nm
+              objDeps p = getObjProof p : concatMap objDeps (dependencies p)
+              terms     = inductionIntros : inductiveStep : proofTreeSaturatables inductionProofTree
+                          ++ (goal : concatMap objDeps helpers)
+
+              -- Only the step's scoped IH is discharged. Measure helpers and
+              -- all other hints remain dependencies of the resulting theorem.
+              stepDeps = filter ((/= TPHypothesis) . uniqId) (getDependencies inductionProofTree)
+              deps     = helpers ++ stepDeps
+
           message cfg $ header ++ "\n"
           liftIO $ do isDry <- readIORef (dryRun tpSt)
                       when isDry $ modifyIORef' (maxRibbon tpSt) (max (length header))
-
-          strategy@InductionStrategy { inductionIntros
-                                     , inductionMeasure
-                                     , inductionBaseCase
-                                     , inductionProofTree
-                                     , inductiveStep
-                                     , inductiveQCInstance
-                                     } <- getStrategy
-
-          let measureDeps = maybe [] snd inductionMeasure
-          liftIO $ rejectDryRunProofs tpSt measureDeps
-          mapM_ qSaturateSavingObservables $ getInductionStrategySaturatables strategy
+                      rejectDryRunProofs tpSt helpers
+          mapM_ qSaturateSavingObservables terms
 
           -- Run measure checks for any newly encountered recursive functions
           st <- symbolicEnv
@@ -642,39 +628,20 @@ inductionEngine style cfg nm result getStrategy = do
 
           query $ do
 
-           case inductionMeasure of
-              Nothing      -> queryDebug [T.pack nm <> ": Induction" <> T.pack qual <> ", there is no custom measure to show non-negativeness."]
-              Just (m, hs) -> do queryDebug [T.pack nm <> ": Induction, proving measure is always non-negative:"]
-                                 smtProofStep cfg tpSt "Step" 1
-                                                       (TPProofStep False nm [] ["Measure is non-negative"])
-                                                       (Just (sAnd (inductionIntros : map getObjProof hs)))
-                                                       m
-                                                       []
-                                                       (\d -> finishTP cfg ("Q.E.D." ++ concludeModulo hs) d [])
-           case inductionBaseCase of
-              Nothing -> queryDebug [T.pack nm <> ": Induction" <> T.pack qual <> ", there is no base case to prove."]
-              Just bc -> do queryDebug [T.pack nm <> ": Induction, proving base case:"]
-                            -- Intros belong to the inductive step. Use Just sTrue so smtProofStep
-                            -- still pops the negated base case before checking the step.
-                            smtProofStep cfg tpSt "Step" 1
-                                                  (TPProofStep False nm [] ["Base"])
-                                                  (Just sTrue)
-                                                  bc
-                                                  []
-                                                  (\d -> finishTP cfg "Q.E.D." d [])
-
-           proveProofTree cfg tpSt nm (result, inductiveStep) inductionIntros measureDeps inductionProofTree u inductiveQCInstance
+           queryDebug [T.pack nm <> ": Induction, proving " <> T.pack title <> ":"]
+           smtProofStep cfg tpSt "Step" 1 (TPProofStep False nm [] [title])
+                        (Just assumptions) goal [] $ \d -> finishTP cfg ("Q.E.D." ++ concludeModulo helpers) d []
+           proveProofTree cfg tpSt nm (result, inductiveStep) inductionIntros deps inductionProofTree u inductiveQCInstance
 
        addToProofCache result (proofOf proof)
        pure proof
 
 -- Induction strategy helper
-mkIndStrategy :: (SymVal a, EqSymbolic (SBV a)) => Maybe (SBool, [ProofObj]) -> Maybe SBool -> (SBool, TPProofRaw (SBV a)) -> SBool -> ([Int] -> Symbolic SBool) -> Symbolic InductionStrategy
-mkIndStrategy mbMeasure mbBaseCase indSteps step indQCInstance = do
+mkIndStrategy :: (SymVal a, EqSymbolic (SBV a)) => InductionRule -> (SBool, TPProofRaw (SBV a)) -> SBool -> ([Int] -> Symbolic SBool) -> Symbolic InductionStrategy
+mkIndStrategy rule indSteps step indQCInstance = do
         CalcStrategy { calcIntros, calcProofTree, calcQCInstance } <- mkCalcSteps indSteps indQCInstance
         pure $ InductionStrategy { inductionIntros     = calcIntros
-                                 , inductionMeasure    = mbMeasure
-                                 , inductionBaseCase   = mbBaseCase
+                                 , inductionRule       = rule
                                  , inductionProofTree  = calcProofTree
                                  , inductiveStep       = step
                                  , inductiveQCInstance = calcQCInstance
@@ -709,8 +676,7 @@ instance KnownSymbol nn => Inductive (Forall nn Integer -> SBool) where
        let bc = result (Forall 0)
            ih = inductionHypothesis n (n .>= zero .=> result (Forall n))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih n)
                      (indResult [nn ++ "+1"] (result (Forall (n+1))))
                      (\checkedLabel -> free nn >>= qcRun checkedLabel . steps ih)
@@ -727,8 +693,7 @@ instance (KnownSymbol nn, KnownSymbol na, SymVal a) => Inductive (Forall nn Inte
        let bc = result (Forall 0) (Forall a)
            ih = inductionHypothesis n (\(Forall a' :: Forall na a) -> n .>= zero .=> result (Forall n) (Forall a'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih n a)
                      (indResult [nn ++ "+1", na] (result (Forall (n+1)) (Forall a)))
                      (\checkedLabel -> steps ih <$> free nn <*> free na >>= qcRun checkedLabel)
@@ -746,8 +711,7 @@ instance (KnownSymbol nn, KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b) =>
        let bc = result (Forall 0) (Forall a) (Forall b)
            ih = inductionHypothesis n (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) -> n .>= zero .=> result (Forall n) (Forall a') (Forall b'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih n a b)
                      (indResult [nn ++ "+1", na, nb] (result (Forall (n+1)) (Forall a) (Forall b)))
                      (\checkedLabel -> steps ih <$> free nn <*> free na <*> free nb >>= qcRun checkedLabel)
@@ -766,8 +730,7 @@ instance (KnownSymbol nn, KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, Kn
        let bc = result (Forall 0) (Forall a) (Forall b) (Forall c)
            ih = inductionHypothesis n (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) -> n .>= zero .=> result (Forall n) (Forall a') (Forall b') (Forall c'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih n a b c)
                      (indResult [nn ++ "+1", na, nb, nc] (result (Forall (n+1)) (Forall a) (Forall b) (Forall c)))
                      (\checkedLabel -> steps ih <$> free nn <*> free na <*> free nb <*> free nc >>= qcRun checkedLabel)
@@ -787,8 +750,7 @@ instance (KnownSymbol nn, KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, Kn
        let bc = result (Forall 0) (Forall a) (Forall b) (Forall c) (Forall d)
            ih = inductionHypothesis n (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) -> n .>= zero .=> result (Forall n) (Forall a') (Forall b') (Forall c') (Forall d'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih n a b c d)
                      (indResult [nn ++ "+1", na, nb, nc, nd] (result (Forall (n+1)) (Forall a) (Forall b) (Forall c) (Forall d)))
                      (\checkedLabel -> steps ih <$> free nn <*> free na <*> free nb <*> free nc <*> free nd >>= qcRun checkedLabel)
@@ -809,8 +771,7 @@ instance (KnownSymbol nn, KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, Kn
        let bc = result (Forall 0) (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)
            ih = inductionHypothesis n (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) (Forall e' :: Forall ne e) -> n .>= zero .=> result (Forall n) (Forall a') (Forall b') (Forall c') (Forall d') (Forall e'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih n a b c d e)
                      (indResult [nn ++ "+1", na, nb, nc, nd, ne] (result (Forall (n+1)) (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)))
                      (\checkedLabel -> steps ih <$> free nn <*> free na <*> free nb <*> free nc <*> free nd <*> free ne >>= qcRun checkedLabel)
@@ -835,8 +796,7 @@ instance (KnownSymbol nxs, SymVal x) => Inductive (Forall nxs [x] -> SBool) wher
        let bc = result (Forall [])
            ih = inductionHypothesis xs (result (Forall xs))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs))
                      (indResult [nxxs] (result (Forall (x SL..: xs))))
                      (\checkedLabel ->  ((,) <$> free nx <*> free nxs) >>= qcRun checkedLabel . steps ih)
@@ -853,8 +813,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol na, SymVal a) => Inductive (For
        let bc = result (Forall []) (Forall a)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) -> result (Forall xs) (Forall a'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs) a)
                      (indResult [nxxs, na] (result (Forall (x SL..: xs)) (Forall a)))
                      (\checkedLabel -> steps ih <$> ((,) <$> free nx <*> free nxs) <*> free na >>= qcRun checkedLabel)
@@ -872,8 +831,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol na, SymVal a, KnownSymbol nb, S
        let bc = result (Forall []) (Forall a) (Forall b)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) -> result (Forall xs) (Forall a') (Forall b'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs) a b)
                      (indResult [nxxs, na, nb] (result (Forall (x SL..: xs)) (Forall a) (Forall b)))
                      (\checkedLabel -> steps ih <$> ((,) <$> free nx <*> free nxs) <*> free na <*> free nb >>= qcRun checkedLabel)
@@ -892,8 +850,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol na, SymVal a, KnownSymbol nb, S
        let bc = result (Forall []) (Forall a) (Forall b) (Forall c)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) -> result (Forall xs) (Forall a') (Forall b') (Forall c'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs) a b c)
                      (indResult [nxxs, na, nb, nc] (result (Forall (x SL..: xs)) (Forall a) (Forall b) (Forall c)))
                      (\checkedLabel -> steps ih <$> ((,) <$> free nx <*> free nxs) <*> free na <*> free nb <*> free nc >>= qcRun checkedLabel)
@@ -913,8 +870,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol na, SymVal a, KnownSymbol nb, S
        let bc = result (Forall []) (Forall a) (Forall b) (Forall c) (Forall d)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) -> result (Forall xs) (Forall a') (Forall b') (Forall c') (Forall d'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs) a b c d)
                      (indResult [nxxs, na, nb, nc, nd] (result (Forall (x SL..: xs)) (Forall a) (Forall b) (Forall c) (Forall d)))
                      (\checkedLabel -> steps ih <$> ((,) <$> free nx <*> free nxs) <*> free na <*> free nb <*> free nc <*> free nd >>= qcRun checkedLabel)
@@ -935,8 +891,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol na, SymVal a, KnownSymbol nb, S
        let bc = result (Forall []) (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) (Forall e' :: Forall ne e) -> result (Forall xs) (Forall a') (Forall b') (Forall c') (Forall d') (Forall e'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs) a b c d e)
                      (indResult [nxxs, na, nb, nc, nd, ne] (result (Forall (x SL..: xs)) (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)))
                      (\checkedLabel -> steps ih <$> ((,) <$> free nx <*> free nxs) <*> free na <*> free nb <*> free nc <*> free nd <*> free ne >>= qcRun checkedLabel)
@@ -955,8 +910,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol nys, SymVal y) => Inductive ((F
        let bc = (SL.null xs .|| SL.null ys) .=> result (Forall xs, Forall ys)
            ih = inductionHypothesis xs (result (Forall xs, Forall ys))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs, y, ys))
                      (indResult [nxxs, nyys] (result (Forall (x SL..: xs), Forall (y SL..: ys))))
                      (\checkedLabel -> ((,,,) <$> free nx <*> free nxs <*> free ny <*> free nys) >>= qcRun checkedLabel . steps ih)
@@ -974,8 +928,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol nys, SymVal y, KnownSymbol na, 
        let bc = (SL.null xs .|| SL.null ys) .=> result (Forall xs, Forall ys) (Forall a)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) -> result (Forall xs, Forall ys) (Forall a'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs, y, ys) a)
                      (indResult [nxxs, nyys, na] (result (Forall (x SL..: xs), Forall (y SL..: ys)) (Forall a)))
                      (\checkedLabel -> steps ih <$> ((,,,) <$> free nx <*> free nxs <*> free ny <*> free nys) <*> free na >>= qcRun checkedLabel)
@@ -994,8 +947,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol nys, SymVal y, KnownSymbol na, 
        let bc = (SL.null xs .|| SL.null ys) .=> result (Forall xs, Forall ys) (Forall a) (Forall b)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) -> result (Forall xs, Forall ys) (Forall a') (Forall b'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs, y, ys) a b)
                      (indResult [nxxs, nyys, na, nb] (result (Forall (x SL..: xs), Forall (y SL..: ys)) (Forall a) (Forall b)))
                      (\checkedLabel -> steps ih <$> ((,,,) <$> free nx <*> free nxs <*> free ny <*> free nys) <*> free na <*> free nb >>= qcRun checkedLabel)
@@ -1015,8 +967,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol nys, SymVal y, KnownSymbol na, 
        let bc = (SL.null xs .|| SL.null ys) .=> result (Forall xs, Forall ys) (Forall a) (Forall b) (Forall c)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) -> result (Forall xs, Forall ys) (Forall a') (Forall b') (Forall c'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs, y, ys) a b c)
                      (indResult [nxxs, nyys, na, nb, nc] (result (Forall (x SL..: xs), Forall (y SL..: ys)) (Forall a) (Forall b) (Forall c)))
                      (\checkedLabel -> steps ih <$> ((,,,) <$> free nx <*> free nxs <*> free ny <*> free nys) <*> free na <*> free nb <*> free nc >>= qcRun checkedLabel)
@@ -1037,8 +988,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol nys, SymVal y, KnownSymbol na, 
        let bc = (SL.null xs .|| SL.null ys) .=> result (Forall xs, Forall ys) (Forall a) (Forall b) (Forall c) (Forall d)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) -> result (Forall xs, Forall ys) (Forall a') (Forall b') (Forall c') (Forall d'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs, y, ys) a b c d)
                      (indResult [nxxs, nyys, na, nb, nc, nd] (result (Forall (x SL..: xs), Forall (y SL..: ys)) (Forall a) (Forall b) (Forall c) (Forall d)))
                      (\checkedLabel -> steps ih <$> ((,,,) <$> free nx <*> free nxs <*> free ny <*> free nys) <*> free na <*> free nb <*> free nc <*> free nd >>= qcRun checkedLabel)
@@ -1060,8 +1010,7 @@ instance (KnownSymbol nxs, SymVal x, KnownSymbol nys, SymVal y, KnownSymbol na, 
        let bc = (SL.null xs .|| SL.null ys) .=> result (Forall xs, Forall ys) (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)
            ih = inductionHypothesis xs (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) (Forall e' :: Forall ne e) -> result (Forall xs, Forall ys) (Forall a') (Forall b') (Forall c') (Forall d') (Forall e'))
 
-       mkIndStrategy Nothing
-                     (Just bc)
+       mkIndStrategy (RegularInduction bc)
                      (steps ih (x, xs, y, ys) a b c d e)
                      (indResult [nxxs, nyys, na, nb, nc, nd, ne] (result (Forall (x SL..: xs), Forall (y SL..: ys)) (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)))
                      (\checkedLabel -> steps ih <$> ((,,,) <$> free nx <*> free nxs <*> free ny <*> free nys) <*> free na <*> free nb <*> free nc <*> free nd <*> free ne >>= qcRun checkedLabel)
@@ -1074,8 +1023,7 @@ instance (KnownSymbol na, SymVal a) => SInductive (Forall na a -> SBool) where
       let ih   = inductionHypothesis a (\(Forall a' :: Forall na a) -> measure a' .< measure a .=> result (Forall a'))
           conc = result (Forall a)
 
-      mkIndStrategy (Just (nonNeg (measure a), helpers))
-                    Nothing
+      mkIndStrategy (StrongInduction (nonNeg (measure a)) helpers)
                     (steps ih a)
                     (indResult [na] conc)
                     (\checkedLabel -> free na >>= qcRun checkedLabel . steps ih)
@@ -1089,8 +1037,7 @@ instance (KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b) => SInductive (For
       let ih   = inductionHypothesis a (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) -> measure a' b' .< measure a b .=> result (Forall a') (Forall b'))
           conc = result (Forall a) (Forall b)
 
-      mkIndStrategy (Just (nonNeg (measure a b), helpers))
-                    Nothing
+      mkIndStrategy (StrongInduction (nonNeg (measure a b)) helpers)
                     (steps ih a b)
                     (indResult [na, nb] conc)
                     (\checkedLabel -> steps ih <$> free na <*> free nb >>= qcRun checkedLabel)
@@ -1105,8 +1052,7 @@ instance (KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, KnownSymbol nc, Sy
       let ih   = inductionHypothesis a (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) -> measure a' b' c' .< measure a b c .=> result (Forall a') (Forall b') (Forall c'))
           conc = result (Forall a) (Forall b) (Forall c)
 
-      mkIndStrategy (Just (nonNeg (measure a b c), helpers))
-                    Nothing
+      mkIndStrategy (StrongInduction (nonNeg (measure a b c)) helpers)
                     (steps ih a b c)
                     (indResult [na, nb, nc] conc)
                     (\checkedLabel -> steps ih <$> free na <*> free nb <*> free nc >>= qcRun checkedLabel)
@@ -1122,8 +1068,7 @@ instance (KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, KnownSymbol nc, Sy
       let ih   = inductionHypothesis a (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) -> measure a' b' c' d' .< measure a b c d .=> result (Forall a') (Forall b') (Forall c') (Forall d'))
           conc = result (Forall a) (Forall b) (Forall c) (Forall d)
 
-      mkIndStrategy (Just (nonNeg (measure a b c d), helpers))
-                    Nothing
+      mkIndStrategy (StrongInduction (nonNeg (measure a b c d)) helpers)
                     (steps ih a b c d)
                     (indResult [na, nb, nc, nd] conc)
                     (\checkedLabel -> steps ih <$> free na <*> free nb <*> free nc <*> free nd >>= qcRun checkedLabel)
@@ -1140,8 +1085,7 @@ instance (KnownSymbol na, SymVal a, KnownSymbol nb, SymVal b, KnownSymbol nc, Sy
       let ih   = inductionHypothesis a (\(Forall a' :: Forall na a) (Forall b' :: Forall nb b) (Forall c' :: Forall nc c) (Forall d' :: Forall nd d) (Forall e' :: Forall ne e) -> measure a' b' c' d' e' .< measure a b c d e .=> result (Forall a') (Forall b') (Forall c') (Forall d') (Forall e'))
           conc = result (Forall a) (Forall b) (Forall c) (Forall d) (Forall e)
 
-      mkIndStrategy (Just (nonNeg (measure a b c d e), helpers))
-                    Nothing
+      mkIndStrategy (StrongInduction (nonNeg (measure a b c d e)) helpers)
                     (steps ih a b c d e)
                     (indResult [na, nb, nc, nd, ne] conc)
                     (\checkedLabel -> steps ih <$> free na <*> free nb <*> free nc <*> free nd <*> free ne >>= qcRun checkedLabel)

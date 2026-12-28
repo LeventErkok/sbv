@@ -772,9 +772,7 @@ rootOfTrust = rot True . proofOf
           where res = case curUniq of
                         TPUser {} | isUserAxiom -> RootOfTrust $ Just [p]
                         TPInternal    -> RootOfTrust Nothing
-                        TPHypothesis
-                          | atTop     -> RootOfTrust $ Just [p]   -- On its own, a hypothesis is not a proof
-                          | True      -> RootOfTrust Nothing      -- As a dependency, it was discharged by the induction
+                        TPHypothesis  -> RootOfTrust $ Just [p]   -- Only the induction rule can discharge an IH.
                         TPQC          -> RootOfTrust $ Just [quickCheckProof]
                         TPSorry       -> RootOfTrust $ Just [sorry]
                         TPNoTermCheck{} -> RootOfTrust $ Just [p]

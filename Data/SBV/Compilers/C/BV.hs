@@ -152,7 +152,7 @@ wideBVConst k i
        word n     = u64 $ (normalized `shiftR` (64 * n)) .&. ((1 `shiftL` 64) - 1)
 
 -- | Lower an operation involving a non-native bit-vector. A 'Nothing' result
--- means that the legacy scalar lowering should handle the operation.
+-- means that the native scalar lowering should handle the operation.
 wideBVExpr :: Op -> [SV] -> Kind -> [Doc] -> Maybe CLowering
 wideBVExpr op svs resultKind args
   | not (isWideBV resultKind || any (isWideBV . kindOf) svs)

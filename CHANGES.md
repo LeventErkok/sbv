@@ -5,6 +5,9 @@
 
   * [BACKWARDS COMPATIBILITY]
 
+      - Removed `Data.SBV.Tools.CodeGen.Legacy`. Use `Data.SBV.Tools.CodeGen` for C
+        generation and `Data.SBV.Internals` for `compileToC'` and `compileToCLib'`.
+
       - Removed CVC4 support. Use `cvc5` instead of `cvc4`.
 
       - `getValue`, `getModel`, `getFunction`, `getObservables` and `getAssignment` require
@@ -94,7 +97,8 @@
         backslash escaping. SBV now uses SMT-LIB's `str.to_int` and `str.from_int` in
         place of `str.to.int` and `int.to.str`.
 
-  * TP restores proof settings after `recall` fails and returns successful retries.
+  * TP restores proof settings after `recall` fails. Retries recheck any function
+    whose termination proof failed.
 
   * `wpProve` checks every measure component and nested loop termination. `traceExecution`
     checks invariants after the final iteration.
@@ -153,7 +157,8 @@
     `resetAssertions`. The latter also preserves objectives.
 
   * Fixed unsafe quoting in labels, observations, objectives and soft assertion groups,
-    and accidental reuse of conflicting `smtFunction` definitions.
+    and accidental reuse of conflicting `smtFunction` definitions. SBV diagnoses
+    collisions between named constraints and internal nodes.
 
   * Fixed hangs on double quotes in SMT names and, with cvc5, semicolons
     in strings and quoted names.

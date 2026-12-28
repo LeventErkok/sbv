@@ -6,14 +6,14 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Shared dependency discovery for generated-C integration tests.
+-- Shared utilities for generated-C integration tests.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE ScopedTypeVariables #-}
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Utils.CCodeGen (locateLibBF, generatedMakeOptions) where
+module Utils.CCodeGen (locateLibBF, generatedMakeOptions, writeBundle) where
 
 import Control.Exception (IOException, catch)
 import Data.List (isInfixOf, isPrefixOf, isSuffixOf, sort)
@@ -22,6 +22,14 @@ import System.Environment (lookupEnv)
 import System.FilePath ((</>), takeDirectory)
 import System.Process (readProcessWithExitCode)
 import System.Exit (ExitCode(..))
+
+import Data.SBV.Internals (CgConfig, CgPgmBundle, renderCgPgmBundle)
+
+-- | Exercise explicit rendering of the low-level compiler's result.
+writeBundle :: FilePath -> IO (a, CgConfig, CgPgmBundle) -> IO ()
+writeBundle dir compile = do
+  (_, cfg, bundle) <- compile
+  renderCgPgmBundle (Just dir) (cfg, bundle)
 
 -- | Locate the header and static archive installed for the Haskell @libBF@
 -- dependency so integration tests exercise the same C implementation.

@@ -31,6 +31,7 @@ module Data.SBV.Control.Utils (
      , SMTFunction(..), getQueryState, modifyQueryState, getConfig, getObjectives, getUIs
      , getSBVAssertions, getObservables
      , checkSat, checkSatUsing, recordCheckSatResult, recordRawResult, abductState, checkInfiniteCases, getAllSatResult
+     , getAssertionStackDepth, push, pop, inNewAssertionStack, restoreTablesAndArrays, restoreDefinitionAssertions
      , inNewContext, freshVar, freshVar_, sObserve
      , getTopLevelInputs, parse, unexpected
      , timeout, queryDebug, retrieveResponse, runProofOn, executeQuery
@@ -80,7 +81,7 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, recordObservable,
                               , isSafetyCheckingIStage, isSetupIStage, isRunIStage, IStage(..), QueryT(..)
                               , extractSymbolicSimulationState, MonadSymbolic(..)
                               , UserInputs, getSV, NamedSymVar(..), lookupInput, getUserName, getUserName'
-                              , Name, CnstMap, Inputs(..), ProgInfo(..)
+                              , Name, Inputs(..), ProgInfo(..)
                               , mustIgnoreVar, newInternalVariable, Penalty(..), smtLibPgmText, registerKind, mkNewState
                               , Unchecked(..)
                               )
@@ -93,7 +94,7 @@ import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqua
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), allSatTracksFunction, allSatFunctionNotes, OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
-import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions, smtAssert)
+import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions, smtAssert, tableInitializer, definitionAssertions)
 import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, alignPlain, debug
                             , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
@@ -177,24 +178,12 @@ checkSMTKinds cfg info kinds
   | True = ()
   where backend = solver cfg
 
--- | Sync-up the external solver with new context we have generated
-syncUpSolver :: (MonadIO m, MonadQuery m) => State -> ProgInfo -> IORef CnstMap -> IncState -> m ()
-syncUpSolver st progInfo rGlobalConsts is = do
-        cfg <- getConfig
-
-        -- rNewKinds only lists sorts needing declarations. A built-in
-        -- character sort first seen in this query is only in rUsedKinds.
-        kinds <- io $ readIORef (rUsedKinds st)
-        let !_ = checkSMTKinds cfg progInfo kinds
-        checks <- io $ readIORef (rNewMeasureChecks is)
-        io $ verifyMeasureChecks cfg st checks
-
-        -- update global consts to have the new ones
-        (newConsts, allConsts) <- liftIO $ do nc <- readIORef (rNewConsts is)
-                                              oc <- readIORef rGlobalConsts
-                                              let !allConsts = Map.union nc oc
-                                              writeIORef rGlobalConsts allConsts
-                                              pure (nc, allConsts)
+-- | Send a checked batch to the solver.
+syncUpSolver :: (MonadIO m, MonadQuery m) => SMTConfig -> State -> ProgInfo -> IncState -> m ()
+syncUpSolver cfg st progInfo is = do
+        -- newConst also registers each new constant in the global map.
+        newConsts <- io $ readIORef (rNewConsts is)
+        allConsts <- io $ readIORef (rconstMap st)
 
         ls  <- io $ do let arrange (i, (at, rt, es)) = ((i, at, rt), es)
                        inps        <- reverse <$> readIORef (rNewInps is)
@@ -293,16 +282,118 @@ modifyQueryState f = do state <- queryState
                           Just qs -> let fqs = f qs
                                      in fqs `seq` io $ writeIORef (rQueryState state) $ Just fqs
 
+-- | Generalization of 'Data.SBV.Control.getAssertionStackDepth'
+getAssertionStackDepth :: (MonadIO m, MonadQuery m) => m Int
+getAssertionStackDepth = queryAssertionStackDepth <$> getQueryState
+
+-- | Upon a pop, we need to restore all arrays and tables. See: http://github.com/LeventErkok/sbv/issues/374
+restoreTablesAndArrays :: (MonadIO m, MonadQuery m) => m ()
+restoreTablesAndArrays = do st <- queryState
+
+                            tCount <- Map.size  <$> (io . readIORef) (rtblMap   st)
+
+                            let inits = map tableInitializer [0 .. tCount - 1]
+
+                            case inits of
+                              []  -> pure ()   -- Nothing to do
+                              [x] -> send True $ "(assert " <> x <> ")"
+                              xs  -> send True $ "(assert (and " <> T.unwords xs <> "))"
+
+-- | Upon a pop, we need to put back the assertions that came with the declarations made in the popped frames: The
+-- restrictions on the values of the declared names (for instance, a Rational must be a ratio of integers),
+-- and the definitions of transitive closures. The declarations themselves are global, so they survive the pop, and without
+-- these assertions the names would be free to take values that do not belong to their types. The argument is the depth after the pop.
+restoreDeclAssertions :: (MonadIO m, MonadQuery m) => Int -> m ()
+restoreDeclAssertions depth = do
+        QueryState{queryDeclAssertions} <- getQueryState
+
+        let (lost, kept) = partition ((> depth) . fst) queryDeclAssertions
+            asserts      = concatMap snd (reverse lost)
+
+        mapM_ (send True) asserts
+
+        -- They now live at the current depth. Nothing can remove them from the bottom, except for a reset, which handles this itself.
+        modifyQueryState $ \s -> s{queryDeclAssertions = [(depth, asserts) | depth > 0, not (null asserts)] ++ kept}
+
+-- | Generalization of 'Data.SBV.Control.inNewAssertionStack'
+inNewAssertionStack :: (MonadIO m, MonadQuery m) => m a -> m a
+inNewAssertionStack q = do push 1
+                           r <- q
+                           pop 1
+                           pure r
+
+-- | Generalization of 'Data.SBV.Control.push'
+push :: (MonadIO m, MonadQuery m) => Int -> m ()
+push i
+ | i <= 0 = error $ "Data.SBV: push requires a strictly positive level argument, received: " ++ show i
+ | True   = do depth <- getAssertionStackDepth
+               send True $ "(push " <> showText i <> ")"
+               modifyQueryState $ \s -> s{queryAssertionStackDepth = depth + i}
+
+-- | Generalization of 'Data.SBV.Control.pop'
+pop :: (MonadIO m, MonadQuery m) => Int -> m ()
+pop i
+ | i <= 0 = error $ "Data.SBV: pop requires a strictly positive level argument, received: " ++ show i
+ | True   = do depth <- getAssertionStackDepth
+               if i > depth
+                  then error $ "Data.SBV: Illegally trying to pop " ++ shl i ++ ", at current level: " ++ show depth
+                  else do QueryState{queryConfig} <- getQueryState
+                          if not (supportsGlobalDecls (capabilities (solver queryConfig)))
+                             then error $ unlines [ ""
+                                                  , "*** Data.SBV: Backend solver does not support global-declarations."
+                                                  , "***           Hence, calls to 'pop' are not supported."
+                                                  , "***"
+                                                  , "*** Request this as a feature for the underlying solver!"
+                                                  ]
+                             else do send True $ "(pop " <> showText i <> ")"
+                                     restoreTablesAndArrays
+                                     restoreDefinitionAssertions
+                                     modifyQueryState $ \s -> s{queryAssertionStackDepth = depth - i}
+                                     restoreDeclAssertions (depth - i)
+   where shl 1 = "one level"
+         shl n = show n ++ " levels"
+
+-- Solvers without define-fun declare a fresh constant and assert its
+-- defining equality. The declaration survives a pop or reset, the equality
+-- does not. Only custom solvers currently need this fallback.
+restoreDefinitionAssertions :: (MonadIO m, MonadQuery m) => m ()
+restoreDefinitionAssertions = do
+  cfg <- getConfig
+  unless (supportsDefineFun (capabilities (solver cfg))) $ do
+    st <- queryState
+    assertions <- io $ do
+      info   <- readIORef (rProgInfo st)
+      consts <- readIORef (rconstMap st)
+      tbls   <- readIORef (rtblMap st)
+      pgm    <- readIORef (spgm st)
+      let tables = [((i, at, rt), es) | ((at, rt, es), i) <- Map.toList tbls]
+      pure $ definitionAssertions cfg info (mapToSortedList consts) tables pgm
+    mapM_ (send True) assertions
+
 -- | Generalization of 'Data.SBV.Control.inNewContext'
 inNewContext :: (MonadIO m, MonadQuery m) => (State -> IO a) -> m a
-inNewContext act = do st@State{rconstMap, rProgInfo} <- queryState
-                      previous <- io $ progValidity <$> readIORef rProgInfo
-                      (is, r)  <- io $ withNewIncState st act
-                      progInfo <- io $ readIORef rProgInfo
-                      -- Predicate definitions survive pop and resetAssertions, like the sorts.
-                      let new = progValidity progInfo `Map.difference` previous
-                      syncUpSolver st progInfo{progValidity = new} rconstMap is
-                      pure r
+inNewContext act = do
+  st  <- queryState
+  cfg <- getConfig
+  (batch, (info, r)) <- io $ withNewIncState st $ \s -> do
+    previous <- progValidity <$> readIORef (rProgInfo s)
+    result   <- act s
+    progInfo <- readIORef (rProgInfo s)
+
+    -- Check the batch while we can still roll it back. In particular, a
+    -- failed termination check must be repeated if the caller retries.
+    -- Built-in sorts like KChar need no declaration, so check all used kinds.
+    kinds <- readIORef (rUsedKinds s)
+    let !_ = checkSMTKinds cfg progInfo kinds
+    checks <- readIORef (rIncState s) >>= readIORef . rNewMeasureChecks
+    verifyMeasureChecks cfg s checks
+
+    -- Predicate definitions survive pop and resetAssertions, like the sorts.
+    let new = progValidity progInfo `Map.difference` previous
+    pure (progInfo{progValidity = new}, result)
+
+  syncUpSolver cfg st info batch
+  pure r
 
 -- | Generalization of 'Data.SBV.sObserve'. A query must send any new
 -- definitions to the solver before subsequent uses of the observed term.
@@ -1474,10 +1565,9 @@ checkInfiniteCases = do
      cfg <- getConfig
      sv  <- inNewContext (\s -> svToSV s (foldr1 svOr (map snd cases)))
 
-     send True "(push 1)"
-     send True $ "(assert " <> showText sv <> ")"
-     r <- rawCheckSat (satCmd cfg)
-     send True "(pop 1)"
+     r <- inNewAssertionStack $ do
+            send True $ "(assert " <> showText sv <> ")"
+            rawCheckSat (satCmd cfg)
 
      case r of
        Unsat -> pure ()
@@ -1572,13 +1662,13 @@ modelValues inputs constants observations = (ins, cs, [(n, v) | (n, Just v) <- o
 -- | Get UIs, both constants and functions. This call returns both the before and after query ones.
 -- Generalization of 'Data.SBV.Control.getUIs'.
 getUIs :: forall m. (MonadIO m, MonadQuery m) => m [(String, (Bool, Maybe [String], SBVType))]
-getUIs = do State{rUIMap, rDefns, rIncState} <- queryState
+getUIs = do State{rUIMap, rDefns} <- queryState
             -- Definitions are tracked in the UI map as well, but they are not uninterpreted.
             defineSet <- Map.keysSet <$> io (readIORef rDefns)
 
-            prior <- io $ readIORef rUIMap
-            new   <- io $ readIORef rIncState >>= readIORef . rNewUIs
-            pure $ Map.toList $ Map.withoutKeys (Map.union prior new) defineSet
+            -- The global map includes registrations made during the query.
+            uis <- io $ readIORef rUIMap
+            pure $ Map.toList $ Map.withoutKeys uis defineSet
 
 -- | Return all satisfying models.
 getAllSatResult :: forall m. (MonadIO m, MonadQuery m, SolverContext m) => m AllSatResult
@@ -1859,13 +1949,10 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                                        accept = cstr False . findVal
 
                                                        scope :: (SVal, NamedSymVar) -> S.Seq (SVal, NamedSymVar) -> m () -> m ()
-                                                       scope cur pres c = do
-                                                                send True "(push 1)"
-                                                                reject cur
-                                                                mapM_ accept pres
-                                                                r <- c
-                                                                send True "(pop 1)"
-                                                                pure r
+                                                       scope cur pres c = inNewAssertionStack $ do
+                                                         reject cur
+                                                         mapM_ accept pres
+                                                         c
 
                                                    F.for_ [0 .. length terms - 1] $ \i -> do
                                                         sc <- shouldContinue
