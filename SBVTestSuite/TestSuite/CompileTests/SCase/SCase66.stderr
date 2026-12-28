@@ -27,7 +27,4 @@ SCase66.hs:(13,14)-(17,8): Splicing expression
             ((\ _ -> Data.SBV.List.null (Data.SBV.Either.getLeft_1 e))
                (Data.SBV.Either.getLeft_1 e)))
          ((\ _ -> 0) (Data.SBV.Either.getLeft_1 e))
-         (ite
-            (Data.SBV.Either.isRight e)
-            ((\ _ -> 1) (Data.SBV.Either.getRight_1 e))
-            (symWithKind "unmatched_sCase_Either_6989586621679035368")))
+         ((\ _ -> 1) (Data.SBV.Either.getRight_1 e)))

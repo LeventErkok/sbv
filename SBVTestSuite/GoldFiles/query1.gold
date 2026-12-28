@@ -82,13 +82,13 @@
 [RECV] sat
 [GOOD] (set-info :status unknown)
 [GOOD] (define-fun s18 () Bool (> s0 s9))
-[GOOD] (declare-const __assumption_proxy_s18_19 Bool)
-[GOOD] (assert (= __assumption_proxy_s18_19 s18))
-[SEND] (check-sat-assuming (__assumption_proxy_s18_19))
+[GOOD] (declare-const sbv.internal.assumption.s18.19 Bool)
+[GOOD] (assert (= sbv.internal.assumption.s18.19 s18))
+[SEND] (check-sat-assuming (sbv.internal.assumption.s18.19))
 [RECV] sat
-[GOOD] (declare-const __assumption_proxy_s18_20 Bool)
-[GOOD] (assert (= __assumption_proxy_s18_20 s18))
-[SEND] (check-sat-assuming (__assumption_proxy_s18_20))
+[GOOD] (declare-const sbv.internal.assumption.s18.20 Bool)
+[GOOD] (assert (= sbv.internal.assumption.s18.20 s18))
+[SEND] (check-sat-assuming (sbv.internal.assumption.s18.20))
 [RECV] sat
 [SEND] (get-assignment)
 [RECV] ((s7 true) (|a > 0| true) (s15 true) (s8 true) (s17 true) (a+b_<_12 true) (|later, a > 4| true) (s18 true) (s12 true))
@@ -136,14 +136,14 @@
 [GOOD] (define-fun s23 () Int 9)
 [GOOD] (define-fun s22 () Bool (> s0 s21))
 [GOOD] (define-fun s24 () Bool (> s0 s23))
-[GOOD] (declare-const __assumption_proxy_s22_25 Bool)
-[GOOD] (assert (= __assumption_proxy_s22_25 s22))
-[GOOD] (declare-const __assumption_proxy_s24_26 Bool)
-[GOOD] (assert (= __assumption_proxy_s24_26 s24))
-[SEND] (check-sat-assuming (__assumption_proxy_s22_25 __assumption_proxy_s24_26))
+[GOOD] (declare-const sbv.internal.assumption.s22.25 Bool)
+[GOOD] (assert (= sbv.internal.assumption.s22.25 s22))
+[GOOD] (declare-const sbv.internal.assumption.s24.26 Bool)
+[GOOD] (assert (= sbv.internal.assumption.s24.26 s24))
+[SEND] (check-sat-assuming (sbv.internal.assumption.s22.25 sbv.internal.assumption.s24.26))
 [RECV] unsat
 [SEND] (get-unsat-assumptions)
-[RECV] (a+b_<_12 __assumption_proxy_s22_25)
+[RECV] (a+b_<_12 sbv.internal.assumption.s22.25)
 *** In call to 'getUnsatAssumptions'
 ***
 ***    Unexpected assumption named: "a+b_<_12"
@@ -159,7 +159,7 @@
 [GOOD] (assert (! s29 :named |hey|))
 [SEND] (check-sat)
 [RECV] unsat
-[SEND, TimeOut: 80000ms] (get-unsat-core)
+[SEND, TimeOut: 80ms] (get-unsat-core)
 [RECV] (bey hey)
 [SEND] (get-proof)
 [RECV] ((set-logic ALL)
@@ -178,17 +178,17 @@
        (let ((@x309 (trans (monotonicity @x300 (= (=> hey (< s0 6)) (=> hey $x276))) (rewrite (= (=> hey $x276) $x305)) (= (=> hey (< s0 6)) $x305))))
        (let ((@x310 (mp (asserted (=> hey (< s0 6))) @x309 $x305)))
        (unit-resolution ((_ th-lemma arith farkas 1 1) (or $x271 $x287)) (unit-resolution @x310 (asserted hey) $x276) (unit-resolution @x281 (asserted bey) $x283) false))))))))))))))))
-[SEND, TimeOut: 90000ms] (get-assertions)
+[SEND, TimeOut: 90ms] (get-assertions)
 
 [RECV] ((! s7 :named |a > 0|)
         s8
         s12
         (! s15 :named |a+b_<_12|)
         (! s17 :named |later, a > 4|)
-        (= __assumption_proxy_s18_19 s18)
-        (= __assumption_proxy_s18_20 s18)
-        (= __assumption_proxy_s22_25 s22)
-        (= __assumption_proxy_s24_26 s24)
+        (= sbv.internal.assumption.s18.19 s18)
+        (= sbv.internal.assumption.s18.20 s18)
+        (= sbv.internal.assumption.s22.25 s22)
+        (= sbv.internal.assumption.s24.26 s24)
         (! s28 :named |bey|)
         (! s29 :named |hey|))
 [SEND] (echo "there we go")

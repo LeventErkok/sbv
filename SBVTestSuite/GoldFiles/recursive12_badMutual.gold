@@ -73,20 +73,9 @@
 [GOOD] (assert (not s12))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s8))
-[RECV] ((s8 1))
-[SEND] (get-value (s9))
-[RECV] ((s9 2))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s5))
-[RECV] ((s5 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Falsifiable. Counterexample:
-  arg    = 1 :: Integer
-  before = 1 :: Integer
-  then   = 2 :: Integer
+[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Sat
 [MEASURE] Mutual group: measure abs arg1 failed, trying next
 [MEASURE] Mutual group: trying measure smax 0 arg1 for all members
 [MEASURE] replayDAG {bf @(SBV Integer -> SBV Integer), bg @(SBV Integer -> SBV Integer)}: replaying 5 node(s)
@@ -163,20 +152,9 @@
 [GOOD] (assert (not s14))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s9))
-[RECV] ((s9 1))
-[SEND] (get-value (s11))
-[RECV] ((s11 2))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s5))
-[RECV] ((s5 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Falsifiable. Counterexample:
-  arg    = 1 :: Integer
-  before = 1 :: Integer
-  then   = 2 :: Integer
+[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Sat
 [MEASURE] Mutual group: measure smax 0 arg1 failed, trying next
 [MEASURE] Mutual group: trying measure abs arg1 + smax 0 arg1 for all members
 [MEASURE] replayDAG {bf @(SBV Integer -> SBV Integer), bg @(SBV Integer -> SBV Integer)}: replaying 5 node(s)
@@ -259,20 +237,9 @@
 [GOOD] (assert (not s18))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s11))
-[RECV] ((s11 2))
-[SEND] (get-value (s15))
-[RECV] ((s15 4))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s5))
-[RECV] ((s5 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Falsifiable. Counterexample:
-  arg    = 1 :: Integer
-  before = 2 :: Integer
-  then   = 4 :: Integer
+[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Sat
 [MEASURE] Mutual group: measure abs arg1 + smax 0 arg1 failed, trying next
 [MEASURE] Mutual group: trying measure (abs arg1, smax 0 arg1) for all members
 [MEASURE] replayDAG {bf @(SBV Integer -> SBV Integer), bg @(SBV Integer -> SBV Integer)}: replaying 5 node(s)
@@ -379,20 +346,9 @@
 [GOOD] (assert (not s26))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s11))
-[RECV] ((s11 (mkSBVTuple2 1 1)))
-[SEND] (get-value (s15))
-[RECV] ((s15 (mkSBVTuple2 2 2)))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s5))
-[RECV] ((s5 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Falsifiable. Counterexample:
-  arg    =     1 :: Integer
-  before = (1,1) :: (Integer, Integer)
-  then   = (2,2) :: (Integer, Integer)
+[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Sat
 [MEASURE] Mutual group: measure (abs arg1, smax 0 arg1) failed, trying next
 [MEASURE] Mutual group: trying measure (smax 0 arg1, abs arg1) for all members
 [MEASURE] replayDAG {bf @(SBV Integer -> SBV Integer), bg @(SBV Integer -> SBV Integer)}: replaying 5 node(s)
@@ -499,20 +455,9 @@
 [GOOD] (assert (not s26))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s11))
-[RECV] ((s11 (mkSBVTuple2 1 1)))
-[SEND] (get-value (s15))
-[RECV] ((s15 (mkSBVTuple2 2 2)))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s5))
-[RECV] ((s5 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Falsifiable. Counterexample:
-  arg    =     1 :: Integer
-  before = (1,1) :: (Integer, Integer)
-  then   = (2,2) :: (Integer, Integer)
+[MEASURE] Mutual group: decrease failed for bf @(SBV Integer -> SBV Integer): Sat
 [MEASURE] Mutual group: measure (smax 0 arg1, abs arg1) failed, trying next
 
 EXCEPTION:

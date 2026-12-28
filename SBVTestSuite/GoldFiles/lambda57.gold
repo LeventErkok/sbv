@@ -86,25 +86,9 @@
 [GOOD] (assert (not s20))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s12))
-[RECV] ((s12 1))
-[SEND] (get-value (s13))
-[RECV] ((s13 0))
-[SEND] (get-value (s14))
-[RECV] ((s14 255))
-[SEND] (get-value (s0))
-[RECV] ((s0 #x01))
-[SEND] (get-value (s6))
-[RECV] ((s6 #x00))
-[SEND] (get-value (s8))
-[RECV] ((s8 #x00))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for f1 @(SBV Word8 -> SBV Word8): Falsifiable. Counterexample:
-  arg     =   1 :: Word8
-  before  =   1 :: Integer
-  then[1] =   0 :: Integer
-  then[2] = 255 :: Integer
+[MEASURE] Mutual group: decrease failed for f1 @(SBV Word8 -> SBV Word8): Sat
 [MEASURE] Mutual group: measure arg1 failed, trying next
 
 EXCEPTION CAUGHT:

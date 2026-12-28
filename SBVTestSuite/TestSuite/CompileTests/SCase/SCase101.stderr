@@ -25,7 +25,4 @@ SCase101.hs:(11,14)-(17,8): Splicing expression
             (Data.SBV.Maybe.isJust m)
             ((\ _ -> Data.SBV.Either.isRight (Data.SBV.Maybe.getJust_1 m))
                (Data.SBV.Maybe.getJust_1 m)))
-         ((\ _ -> 1) (Data.SBV.Maybe.getJust_1 m))
-         (ite
-            (Data.SBV.Maybe.isNothing m) 0
-            (symWithKind "unmatched_sCase_Maybe_6989586621679035405")))
+         ((\ _ -> 1) (Data.SBV.Maybe.getJust_1 m)) 0)

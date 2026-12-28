@@ -379,8 +379,8 @@ checkSatAssumingHelper getAssumptions sBools = do
                            else pure Nothing
         pure (result, assumptionsUsed)
 
--- | Upon a reset, we need to put back the assertions that came with all the declarations made so far, for the
--- same reason as in 'restoreDeclAssertions'.
+-- | Global declarations survive a reset, but their assertions do not.
+-- Restore the restrictions on their values and the definitions of transitive closures.
 restoreAllDeclAssertions :: (MonadIO m, MonadQuery m) => m ()
 restoreAllDeclAssertions = do
         st <- queryState

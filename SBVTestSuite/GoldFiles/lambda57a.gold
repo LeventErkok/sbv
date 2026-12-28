@@ -85,25 +85,9 @@
 [GOOD] (assert (not s20))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s12))
-[RECV] ((s12 1))
-[SEND] (get-value (s13))
-[RECV] ((s13 0))
-[SEND] (get-value (s14))
-[RECV] ((s14 1))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s6))
-[RECV] ((s6 0))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] Mutual group: decrease failed for f1i @(SBV Integer -> SBV Integer): Falsifiable. Counterexample:
-  arg     = 1 :: Integer
-  before  = 1 :: Integer
-  then[1] = 0 :: Integer
-  then[2] = 1 :: Integer
+[MEASURE] Mutual group: decrease failed for f1i @(SBV Integer -> SBV Integer): Sat
 [MEASURE] Mutual group: measure abs arg1 failed, trying next
 [MEASURE] Mutual group: trying measure smax 0 arg1 for all members
 [MEASURE] replayDAG {f1i @(SBV Integer -> SBV Integer), f2i @(SBV Integer -> SBV Integer), f3i @(SBV Integer -> SBV Integer), f4i @(SBV Integer -> SBV Integer)}: replaying 8 node(s)

@@ -80,6 +80,7 @@ common common-settings
                      QuasiQuotes
                      RankNTypes
                      RecordWildCards
+                     RoleAnnotations
                      ScopedTypeVariables
                      StandaloneDeriving
                      TemplateHaskell

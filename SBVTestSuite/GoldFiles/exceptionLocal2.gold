@@ -11,6 +11,8 @@
 [GOOD] ; --- literal constants ---
 [GOOD] (define-fun s1 () Real (/ 2.0 1.0))
 [GOOD] ; --- top level inputs ---
+*** Solver   : Z3
+*** Exit code: ExitFailure (-15)
 CAUGHT SMT EXCEPTION
 *** Data.SBV: Unexpected solver error:
 ***

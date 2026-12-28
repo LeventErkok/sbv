@@ -99,6 +99,7 @@ sbvIgnore input = any ((`isPrefixOf` s) . fmt) patterns
                    , "Core.Symbolic.NROp"
                    , "Core.Symbolic.SpecialRelOp"
                    , "Core.Symbolic.SBVContext"
+                   , "Core.Model.lexLess"
                    , "Core.Model.minimize"
                    , "Core.Model.maximize"
                    , "Core.Model.ToSizedBV"

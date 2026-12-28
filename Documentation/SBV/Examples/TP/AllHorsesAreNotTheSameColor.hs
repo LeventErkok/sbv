@@ -60,7 +60,7 @@ allSame = smtFunction "allSame"
 -- Lemma: allHorsesAreTheSameColor
 -- *** Failed to prove allHorsesAreTheSameColor.
 -- Falsifiable. Counterexample:
---   xs = [7,6,18] :: [Integer]
+--   xs = [8,7] :: [Integer]
 allHorsesAreTheSameColor :: IO ()
 allHorsesAreTheSameColor = runTP $
    void $ lemma "allHorsesAreTheSameColor"

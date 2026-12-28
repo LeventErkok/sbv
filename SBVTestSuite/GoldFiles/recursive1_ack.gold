@@ -94,33 +94,9 @@
 [GOOD] (assert (not s25))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s14))
-[RECV] ((s14 2))
-[SEND] (get-value (s15))
-[RECV] ((s15 1))
-[SEND] (get-value (s14))
-[RECV] ((s14 2))
-[SEND] (get-value (s15))
-[RECV] ((s15 1))
-[SEND] (get-value (s0))
-[RECV] ((s0 2))
-[SEND] (get-value (s1))
-[RECV] ((s1 1))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
-[SEND] (get-value (s10))
-[RECV] ((s10 0))
-[SEND] (get-value (s11))
-[RECV] ((s11 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): abs arg1 failed strict decrease: Falsifiable. Counterexample:
-  arg0    = 2 :: Integer
-  arg1    = 1 :: Integer
-  before  = 2 :: Integer
-  then[1] = 1 :: Integer
-  then[2] = 2 :: Integer
-  then[3] = 1 :: Integer
+[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): abs arg1 failed strict decrease: Sat
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying next candidate..
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying smax 0 arg1
 [MEASURE] replayDAG {ack @(SBV Integer -> SBV Integer -> SBV Integer)}: replaying 10 node(s)
@@ -216,33 +192,9 @@
 [GOOD] (assert (not s27))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s15))
-[RECV] ((s15 2))
-[SEND] (get-value (s17))
-[RECV] ((s17 1))
-[SEND] (get-value (s15))
-[RECV] ((s15 2))
-[SEND] (get-value (s17))
-[RECV] ((s17 1))
-[SEND] (get-value (s0))
-[RECV] ((s0 2))
-[SEND] (get-value (s1))
-[RECV] ((s1 1))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
-[SEND] (get-value (s10))
-[RECV] ((s10 0))
-[SEND] (get-value (s11))
-[RECV] ((s11 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): smax 0 arg1 failed strict decrease: Falsifiable. Counterexample:
-  arg0    = 2 :: Integer
-  arg1    = 1 :: Integer
-  before  = 2 :: Integer
-  then[1] = 1 :: Integer
-  then[2] = 2 :: Integer
-  then[3] = 1 :: Integer
+[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): smax 0 arg1 failed strict decrease: Sat
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying next candidate..
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying abs arg2
 [MEASURE] replayDAG {ack @(SBV Integer -> SBV Integer -> SBV Integer)}: replaying 10 node(s)
@@ -339,33 +291,9 @@
 [GOOD] (assert (not s29))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s14))
-[RECV] ((s14 1))
-[SEND] (get-value (s15))
-[RECV] ((s15 1))
-[SEND] (get-value (s16))
-[RECV] ((s16 2))
-[SEND] (get-value (s17))
-[RECV] ((s17 1))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s1))
-[RECV] ((s1 (- 1)))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
-[SEND] (get-value (s10))
-[RECV] ((s10 (- 1)))
-[SEND] (get-value (s11))
-[RECV] ((s11 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): abs arg2 failed strict decrease: Falsifiable. Counterexample:
-  arg0    =  1 :: Integer
-  arg1    = -1 :: Integer
-  before  =  1 :: Integer
-  then[1] =  1 :: Integer
-  then[2] =  2 :: Integer
-  then[3] =  1 :: Integer
+[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): abs arg2 failed strict decrease: Sat
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying next candidate..
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying smax 0 arg2
 [MEASURE] replayDAG {ack @(SBV Integer -> SBV Integer -> SBV Integer)}: replaying 10 node(s)
@@ -467,33 +395,9 @@
 [GOOD] (assert (not s33))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s15))
-[RECV] ((s15 0))
-[SEND] (get-value (s17))
-[RECV] ((s17 1))
-[SEND] (get-value (s19))
-[RECV] ((s19 0))
-[SEND] (get-value (s21))
-[RECV] ((s21 0))
-[SEND] (get-value (s0))
-[RECV] ((s0 1))
-[SEND] (get-value (s1))
-[RECV] ((s1 (- 1)))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
-[SEND] (get-value (s10))
-[RECV] ((s10 (- 1)))
-[SEND] (get-value (s11))
-[RECV] ((s11 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): smax 0 arg2 failed strict decrease: Falsifiable. Counterexample:
-  arg0    =  1 :: Integer
-  arg1    = -1 :: Integer
-  before  =  0 :: Integer
-  then[1] =  1 :: Integer
-  then[2] =  0 :: Integer
-  then[3] =  0 :: Integer
+[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): smax 0 arg2 failed strict decrease: Sat
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying next candidate..
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying abs arg1 + smax 0 arg1 + abs arg2 + smax 0 arg2
 [MEASURE] replayDAG {ack @(SBV Integer -> SBV Integer -> SBV Integer)}: replaying 10 node(s)
@@ -622,33 +526,9 @@
 [GOOD] (assert (not s53))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s22))
-[RECV] ((s22 8))
-[SEND] (get-value (s31))
-[RECV] ((s31 4))
-[SEND] (get-value (s36))
-[RECV] ((s36 6))
-[SEND] (get-value (s41))
-[RECV] ((s41 8))
-[SEND] (get-value (s0))
-[RECV] ((s0 2))
-[SEND] (get-value (s1))
-[RECV] ((s1 2))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
-[SEND] (get-value (s10))
-[RECV] ((s10 (- 6)))
-[SEND] (get-value (s11))
-[RECV] ((s11 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): abs arg1 + smax 0 arg1 + abs arg2 + smax 0 arg2 failed strict decrease: Falsifiable. Counterexample:
-  arg0    = 2 :: Integer
-  arg1    = 2 :: Integer
-  before  = 8 :: Integer
-  then[1] = 4 :: Integer
-  then[2] = 6 :: Integer
-  then[3] = 8 :: Integer
+[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): abs arg1 + smax 0 arg1 + abs arg2 + smax 0 arg2 failed strict decrease: Sat
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying next candidate..
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying (abs arg1, smax 0 arg1)
 [MEASURE] replayDAG {ack @(SBV Integer -> SBV Integer -> SBV Integer)}: replaying 10 node(s)
@@ -774,33 +654,9 @@
 [GOOD] (assert (not s39))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s17))
-[RECV] ((s17 (mkSBVTuple2 2 2)))
-[SEND] (get-value (s21))
-[RECV] ((s21 (mkSBVTuple2 1 1)))
-[SEND] (get-value (s17))
-[RECV] ((s17 (mkSBVTuple2 2 2)))
-[SEND] (get-value (s21))
-[RECV] ((s21 (mkSBVTuple2 1 1)))
-[SEND] (get-value (s0))
-[RECV] ((s0 2))
-[SEND] (get-value (s1))
-[RECV] ((s1 1))
-[SEND] (get-value (s8))
-[RECV] ((s8 0))
-[SEND] (get-value (s10))
-[RECV] ((s10 0))
-[SEND] (get-value (s11))
-[RECV] ((s11 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): (abs arg1, smax 0 arg1) failed strict decrease: Falsifiable. Counterexample:
-  arg0    =     2 :: Integer
-  arg1    =     1 :: Integer
-  before  = (2,2) :: (Integer, Integer)
-  then[1] = (1,1) :: (Integer, Integer)
-  then[2] = (2,2) :: (Integer, Integer)
-  then[3] = (1,1) :: (Integer, Integer)
+[MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): (abs arg1, smax 0 arg1) failed strict decrease: Sat
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying next candidate..
 [MEASURE] ack @(SBV Integer -> SBV Integer -> SBV Integer): trying (abs arg1, abs arg2)
 [MEASURE] replayDAG {ack @(SBV Integer -> SBV Integer -> SBV Integer)}: replaying 10 node(s)

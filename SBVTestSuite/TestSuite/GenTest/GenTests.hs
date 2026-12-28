@@ -13,24 +13,27 @@
 
 module TestSuite.GenTest.GenTests(tests) where
 
-import Data.SBV.Tools.GenTest
-
+import Control.Exception (bracket)
 import System.Random
 
+import Data.SBV.Tools.GenTest
 import Utils.SBVTestFramework
 
--- Test suite
-tests :: TestTree
-tests = testGroup "GenTest.GenTests"
-   [ goldenCapturedIO "tgen_haskell" $ render (Haskell "haskTest")
-   , goldenString "tgen_haskell_mixed" $
-       renderTest (Haskell "mixed") <$> genTest 1 (pure (3 :: SInt8, 5 :: SWord16, 2/3 :: SReal))
-   , goldenCapturedIO "tgen_c"       $ render (C       "CTest")
-   , goldenCapturedIO "tgen_forte"   $ render (Forte   "ForteTest" True ([32,32], [32,32,32]))
-   ]
- where simple = genTest 10 $ do x <- sWord32 "x"
-                                y <- sWord32 "y"
-                                return (x+y, x-y, x*y)
-       render s f = do setStdGen (mkStdGen 0)  -- make sure we always get the same results!
-                       r <- renderTest s <$> simple
-                       writeFile f r
+-- genTest draws from the global generator. Generate the shared vectors before
+-- Tasty starts other tests that draw from the same generator.
+tests :: IO TestTree
+tests = do
+   vectors <- bracket getStdGen setStdGen $ \_ -> do
+                 setStdGen (mkStdGen 0)
+                 genTest 10 $ do x <- sWord32 "x"
+                                 y <- sWord32 "y"
+                                 pure (x+y, x-y, x*y)
+
+   let render style = pure (renderTest style vectors)
+   pure $ testGroup "GenTest.GenTests"
+      [ goldenString "tgen_haskell" $ render (Haskell "haskTest")
+      , goldenString "tgen_haskell_mixed" $
+          renderTest (Haskell "mixed") <$> genTest 1 (pure (3 :: SInt8, 5 :: SWord16, 2/3 :: SReal))
+      , goldenString "tgen_c"       $ render (C "CTest")
+      , goldenString "tgen_forte"   $ render (Forte "ForteTest" True ([32,32], [32,32,32]))
+      ]

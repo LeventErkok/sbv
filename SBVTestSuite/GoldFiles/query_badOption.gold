@@ -5,6 +5,8 @@
 [GOOD] (set-option :smtlib2_compliant true)
 [GOOD] (set-option :diagnostic-output-channel "stdout")
 [FAIL] (set-option :there-is-no-such-option bad argument)
+*** Solver   : Z3
+*** Exit code: ExitFailure (-15)
 
 
 *** Data.SBV: Unexpected non-success response from Z3:

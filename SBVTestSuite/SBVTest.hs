@@ -159,6 +159,7 @@ import qualified TestSuite.Uninterpreted.Uninterpreted
 main :: IO ()
 main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
           pCaseTests <- TestSuite.CompileTests.PCase.tests
+          genTests   <- TestSuite.GenTest.GenTests.tests
           defaultMain $ testGroup "SBV" [
                         TestSuite.ADT.ADT.tests
                       , TestSuite.ADT.Expr.tests
@@ -245,7 +246,7 @@ main = do sCaseTests <- TestSuite.CompileTests.SCase.tests
                       , TestSuite.Crypto.AES.tests
                       , TestSuite.Crypto.RC4.tests
                       , TestSuite.Crypto.SHA.tests
-                      , TestSuite.GenTest.GenTests.tests
+                      , genTests
                       , TestSuite.Optimization.AssertWithPenalty.tests
                       , TestSuite.Optimization.Basics.tests
                       , TestSuite.Optimization.Combined.tests

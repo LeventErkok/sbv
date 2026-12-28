@@ -48,6 +48,8 @@
 [GOOD] (define-fun s31 () (_ BitVec 32) (bvmul s30 s30))
 [GOOD] (define-fun s32 () (_ BitVec 32) (bvmul s31 s31))
 [GOOD] (define-fun s33 () (_ BitVec 32) (bvmul s32 s32))
+*** Solver   : Yices
+*** Exit code: ExitSuccess
 CAUGHT SMT EXCEPTION
 *** Data.SBV: Unexpected solver error:
 ***

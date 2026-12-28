@@ -228,21 +228,9 @@
 [GOOD] (assert (not s23))
 [SEND] (check-sat)
 [RECV] sat
-[SEND] (get-value (s18))
-[RECV] ((s18 0))
-[SEND] (get-value (s20))
-[RECV] ((s20 0))
-[SEND] (get-value (s0))
-[RECV] ((s0 (mkSBVTuple2 0
-                    (seq.++ (seq.unit (mkSBVTuple2 0 0)) (seq.unit (mkSBVTuple2 2 2))))))
-[SEND] (get-value (s16))
-[RECV] ((s16 0))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
-[MEASURE] sbv.foldl @(SBV (Integer,(Integer,Integer)) -> SBV Integer)_f29a298542 @(SBV (Integer,[(Integer,Integer)]) -> SBV Integer): abs arg1._1 failed strict decrease: Falsifiable. Counterexample:
-  arg    = (0,[(0,0),(2,2)]) :: (Integer, [(Integer, Integer)])
-  before =                 0 :: Integer
-  then   =                 0 :: Integer
+[MEASURE] sbv.foldl @(SBV (Integer,(Integer,Integer)) -> SBV Integer)_f29a298542 @(SBV (Integer,[(Integer,Integer)]) -> SBV Integer): abs arg1._1 failed strict decrease: Sat
 [MEASURE] sbv.foldl @(SBV (Integer,(Integer,Integer)) -> SBV Integer)_f29a298542 @(SBV (Integer,[(Integer,Integer)]) -> SBV Integer): trying next candidate..
 [MEASURE] sbv.foldl @(SBV (Integer,(Integer,Integer)) -> SBV Integer)_f29a298542 @(SBV (Integer,[(Integer,Integer)]) -> SBV Integer): trying length arg1._2
 [MEASURE] replayDAG {sbv.foldl @(SBV (Integer,(Integer,Integer)) -> SBV Integer)_f29a298542 @(SBV (Integer,[(Integer,Integer)]) -> SBV Integer)}: replaying 14 node(s)
