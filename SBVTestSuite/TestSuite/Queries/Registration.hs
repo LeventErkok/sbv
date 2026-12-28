@@ -33,8 +33,10 @@ import System.IO.Temp (withSystemTempDirectory)
 import qualified System.Timeout as Timeout
 
 import Data.SBV.Control
+import qualified Data.SBV.Maybe as M
+import qualified Data.SBV.Tuple as Tuple
 import qualified Data.SBV.Trans as Trans
-import Data.SBV.Internals ( SolverCapabilities(..), unSBV, QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
+import Data.SBV.Internals ( SolverCapabilities(..), unSBV, sbvToSV, QueryT(..), SMTModel(..), SExpr(..), parseSExpr, parseSExprFunction, formatFunctionResponse
                           , sendRequestToSolver, sendStringToSolver, retrieveResponseFromSolver)
 import Utils.SBVTestFramework hiding (sRNE, sRNA, sRTP, sRTN, sRTZ)
 
@@ -62,8 +64,10 @@ tests = testGroup "Queries.Registration"
       result <- runSMT $ query $ do
         n <- freshVar @Integer "n"
         constrain $ n .== 1
+        v <- freshVar_ @Rational
+        constrain $ v .== half n
         ensureSat
-        getValue (half n)
+        getValue v
       result == 1 % 2 @? "Expected a rational result from a query-mode definition"
   , testCase "nested rational types first used in query" $ do
       result <- runSMT $ query $ do
@@ -230,7 +234,9 @@ tests = testGroup "Queries.Registration"
           m <- getModel
           t <- timeout 2000000 getModel
           io $ modelAssocs m == modelAssocs t @? "Timed and untimed reads disagree"
-      unlines . filter (isPrefixOf "(get-value") . lines <$> readFile logFile
+      commands <- lines <$> readFile logFile
+      not (any (isInfixOf "[getValue]") commands) @? "Model extraction translated a temporary expression"
+      pure $ unlines $ filter (isPrefixOf "(get-value") commands
   , testGroup "malformed model reply"
       [ badModel "missing binding" "s0 s1 s2 s3 s4 s5 s6"
       , badModel "swapped bindings" "s1 s0 s2 s3 s4 s5 s6 s7"
@@ -614,6 +620,38 @@ queryModelReads = testGroup "queryModelReads"
       pure $ case result of
                Left (C.ErrorCall msg) -> msg
                Right values           -> show values
+  , goldenString "queryModelReads_sort" $ do
+      result <- C.try $ runSMT $ do
+        x <- sInteger "x"
+        query $ ensureSat >> getValue (M.sJust x)
+      pure $ case result of
+               Left (C.ErrorCall msg) -> msg
+               Right v                -> show v
+  , goldenString "queryModelReads_local" $ withSystemTempDirectory "sbv-model" $ \dir -> do
+      let logFile = dir </> "solver.smt2"
+      runSMTWith z3{transcript = Just logFile} $ do
+        x <- sInteger "x"
+        y <- sInteger "y"
+        let cached = x + 1
+            shared = cached + 7
+            term   = shared * shared + shared
+        constrain $ cached .== 3
+        query $ do
+          ensureSat
+          _ <- getValue y  -- Declared, but never used in an expression.
+          values <- mapM getValue [x, cached, term, term, x]
+          io $ values == [2, 3, 110, 110, 2] @? show values
+          -- Reuse the temporary node numbers for something else first.
+          constrain $ x + 13 .== 15
+          constrain $ term .== 110
+          ensureSat
+          v <- getValue term
+          io $ v == 110 @? show v
+      let keep l | "[getValue]" `isInfixOf` l = [unwords (drop 2 (words l))]
+                 | "(" `isPrefixOf` l         = [l]
+                 | True                       = []
+      unlines . dropWhile (/= "(check-sat)") . concatMap keep . lines <$> readFile logFile
+  , testGroup "local reads" $ map localReads [("z3", z3), ("cvc5", cvc5)]
   , testCase "before the first check" $ expectSBVError ["Data.SBV.getValue", "checkSat"] $ runSMT $ do
       x <- sInteger "x"
       query $ do
@@ -767,8 +805,99 @@ queryModelReads = testGroup "queryModelReads"
           ]
           where f = uninterpret "readerFunction" :: SInteger -> SInteger
 
+        localReads (nm, cfg) = testGroup nm
+          [ testCase "first-use sorts" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              constrain $ x .== 2
+              query $ do
+                ensureSat
+                let pair = Tuple.tuple (x, x)
+                    just = M.sJust x
+                expectQueryError "registerType" (getValue pair)
+                expectQueryError "registerType" (getValue just)
+                expectQueryError "registerType" (getValue (1/2 :: SRational))
+                v <- getValue x
+                io $ v == 2 @? show v
+                registerType (Proxy @(Integer, Integer))
+                registerType (Proxy @(Maybe Integer))
+                ensureSat
+                r <- (,) <$> getValue pair <*> getValue just
+                io $ r == ((2, 2), Just 2) @? show r
+          , testCase "late real, float and string" $ runSMTWith cfg $ do
+              r <- sReal "r"
+              f <- sFloat "f"
+              t <- sString "t"
+              constrain $ r .== 1/3 .&& f .== 1.5 .&& t .== literal "abc"
+              query $ do
+                ensureSat
+                a <- getValue (r + 1/3)
+                b <- getValue (f * 2)
+                c <- getValue (t .== literal "xyz")
+                io $ (a, b, c) == (2/3, 3, False) @? show (a, b, c)
+          , testCase "definition invalidates the model" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              query $ do
+                ensureSat
+                _ <- sendRequestToSolver "(define-fun late () Int 1)"
+                expectQueryError "declaration or definition" (getValue x)
+                ensureSat
+                _ <- getValue x
+                pure ()
+          , testCase "unsent cache entry" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              let t = x + 3
+              query $ do
+                ensureSat
+                -- Deliberately bypass incremental submission to test the invariant.
+                _ <- QueryT $ ReaderT (`sbvToSV` t)
+                expectQueryError "not been sent" (getValue t)
+          , testCase "declaration invalidates all readers" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              let f = uninterpret "localFunction" :: SInteger -> SInteger
+              constrain $ f x .== 7
+              query $ do
+                ensureSat
+                _ <- freshVar @Integer "v"
+                let stale :: Query a -> Query ()
+                    stale = expectQueryError "declaration or definition"
+                stale (getValue x)
+                stale getModel
+                stale (getFunction f)
+                stale getAssignment
+                stale getObservables
+                ensureSat
+                v <- getValue (f x)
+                io $ v == 7 @? show v
+          , testCase "nested stack and new bit width" $ runSMTWith cfg $ do
+              x <- sWord8 "x"
+              query $ inNewAssertionStack $ inNewAssertionStack $ do
+                constrain $ x .== 12
+                ensureSat
+                let t = sFromIntegral x + 1 :: SWord16
+                v <- getValue t
+                io $ v == 13 @? show v
+                cs <- checkSatAssuming [t .== 13]
+                w <- getValue t
+                io $ (cs, w) == (Sat, 13) @? show (cs, w)
+          , testCase "rejected function and observable" $ runSMTWith cfg $ do
+              x <- sInteger "x"
+              let f = uninterpret "lateFunction" :: SInteger -> SInteger
+              query $ do
+                ensureSat
+                expectQueryError "lateFunction" (getValue (f x))
+                expectQueryError "observable" (getValue (observe "late" x))
+                let a = lambdaArray (+1) :: SArray Integer Integer
+                expectQueryError "array lambda" (getValue (readArray a x))
+                os <- getObservables
+                io $ null os @? show os
+                constrain $ f x .== 12
+                ensureSat
+                v <- getValue (f x)
+                io $ v == 12 @? show v
+          ]
+
         assuming (nm, cfg) = testGroup nm
-          [ testCase "late table requires a new check" $ withSystemTempDirectory "sbv-model" $ \dir -> do
+          [ testCase "rejected table leaves the model intact" $ withSystemTempDirectory "sbv-model" $ \dir -> do
               let logFile = dir </> "solver.smt2"
               result <- runSMTWith cfg{transcript = Just logFile} $ do
                 x <- sInteger "x"
@@ -776,8 +905,10 @@ queryModelReads = testGroup "queryModelReads"
                   let check = do cs <- checkSatAssuming [x .== 1]
                                  io $ cs == Sat @? show cs
                   check
-                  expectQueryError "checkSatAssuming" $ getValue (table x)
-                  expectQueryError "checkSatAssuming" $ getValue x
+                  expectQueryError "lookup table" $ getValue (table x)
+                  v <- getValue x
+                  io $ v == 1 @? show v
+                  constrain $ table x .== 20
                   check
                   (,) <$> getValue x <*> getValue (table x)
               result == (1, 20) @? show result
@@ -787,12 +918,12 @@ queryModelReads = testGroup "queryModelReads"
           , testCase "pre-registered table" $ do
               result <- runSMTWith cfg $ do
                 x <- sInteger "x"
-                registerFunction (table x)
+                constrain $ table x .>= 0
                 query $ do
                   cs <- checkSatAssuming [x .== 2]
                   io $ cs == Sat @? show cs
-                  (,,) <$> getValue x <*> getValue (table x) <*> getValue x
-              result == (2, 30, 2) @? show result
+                  mapM getValue [x, table x, x + 1, table (x - 1), x]
+              result == [2, 30, 3, 20, 2] @? show result
           ]
 
 -- After resetAssertions Z3 can still return the old core and proof, and

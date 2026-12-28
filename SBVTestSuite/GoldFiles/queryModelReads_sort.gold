@@ -1,0 +1,4 @@
+Data.SBV.getValue: This expression requires declaring Maybe Integer.
+The current model is unchanged.
+Use registerType for the required type, then call checkSat again.
+If you used checkSatAssuming, repeat it with the same assumptions instead.

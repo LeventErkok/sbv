@@ -33,25 +33,18 @@
 [RECV] ((s0 (store ((as const (Array Int Bool)) false) 0 true)))
 [SEND] (get-value (s1))
 [RECV] ((s1 (store ((as const (Array Int Bool)) false) 0 true)))
-[GOOD] (define-fun s6 () (Array Int Bool) ((as const (Array Int Bool)) false))
-[GOOD] (define-fun s5 () (Array Int Bool) (intersection s0 s1))
-[GOOD] (define-fun s7 () Bool (= s5 s6))
-[SEND] (get-value (s7))
-[RECV] ((s7 false))
-[GOOD] (define-fun s8 () (Array Int Bool) (complement s1))
-[GOOD] (define-fun s9 () (Array Int Bool) (intersection s0 s8))
-[GOOD] (define-fun s10 () Bool (= s6 s9))
-[SEND] (get-value (s10))
-[RECV] ((s10 true))
-[GOOD] (define-fun s11 () (Array Int Bool) (complement s0))
-[GOOD] (define-fun s12 () (Array Int Bool) (intersection s11 s1))
-[GOOD] (define-fun s13 () Bool (= s6 s12))
-[SEND] (get-value (s13))
-[RECV] ((s13 true))
-[GOOD] (define-fun s14 () (Array Int Bool) (intersection s11 s8))
-[GOOD] (define-fun s15 () Bool (= s6 s14))
-[SEND] (get-value (s15))
-[RECV] ((s15 false))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s6 ((as const (Array Int Bool)) false))) (let ((s5 (intersection s0 s1))) (let ((s7 (= s5 s6))) s7)))))
+[RECV] (((let ((s6 ((as const (Array Int Bool)) false))) (let ((s5 (intersection s0 s1))) (let ((s7 (= s5 s6))) s7))) false))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s7 ((as const (Array Int Bool)) false))) (let ((s5 (complement s1))) (let ((s6 (intersection s0 s5))) (let ((s8 (= s6 s7))) s8))))))
+[RECV] (((let ((s7 ((as const (Array Int Bool)) false))) (let ((s5 (complement s1))) (let ((s6 (intersection s0 s5))) (let ((s8 (= s6 s7))) s8)))) true))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s7 ((as const (Array Int Bool)) false))) (let ((s5 (complement s0))) (let ((s6 (intersection s5 s1))) (let ((s8 (= s6 s7))) s8))))))
+[RECV] (((let ((s7 ((as const (Array Int Bool)) false))) (let ((s5 (complement s0))) (let ((s6 (intersection s5 s1))) (let ((s8 (= s6 s7))) s8)))) true))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s8 ((as const (Array Int Bool)) false))) (let ((s5 (complement s0))) (let ((s6 (complement s1))) (let ((s7 (intersection s5 s6))) (let ((s9 (= s7 s8))) s9)))))))
+[RECV] (((let ((s8 ((as const (Array Int Bool)) false))) (let ((s5 (complement s0))) (let ((s6 (complement s1))) (let ((s7 (intersection s5 s6))) (let ((s9 (= s7 s8))) s9))))) false))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

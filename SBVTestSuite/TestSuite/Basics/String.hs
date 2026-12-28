@@ -123,12 +123,16 @@ regexLiteralAgreement :: Assertion
 regexLiteralAgreement = do
   observations <- runSMT $ do
     input <- sString "input"
+    let matches = S.implode [input `R.match` regex | regex <- regexes]
+    sObserve "matches" matches
     query $ forM samples $ \sample -> inNewAssertionStack $ do
       constrain (input .== literal sample)
       status <- checkSat
       actual <- case status of
-                  Sat -> getValue (S.implode [input `R.match` regex | regex <- regexes])
-                  _   -> pure []
+                  Sat    -> getValue matches
+                  Unsat  -> pure []
+                  DSat{} -> pure []
+                  Unk    -> pure []
       pure (sample, status, actual)
   forM_ observations $ \(sample, status, actual) -> do
     assertEqual "A concrete string assignment must be satisfiable" Sat status

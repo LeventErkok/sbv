@@ -33,20 +33,18 @@
 [RECV] ((s0 (store ((as const (Array Int Bool)) false) 0 true)))
 [SEND] (get-value (s1))
 [RECV] ((s1 (store ((as const (Array Int Bool)) false) 0 true)))
-[GOOD] (define-fun s5 () (Array Int Bool) (intersection s0 s1))
-[SEND] (get-value (s5))
-[RECV] ((s5 (store ((as const (Array Int Bool)) false) 0 true)))
-[GOOD] (define-fun s6 () (Array Int Bool) (complement s1))
-[GOOD] (define-fun s7 () (Array Int Bool) (intersection s0 s6))
-[SEND] (get-value (s7))
-[RECV] ((s7 ((as const (Array Int Bool)) false)))
-[GOOD] (define-fun s8 () (Array Int Bool) (complement s0))
-[GOOD] (define-fun s9 () (Array Int Bool) (intersection s8 s1))
-[SEND] (get-value (s9))
-[RECV] ((s9 ((as const (Array Int Bool)) false)))
-[GOOD] (define-fun s10 () (Array Int Bool) (intersection s8 s6))
-[SEND] (get-value (s10))
-[RECV] ((s10 (store ((as const (Array Int Bool)) true) 0 false)))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s5 (intersection s0 s1))) s5)))
+[RECV] (((let ((s5 (intersection s0 s1))) s5) (store ((as const (Array Int Bool)) false) 0 true)))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s5 (complement s1))) (let ((s6 (intersection s0 s5))) s6))))
+[RECV] (((let ((s5 (complement s1))) (let ((s6 (intersection s0 s5))) s6)) ((as const (Array Int Bool)) false)))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s5 (complement s0))) (let ((s6 (intersection s5 s1))) s6))))
+[RECV] (((let ((s5 (complement s0))) (let ((s6 (intersection s5 s1))) s6)) ((as const (Array Int Bool)) false)))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s5 (complement s0))) (let ((s6 (complement s1))) (let ((s7 (intersection s5 s6))) s7)))))
+[RECV] (((let ((s5 (complement s0))) (let ((s6 (complement s1))) (let ((s7 (intersection s5 s6))) s7))) (store ((as const (Array Int Bool)) true) 0 false)))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

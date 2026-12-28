@@ -1,3 +1,5 @@
-Data.SBV.getValue: Check satisfiability after changing the assertion stack.
-Call checkSat or checkSatAssuming and read all values from the same model.
-If a term needs assertions, use registerFunction on it before entering the query.
+Data.SBV.getValue: This expression requires a new lookup table.
+The current model is unchanged.
+Constrain a fresh variable to equal the expression, call checkSat again,
+then read the variable.
+If you used checkSatAssuming, repeat it with the same assumptions instead.

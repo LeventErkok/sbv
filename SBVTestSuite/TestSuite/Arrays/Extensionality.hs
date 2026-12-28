@@ -12,6 +12,7 @@ module TestSuite.Arrays.Extensionality (tests) where
 import Control.Monad (when)
 import Data.List (sort)
 import Data.Maybe (fromMaybe)
+import Data.Proxy (Proxy(..))
 import Test.Tasty.HUnit (assertBool, assertEqual)
 
 import Data.SBV.Control
@@ -158,8 +159,9 @@ queryModels = do
 
 -- Trigger a model via direct equality, then request the whole
 -- composite so the decoder must process its array field.
-compositeModels :: SymVal a => (SArray Char Integer -> SBV a) -> IO [a]
+compositeModels :: forall a. SymVal a => (SArray Char Integer -> SBV a) -> IO [a]
 compositeModels wrap = runSMT $ do
+  registerType (Proxy :: Proxy a)
   a <- sArray "a"
   b <- sArray "b"
   constrain $ a .== b .&& readArray a (literal 'x') .== 5

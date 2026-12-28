@@ -44,12 +44,12 @@ module Data.SBV.Core.Symbolic
   , svMkSymVar, sWordN, sWordN_, sIntN, sIntN_
   , svToSV, svToSymSV, forceSVArg, variableContext
   , SBVExpr(..), newExpr, isCodeGenMode, isSafetyCheckingIStage, isRunIStage, isSetupIStage
-  , Cached, cache, uncache, modifyState, modifyIncState
+  , Cached, cache, uncache, lookupCachedSV, modifyState, modifyIncState
   , NamedSymVar(..), Name, UserInputs, Inputs(..), getSV, swNodeId
   , getUserName', getUserName
   , lookupInput , getSValPathCondition, extendSValPathCondition
   , getTableIndex
-  , SBVPgm(..), MonadSymbolic(..), SymbolicT, Symbolic, runSymbolic, mkNewState, runSymbolicInState, State(..), SMTDef(SMTDef), smtDefWithInfo, smtDefInfo, smtDefEq, conflictError, NameRole(..), claimName, withNewIncState, IncState(..), incrementInternalCounter, incrementFreshNameCounter
+  , SBVPgm(..), MonadSymbolic(..), SymbolicT, Symbolic, runSymbolic, mkNewState, runSymbolicInState, State(..), SMTDef(SMTDef), smtDefWithInfo, smtDefInfo, smtDefEq, conflictError, NameRole(..), claimName, IncMode(..), withNewIncState, IncState(..), incrementInternalCounter, incrementFreshNameCounter
   , inSMTMode, SBVRunMode(..), IStage(..), Result(..), ResultInp(..), UICodeKind(..), UIName(..)
   , registerKind, registerLabel, recordObservable
   , addAssertion, addNewSMTOption, imposeConstraint, internalConstraint, definingConstraint, newInternalVariable, lambdaVar, quantVar
@@ -64,7 +64,7 @@ module Data.SBV.Core.Symbolic
   ) where
 
 import Control.DeepSeq             (NFData(..))
-import Control.Monad               (when, unless)
+import Control.Monad               (void, when, unless)
 import Control.Monad.Except        (MonadError, ExceptT)
 import Control.Monad.Reader        (MonadReader(..), ReaderT, runReaderT,
                                     mapReaderT)
@@ -839,7 +839,7 @@ objectiveName (Maximize          s _)   = s
 objectiveName (AssertWithPenalty s _ _) = s
 
 -- | Which result can be read in the current solver context.
-data ModelState = NeedsCheck | AwaitingCheck | Checked CheckSatResult | AfterOptimize
+data ModelState = NeedsCheck | NewDeclarations | AwaitingCheck | Checked CheckSatResult | AfterOptimize
                 | AwaitingAbduct | HasAbduct
 
 -- | The state we keep track of as we interact with the solver
@@ -853,6 +853,7 @@ data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> 
                              , queryObjectives          :: [Objective (SV, SV)] -- ^ Goals registered with this solver. Some queries, such as safe, ignore declared goals.
                              , queryDeclAssertions      :: [(Int, [Text])]   -- ^ Assertions that came with declarations and definitions made in an assertion frame, with the
                                                                              -- depth of that frame. These need to be put back when the frame is popped, since what they are about survives.
+                             , queryNextNode            :: !Int              -- ^ First node number outside the last batch submitted to the solver.
                              , queryDefinitionsSent     :: !Int              -- ^ How many of the constraints in @progDefinitions@ we have accounted for.
                              }
 
@@ -1135,11 +1136,15 @@ newIncState = do
                       , rNewConstraints   = cstrs
                       }
 
+-- | A model read can borrow node numbers for local let bindings. None of
+-- its symbolic changes can survive, even when translation succeeds.
+data IncMode = Submit | Temporary
+
 -- | Collect one batch of declarations. Restore the enclosing buffer even
 -- on failure. If constructing the batch throws, roll back the symbolic
 -- changes too: reusing a cached node that never reached the solver is unsafe.
-withNewIncState :: State -> (State -> IO a) -> IO (IncState, a)
-withNewIncState st cont = C.mask $ \restore -> do
+withNewIncState :: IncMode -> State -> (State -> IO a) -> IO (IncState, a)
+withNewIncState mode st cont = C.mask $ \restore -> do
         old <- readIORef (rIncState st)
         new <- newIncState
         -- These are snapshots of persistent data structures, not deep copies.
@@ -1153,7 +1158,10 @@ withNewIncState st cont = C.mask $ \restore -> do
                              , save rFuncLambdaInfos, save rNoTermCheckFunctions, save rAsserts
                              ]
         writeIORef (rIncState st) new
-        r <- restore (cont st) `C.onException` sequence_ rollback
+        let cleanup = case mode of
+                        Submit    -> C.onException
+                        Temporary -> C.finally
+        r <- restore (cont st) `cleanup` sequence_ rollback
                                `C.finally` writeIORef (rIncState st) old
         pure (new, r)
 
@@ -1791,10 +1799,15 @@ registeredADT _ _                    = False
 -- the same literal or expression can hide a different Haskell declaration.
 reuseSV :: State -> Kind -> SV -> IO SV
 reuseSV st k sv = do
-   when (hasADT k) $ do
-      kinds <- readIORef (rUsedKinds (getRootState st))
-      unless (all (registeredADT kinds) (adtDefinitions k)) $ registerKind st k
+   ready <- kindRegistered st k
+   unless ready $ registerKind st k
    pure sv
+
+kindRegistered :: State -> Kind -> IO Bool
+kindRegistered st k
+  | hasADT k = do kinds <- readIORef (rUsedKinds (getRootState st))
+                  pure $ all (registeredADT kinds) (adtDefinitions k)
+  | True     = pure True
   where hasADT KADT{}       = True
         hasADT (KList e)    = hasADT e
         hasADT (KSet e)     = hasADT e
@@ -2095,7 +2108,17 @@ introduceUserName st@State{runMode} (isQueryVar, isTracker) nmOrig k q sv = do
                                      $ noInteractive ["Adding a new tracker variable in interactive mode: " ++ show nm]
                       else modifyState st rinps (addUserInput sv nm)
                                      $ modifyIncState st rNewInps newInp
-                   pure $ SVal k $ Right $ cache (const (pure sv))
+                   -- Even an unconstrained input is declared. Make it available to
+                   -- getValue's lookup-only path on its very first read.
+                   let v = cache (const (pure sv))
+                   case rm of
+                     SMTMode QueryExternal    _ _ _ -> void (uncache v st)
+                     SMTMode QueryInternal    _ _ _ -> pure ()
+                     SMTMode QuerySingleCheck _ _ _ -> pure ()
+                     LambdaGen{}                    -> pure ()
+                     CodeGen                        -> pure ()
+                     Concrete{}                     -> pure ()
+                   pure $ SVal k (Right v)
 
    where -- The following can be rather slow if we keep reusing the same prefix, but I doubt it'll be a problem in practice
          -- Also, the following will fail if we span the range of integers without finding a match, but your computer would
@@ -2427,21 +2450,39 @@ variableContext st (SVal _ (Right (Cached f))) = do SV _ (NodeId (ctx, _, _)) <-
                                                     pure ctx
 variableContext _  (SVal _ (Left _))           = pure globalSBVContext
 
+-- | Probe the root only. A miss must not evaluate the computation: getValue
+-- needs to take its snapshot before any new nodes can be allocated.
+lookupCachedSV :: State -> SVal -> IO (Maybe SV)
+lookupCachedSV st (SVal _ (Right (Cached f))) = lookupCache st f (pure . Just) (const (pure Nothing))
+lookupCachedSV st (SVal k (Left c)) = do
+        hit <- Map.lookup c <$> readIORef (rconstMap st)
+        case hit of
+          Nothing -> pure Nothing
+          Just{}  -> do ready <- kindRegistered st k
+                        pure $ if ready then hit else Nothing
+
 -- | Check ownership before caching a node. A query can send it straight to
 -- the solver without building an expression or waiting for the final context
 -- check in @runSymbolicInState@. Cache hits have already passed this check.
 uncache :: Cached SV -> State -> IO SV
-uncache (Cached f) st = do
+uncache (Cached f) st = lookupCache st f pure $ \insert -> do
+        r <- f st
+        checkContext (sbvContext st) r
+        insert r
+        pure r
+
+-- Share the stable-name lookup with the read-only probe.
+lookupCache :: State -> (State -> IO SV) -> (SV -> IO a) -> ((SV -> IO ()) -> IO a) -> IO a
+lookupCache st f hit miss = do
         let rCache = rSVCache st
         stored <- readIORef rCache
         sn <- f `seq` makeStableName f
         let h = hashStableName sn
+            insert r = R.modifyIORef' rCache (IMap.insertWith (\_ old -> (sn, r) : old) h [(sn, r)])
         case (h `IMap.lookup` stored) >>= (sn `lookup`) of
-          Just r  -> pure r
-          Nothing -> do r <- f st
-                        checkContext (sbvContext st) r
-                        R.modifyIORef' rCache (IMap.insertWith (\_ old -> (sn, r) : old) h [(sn, r)])
-                        pure r
+          Just r  -> hit r
+          Nothing -> miss insert
+{-# INLINE lookupCache #-}
 
 -- | Representation of SMTLib Program versions. As of June 2015, we're dropping support
 -- for SMTLib1, and supporting SMTLib2 only. We keep this data-type around in case

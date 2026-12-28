@@ -91,14 +91,19 @@ regexes = nub $ atoms
 -- code points to compiled C. Literal folding is checked as a third evaluator.
 membershipAgreement :: Assertion
 membershipAgreement = withSystemTempDirectory "sbv-c-regex-agreement" $ \dir -> do
+  let unexpected status = error $ "Unexpected regex reference status: " ++ show status
   expected <- runSMT $ do
     input <- sString "input"
+    let matches = SL.implode [input `R.match` r | r <- regexes]
+    sObserve "matches" matches
     query $ forM samples $ \sample -> inNewAssertionStack $ do
       constrain (input .== literal sample)
       status <- checkSat
       case status of
-        Sat -> getValue (SL.implode [input `R.match` r | r <- regexes])
-        _   -> error $ "Unexpected regex reference status: " ++ show status
+        Sat     -> getValue matches
+        Unsat   -> unexpected status
+        DSat{}  -> unexpected status
+        Unk     -> unexpected status
   forM_ (zip samples expected) $ \(sample, values) ->
     assertEqual ("Literal regex agreement: " ++ show sample) (map Just values)
                 [unliteral (literal sample `R.match` r) | r <- regexes]

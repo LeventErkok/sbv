@@ -32,26 +32,26 @@
                      true)
               1
               true)))
-[GOOD] (define-fun s3 () (Array Int Bool) (complement s0))
-[SEND] (get-value (s3))
-[RECV] ((s3 (store (store (store (store ((as const (Array Int Bool)) true) 4 false) 3 false)
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s3 (complement s0))) s3)))
+[RECV] (((let ((s3 (complement s0))) s3) (store (store (store (store ((as const (Array Int Bool)) true) 4 false) 3 false)
                      2
                      false)
               1
               false)))
-[GOOD] (define-fun s4 () (Array Int Bool) (complement s3))
-[SEND] (get-value (s4))
-[RECV] ((s4 (store (store (store (store ((as const (Array Int Bool)) false) 4 true) 3 true)
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s3 (complement s0))) (let ((s4 (complement s3))) s4))))
+[RECV] (((let ((s3 (complement s0))) (let ((s4 (complement s3))) s4)) (store (store (store (store ((as const (Array Int Bool)) false) 4 true) 3 true)
                      2
                      true)
               1
               true)))
-[GOOD] (define-fun s5 () (Array Int Bool) (intersection s3 s0))
-[SEND] (get-value (s5))
-[RECV] ((s5 ((as const (Array Int Bool)) false)))
-[GOOD] (define-fun s6 () (Array Int Bool) (union s3 s0))
-[SEND] (get-value (s6))
-[RECV] ((s6 ((as const (Array Int Bool)) true)))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s3 (complement s0))) (let ((s4 (intersection s3 s0))) s4))))
+[RECV] (((let ((s3 (complement s0))) (let ((s4 (intersection s3 s0))) s4)) ((as const (Array Int Bool)) false)))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s3 (complement s0))) (let ((s4 (union s3 s0))) s4))))
+[RECV] (((let ((s3 (complement s0))) (let ((s4 (union s3 s0))) s4)) ((as const (Array Int Bool)) true)))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

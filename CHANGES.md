@@ -14,10 +14,13 @@
         Use `getTestValues` for custom formats.
 
       - `getValue`, `getModel`, `getFunction`, `getObservables` and `getAssignment` require
-        an explicit satisfiability check. Recheck after adding constraints or calling
-        `push`, `pop` or `resetAssertions`. The implicit check in `getValue` could switch
-        models or drop assumptions. For terms that need assertions, such as `select`
-        tables, use `registerFunction` before `query`.
+        an explicit satisfiability check. Recheck after adding constraints, declarations
+        or definitions, or calling `push`, `pop` or `resetAssertions`.
+
+      - `getValue` rejects terms that would change the solver state, even on Z3.
+        Before checking, use `registerType` for new sorts such as tuples or `Maybe`,
+        or constrain a fresh variable to the term and read that variable afterwards.
+        An implicit recheck could switch models or drop assumptions.
 
       - `getUnsatCore`, `getProof` and `getInterpolantMathSAT` require an `Unsat` result
         for the current assertion stack.

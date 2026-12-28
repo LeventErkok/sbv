@@ -32,14 +32,12 @@
                      true)
               1
               true)))
-[GOOD] (define-fun s3 () (Array Int Bool) ((as const (Array Int Bool)) false))
-[GOOD] (define-fun s4 () Bool (= s0 s3))
-[SEND] (get-value (s4))
-[RECV] ((s4 false))
-[GOOD] (define-fun s5 () (Array Int Bool) (complement s0))
-[GOOD] (define-fun s6 () Bool (= s3 s5))
-[SEND] (get-value (s6))
-[RECV] ((s6 false))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s3 ((as const (Array Int Bool)) false))) (let ((s4 (= s0 s3))) s4))))
+[RECV] (((let ((s3 ((as const (Array Int Bool)) false))) (let ((s4 (= s0 s3))) s4)) false))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s4 ((as const (Array Int Bool)) false))) (let ((s3 (complement s0))) (let ((s5 (= s3 s4))) s5)))))
+[RECV] (((let ((s4 ((as const (Array Int Bool)) false))) (let ((s3 (complement s0))) (let ((s5 (= s3 s4))) s5))) false))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

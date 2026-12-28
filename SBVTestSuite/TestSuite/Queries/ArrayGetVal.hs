@@ -6,8 +6,7 @@
 -- Maintainer: erkokl@gmail.com
 -- Stability : experimental
 --
--- Making sure array get-value works, since we might send extra asserts after
--- check-sat.
+-- An array read built after check-sat must stay local to get-value.
 -----------------------------------------------------------------------------
 
 {-# LANGUAGE ScopedTypeVariables #-}

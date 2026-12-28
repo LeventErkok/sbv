@@ -38,15 +38,12 @@
                      true)
               1
               true)))
-[GOOD] (define-fun s6 () Bool (select s1 s0))
-[GOOD] (define-fun s7 () Bool (not s6))
-[SEND] (get-value (s7))
-[RECV] ((s7 false))
-[GOOD] (define-fun s8 () (Array Int Bool) (complement s1))
-[GOOD] (define-fun s9 () Bool (select s8 s0))
-[GOOD] (define-fun s10 () Bool (not s9))
-[SEND] (get-value (s10))
-[RECV] ((s10 true))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s6 (select s1 s0))) (let ((s7 (not s6))) s7))))
+[RECV] (((let ((s6 (select s1 s0))) (let ((s7 (not s6))) s7)) false))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s6 (complement s1))) (let ((s7 (select s6 s0))) (let ((s8 (not s7))) s8)))))
+[RECV] (((let ((s6 (complement s1))) (let ((s7 (select s6 s0))) (let ((s8 (not s7))) s8))) true))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

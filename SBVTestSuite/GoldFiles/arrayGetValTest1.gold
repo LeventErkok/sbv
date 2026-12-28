@@ -23,12 +23,9 @@
 [GOOD] ; --- formula ---
 [SEND] (check-sat)
 [RECV] sat
-[GOOD] (define-fun s1 () Int 1)
-[GOOD] (define-fun s2 () Int 2)
-[GOOD] (define-fun s3 () (Array Int Int) (store s0 s1 s2))
-[GOOD] (define-fun s4 () Int (select s3 s1))
-[SEND] (get-value (s4))
-[RECV] ((s4 2))
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s1 1)) (let ((s2 2)) (let ((s3 (store s0 s1 s2))) (let ((s4 (select s3 s1))) s4))))))
+[RECV] (((let ((s1 1)) (let ((s2 2)) (let ((s3 (store s0 s1 s2))) (let ((s4 (select s3 s1))) s4)))) 2))
 *** Solver   : Z3
 *** Exit code: ExitSuccess
 

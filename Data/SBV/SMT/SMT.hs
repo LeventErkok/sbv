@@ -1192,6 +1192,8 @@ runSolver cfg ctx execPath opts pgm continuation
                              -- The program we just sent accounts for everything we know of so far
                              pInfo <- readIORef (rProgInfo ctx)
 
+                             nextNode <- readIORef (rctr ctx)
+
                              -- Prepare the query context and ship it off
                              let qs = QueryState { queryAsk                 = ask
                                                  , querySend                = send
@@ -1202,6 +1204,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                                  , queryAssertionStackDepth = 0
                                                  , queryObjectives          = []
                                                  , queryDeclAssertions      = []
+                                                 , queryNextNode            = nextNode
                                                  , queryDefinitionsSent     = length (progDefinitions pInfo)
                                                  }
                                  qsp = rQueryState ctx

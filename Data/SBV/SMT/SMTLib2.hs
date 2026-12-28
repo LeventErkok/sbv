@@ -16,7 +16,7 @@
 
 {-# OPTIONS_GHC -Wall -Werror #-}
 
-module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, declUserFuns, constructTables, tableName, tableInitializer
+module Data.SBV.SMT.SMTLib2(cvt, cvtExp, cvtCV, cvtInc, IncCommand(..), renderInc, declUserFuns, constructTables, tableName, tableInitializer
                            , setSMTOption, kindRestrictions, declAssertions, definitionAssertions, smtAssert, trailingComment) where
 
 import Control.Monad (mapAndUnzipM)
@@ -523,42 +523,51 @@ smtAssert cfg isSoft attrs expr
   | True
   = (if isSoft then "(assert-soft " else "(assert ") <> addAnnotations attrs expr <> ")"
 
+-- | Only the bindings of SBV nodes can be scoped inside a get-value.
+-- Keep this distinction at the point where we decide what to emit.
+data IncCommand = Binding (SV, Text) (Maybe Text)
+                | DeclareTypes [Kind] Text
+                | Command String Text
+
+-- | Render an incremental command for ordinary submission.
+renderInc :: SMTConfig -> IncCommand -> [Text]
+renderInc cfg (Binding b c)      = defineFun cfg b c
+renderInc _   (DeclareTypes _ t) = [t]
+renderInc _   (Command _ t)      = [t]
+
 -- | Convert in a query context.
 -- NB. We do not store everything in @newKs@ below, but only what we need
 -- to do as an extra in the incremental context. See `Data.SBV.Core.Symbolic.registerKind`
 -- for a list of what we include, in case something doesn't show up
 -- and you need it!
-cvtInc :: SMTLibIncConverter [Text]
+cvtInc :: SMTLibIncConverter [IncCommand]
 cvtInc curProgInfo inps newKs (allConsts, consts) tbls uis defs (SBVPgm asgnsSeq) cstrs cfg =
-            -- any new settings?
-               settings
-            -- Tuples precede ADTs that may use them, as in non-incremental output.
-            -- Only declare the new sizes; old sizes persist.
-            <> concatMap declTuple (findTupleArities newKs)
-            -- Rationals precede ADTs that may contain rational fields.
-            <> (if containsRationals newKs then declRationals else [])
-            -- sorts
-            <> declADT [(s, pks, cs) | k@(KADT s pks cs) <- newKinds, not (isRoundingMode k)]
-            -- In the staged ADT.Param.queryE, Z3 times out if the integer
-            -- shortcut is used for a predicate introduced after check-sat.
-            <> declValidity CheckRational curProgInfo
-            -- constants
-            <> concatMap (declConst cfg) consts
-            -- inputs
-            <> concatMap declInp inps
-            -- table declarations
-            <> tableDecls
-            -- uninterpreteds
-            <> concatMap (declUI curProgInfo) uis
-            -- user defined functions
-            <> concatMap T.lines userDefs
-            -- expressions
-            <> declDefs curProgInfo cfg tableMap M.empty knownConsts (F.toList asgnsSeq)
-            -- table setups
-            <> concat tableAssigns
-            -- extra constraints
-            <> map (\(isSoft, attr, v) -> smtAssert cfg isSoft attr (cvtSV v)) (F.toList cstrs)
+               map (DeclareTypes newKinds) typeCommands
+            <> concatMap (constantBinding cfg bind) consts
+            <> map (Command "a new input") (concatMap declInp inps)
+            <> map (Command "a new lookup table") tableDecls
+            <> [Command ("declaring " ++ nm) t | ui@(nm, _) <- uis, t <- declUI curProgInfo ui]
+            <> map (Command ("defining " ++ intercalate ", " (map fst defs))) (concatMap T.lines userDefs)
+            <> expressionBindings binding curProgInfo cfg tableMap M.empty knownConsts (F.toList asgnsSeq)
+            <> map (Command "initializing a lookup table") (concat tableAssigns)
+            <> [Command "a new assertion" (smtAssert cfg isSoft attr (cvtSV v)) | (isSoft, attr, v) <- F.toList cstrs]
   where newKinds = Set.toList newKs
+
+        -- SMT-LIB requires ground, quantifier-free terms in get-value.
+        -- Keep binders in named definitions, outside a local read.
+        bind b c = [Binding b c]
+        binding (SBVApp (ArrayInit (Right _)) _) = global "an array lambda"
+        binding (SBVApp QuantifiedBool{} _)      = global "a quantified formula"
+        binding _                                = bind
+        global why b c = map (Command why) (defineFun cfg b c)
+
+        -- Tuples and rationals precede ADTs that may use them.
+        typeCommands = settings
+                    <> concatMap declTuple (findTupleArities newKs)
+                    <> (if containsRationals newKs then declRationals else [])
+                    <> declADT [(s, pks, cs) | k@(KADT s pks cs) <- newKinds, not (isRoundingMode k)]
+                    -- The integer shortcut times out in the staged ADT.Param.queryE on Z3.
+                    <> declValidity CheckRational curProgInfo
 
         (_, userDefs) = declUserFuns defs
 
@@ -589,10 +598,15 @@ definitionAssertions cfg info consts tbls (SBVPgm asgns) =
   where (tableMap, _, _) = constructTables consts tbls
 
 declDefs :: ProgInfo -> SMTConfig -> TableMap -> M.Map SV Text -> [(SV, CV)] -> [(SV, SBVExpr)] -> [Text]
-declDefs info cfg tableMap scaled consts assignments = concatMap decl assignments
+declDefs info cfg = expressionBindings (const (defineFun cfg)) info cfg
+
+expressionBindings :: (SBVExpr -> (SV, Text) -> Maybe Text -> [a])
+                   -> ProgInfo -> SMTConfig -> TableMap -> M.Map SV Text -> [(SV, CV)] -> [(SV, SBVExpr)] -> [a]
+expressionBindings emit info cfg tableMap scaled consts assignments = concatMap decl assignments
   where convert = cvtExp cfg info tableMap consts assignments
-        decl (s, SBVApp (Label m) [e]) = defineFun cfg (s, cvtSV e) (Just $ T.pack m)
-        decl (s, e)                    = defineFun cfg (s, M.findWithDefault (convert e) s scaled) Nothing
+        decl (s, e@(SBVApp (Label m) [v])) = emit e (s, cvtSV v) (Just $ T.pack m)
+        decl (s, e)                        = emit e (s, M.findWithDefault (convert e) s scaled) Nothing
+{-# INLINE expressionBindings #-}
 
 -- A line break ends an SMT-LIB comment and can turn the rest of a label
 -- or name into commands. Keep the original name for model lookup.
@@ -615,11 +629,15 @@ defineFun cfg (s, def) mbComment
 
 -- Declare constants. NB. We don't declare true/false; but just inline those as necessary
 declConst :: SMTConfig -> (SV, CV) -> [Text]
-declConst cfg (s, c)
+declConst cfg = constantBinding cfg (defineFun cfg)
+
+constantBinding :: SMTConfig -> ((SV, Text) -> Maybe Text -> [a]) -> (SV, CV) -> [a]
+constantBinding cfg emit (s, c)
   | s == falseSV || s == trueSV
   = []
   | True
-  = defineFun cfg (s, cvToSMTLibWith (solverRoundingMode cfg) c) Nothing
+  = emit (s, cvToSMTLibWith (solverRoundingMode cfg) c) Nothing
+{-# INLINE constantBinding #-}
 
 -- Make a function equality of nm against the internal function fun
 mkRelEq :: Text -> (Text, Text) -> Kind -> Text

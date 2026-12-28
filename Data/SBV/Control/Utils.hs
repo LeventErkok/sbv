@@ -75,7 +75,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , GeneralizedCV(..), ExtCV(..)
                               )
 
-import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, recordObservable, State(..), svToSV, symbolicEnv, SymbolicT, ADTOp(..), SeqOp(..)
+import Data.SBV.Core.Symbolic ( IncState(..), IncMode(..), lookupCachedSV, withNewIncState, recordObservable, State(..), svToSV, symbolicEnv, SymbolicT, ADTOp(..), SeqOp(..)
                               , MonadQuery(..), QueryContext(..), VarContext(..), ModelState(..)
                               , registerLabel, svMkSymVar, validationRequested, checkMeasureContext
                               , isSafetyCheckingIStage, isSetupIStage, isRunIStage, IStage(..), QueryT(..)
@@ -88,13 +88,13 @@ import Data.SBV.Core.Symbolic ( IncState(..), withNewIncState, recordObservable,
 
 import Data.SBV.Core.AlgReals    (mergeAlgReals, AlgReal(..), RealPoint(..), isExactRational)
 import Data.SBV.Core.SizedFloats (fpZero, fpFromInteger, fpFromFloat, fpFromDouble)
-import Data.SBV.Core.Kind        (smtType, hasUninterpretedSorts, containsFloats, containsRationalIn, substituteADTVars, adtDefinitions, modelFieldKind)
+import Data.SBV.Core.Kind        (showBaseKind, smtType, hasUninterpretedSorts, containsFloats, containsRationalIn, substituteADTVars, adtDefinitions, modelFieldKind)
 import Data.SBV.Core.Concrete    (maxSMTChar, setNonElements)
 import Data.SBV.Core.Operations  (svNot, svNotEqual, svOr, svEqual, svStrongEqual, svInteger)
 
 import Data.SBV.SMT.SMT     (showModel, parseCVs, SatModel, AllSatResult(..), allSatTracksFunction, allSatFunctionNotes, OptimizeResult(..))
 import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
-import Data.SBV.SMT.SMTLib2 (setSMTOption, declAssertions, smtAssert, tableInitializer, definitionAssertions)
+import Data.SBV.SMT.SMTLib2 (IncCommand(..), renderInc, setSMTOption, declAssertions, smtAssert, tableInitializer, definitionAssertions)
 import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, alignPlain, debug
                             , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
@@ -178,43 +178,44 @@ checkSMTKinds cfg info kinds
   | True = ()
   where backend = solver cfg
 
+-- | Both submission and getValue must agree on exactly what this batch emits.
+batchCommands :: SMTConfig -> State -> ProgInfo -> IncState -> IO ([IncCommand], [T.Text])
+batchCommands cfg st progInfo is = do
+        let arrange (i, (at, rt, es)) = ((i, at, rt), es)
+        inps        <- reverse <$> readIORef (rNewInps is)
+        ks          <- readIORef (rNewKinds is)
+        allConsts   <- readIORef (rconstMap st)
+        cnsts       <- mapToSortedList <$> readIORef (rNewConsts is)
+        tbls        <- map arrange . mapToSortedList <$> readIORef (rNewTbls is)
+        newUIs      <- readIORef (rNewUIs is)
+        newDefns    <- readIORef (rNewDefns is)
+        as          <- readIORef (rNewAsgns is)
+        constraints <- readIORef (rNewConstraints is)
+
+        let uis         = Map.toAscList (Map.withoutKeys newUIs (Map.keysSet newDefns))
+            definitions = Map.toAscList newDefns
+
+        pure ( toIncSMTLib cfg progInfo inps ks (allConsts, cnsts) tbls uis definitions as constraints cfg
+             , mergeSExpr $ declAssertions progInfo (map getSV inps) uis
+             )
+
 -- | Send a checked batch to the solver.
 syncUpSolver :: (MonadIO m, MonadQuery m) => SMTConfig -> State -> ProgInfo -> IncState -> m ()
 syncUpSolver cfg st progInfo is = do
-        -- newConst also registers each new constant in the global map.
-        newConsts <- io $ readIORef (rNewConsts is)
-        allConsts <- io $ readIORef (rconstMap st)
-
-        ls  <- io $ do let arrange (i, (at, rt, es)) = ((i, at, rt), es)
-                       inps        <- reverse <$> readIORef (rNewInps is)
-                       ks          <- readIORef (rNewKinds is)
-                       tbls        <- map arrange . mapToSortedList <$> readIORef (rNewTbls is)
-                       newUIs      <- readIORef (rNewUIs is)
-                       newDefns    <- readIORef (rNewDefns is)
-                       as          <- readIORef (rNewAsgns is)
-                       constraints <- readIORef (rNewConstraints is)
-
-                       let cnsts       = mapToSortedList newConsts
-                           defineSet   = Map.keysSet newDefns
-                           uis         = Map.toAscList (Map.withoutKeys newUIs defineSet)
-                           definitions = Map.toAscList newDefns
-
-                       pure ( toIncSMTLib cfg progInfo inps ks (allConsts, cnsts) tbls uis definitions as constraints cfg
-                            , mergeSExpr $ declAssertions progInfo (map getSV inps) uis
-                            )
-
-        mapM_ (send True) $ mergeSExpr (fst ls)
+        (commands, assertions) <- io $ batchCommands cfg st progInfo is
+        mapM_ (send True) $ mergeSExpr (concatMap (renderInc cfg) commands)
 
         QueryState{queryAssertionStackDepth = depth, queryDefinitionsSent} <- getQueryState
 
         -- Any new constraints that define a value? These are already sent as a part of the program above.
         let newDefinitions = ["(assert " <> showText sv <> ")" | sv <- drop queryDefinitionsSent (progDefinitions progInfo)]
 
-        modifyQueryState $ \qs -> qs { queryDefinitionsSent = length (progDefinitions progInfo) }
+        next <- io $ readIORef (rctr st)
+        modifyQueryState $ \qs -> qs { queryDefinitionsSent = length (progDefinitions progInfo), queryNextNode = next }
 
         -- If we made any of these in an assertion frame, remember the assertions: What they are about (declarations,
         -- definitions) survives when that frame is popped, but the assertions do not. See 'Data.SBV.Control.pop'.
-        let keep = snd ls ++ newDefinitions
+        let keep = assertions ++ newDefinitions
         unless (depth == 0 || null keep) $
            modifyQueryState $ \qs -> qs { queryDeclAssertions = (depth, keep) : queryDeclAssertions qs }
 
@@ -370,12 +371,22 @@ restoreDefinitionAssertions = do
       pure $ definitionAssertions cfg info (mapToSortedList consts) tables pgm
     mapM_ (send True) assertions
 
+-- Every top-level node must belong to the initial program or a submitted
+-- batch. Check before a read and before advancing the counter in a later
+-- batch, so an unsent cache entry can never become a valid solver name.
+checkSubmitted :: State -> Int -> IO ()
+checkSubmitted st next = do
+  allocated <- readIORef (rctr st)
+  when (allocated /= next) $
+    error "Data.SBV: The symbolic state contains nodes that have not been sent to the solver."
+
 -- | Generalization of 'Data.SBV.Control.inNewContext'
 inNewContext :: (MonadIO m, MonadQuery m) => (State -> IO a) -> m a
 inNewContext act = do
   st  <- queryState
-  cfg <- getConfig
-  (batch, (info, r)) <- io $ withNewIncState st $ \s -> do
+  QueryState{queryConfig = cfg, queryNextNode} <- getQueryState
+  io $ checkSubmitted st queryNextNode
+  (batch, (info, r)) <- io $ withNewIncState Submit st $ \s -> do
     previous <- progValidity <$> readIORef (rProgInfo s)
     result   <- act s
     progInfo <- readIORef (rProgInfo s)
@@ -434,23 +445,24 @@ queryDebug msgs = do QueryState{queryConfig} <- getQueryState
 -- parsed the reply. Changing the assertion stack invalidates either result.
 trackAsserts :: (MonadIO m, MonadQuery m) => T.Text -> m ()
 trackAsserts s
-   | starts "(check-sat"  = update $ const AwaitingCheck
-   | starts "(get-abduct" = update $ const AwaitingAbduct
-   | starts "(declare-"   = update endAbduction
+   | starts "(get-value"                     = pure ()
+   | starts "(check-sat"                     = update $ const AwaitingCheck
+   | starts "(get-abduct"                    = update $ const AwaitingAbduct
+   | starts "(declare-" || starts "(define-" = update $ invalidate NewDeclarations
    | any starts ["(assert", "(push", "(pop", "(reset-assertions"]
-   = update invalidate
-   | True                 = pure ()
+   = update $ invalidate NeedsCheck
+   | True                                    = pure ()
   where starts   = (`T.isPrefixOf` T.dropWhile isSpace s)
         update f = do State{rModelState} <- queryState
                       liftIO $ modifyIORef' rModelState f
 
-        invalidate AfterOptimize = AfterOptimize
-        invalidate _             = NeedsCheck
-
-        -- A declaration also ends cvc5's abduct enumeration.
-        endAbduction AwaitingAbduct = NeedsCheck
-        endAbduction HasAbduct      = NeedsCheck
-        endAbduction other          = other
+        invalidate reason Checked{}       = reason
+        invalidate reason NewDeclarations = reason
+        invalidate _      AfterOptimize   = AfterOptimize
+        invalidate _      NeedsCheck      = NeedsCheck
+        invalidate _      AwaitingCheck   = NeedsCheck
+        invalidate _      AwaitingAbduct  = NeedsCheck
+        invalidate _      HasAbduct       = NeedsCheck
 
 -- | Both ordinary checks and checks with assumptions replace the last result.
 recordCheckSatResult :: (MonadIO m, MonadQuery m) => CheckSatResult -> m ()
@@ -568,7 +580,7 @@ retrieveResponse userTag mbTo = do
 
              loop []
 
--- | Check the assertion stack at the public model readers. Rechecking
+-- | Check the solver state at the public model readers. Rechecking
 -- implicitly could switch models between reads or drop assumptions.
 requireModel :: (MonadIO m, MonadQuery m) => String -> m ()
 requireModel caller = do
@@ -582,24 +594,23 @@ requireModel caller = do
     AfterOptimize  -> error $ prefix ++ "Call checkSat after getOptimizeResult or inspect the returned models directly."
     AwaitingAbduct -> error $ prefix ++ "Read the pending abduct response first."
     HasAbduct      -> error $ prefix ++ "Call checkSat after getAbduct before reading a model."
-    NeedsCheck     -> error $ unlines $
+    NewDeclarations -> error $ unlines
+      [ prefix ++ "A declaration or definition was sent since the last satisfiability check."
+      , "Call checkSat again or repeat checkSatAssuming with the same assumptions."
+      ]
+    NeedsCheck     -> error $ unlines
       [ prefix ++ "Check satisfiability after changing the assertion stack."
       , "Call checkSat or checkSatAssuming and read all values from the same model."
-      ] ++ ["If a term needs assertions, use registerFunction on it before entering the query." | caller == "getValue"]
+      ]
   where prefix = "Data.SBV." ++ caller ++ ": "
 
 -- | Generalization of 'Data.SBV.Control.getValue'
 getValue :: (MonadIO m, MonadQuery m, SymVal a) => SBV a -> m a
 getValue s = do
-
-      sv <- inNewContext (`sbvToSV` s)
-
-      -- Check after translating the term: SBV itself can emit assertions
-      -- (e.g., a table initializer, see #682).
       requireModel "getValue"
 
-      -- Are we in an optimization context? If so, we must ensure that the model is not in an extended field
-      QueryState{queryObjectives = objs} <- getQueryState
+      -- An optimized model may contain extended values.
+      QueryState{queryObjectives = objs, queryConfig, queryNextNode} <- getQueryState
       unless (null objs) $ do
          ovs <- getObjectiveValues
          case [() | (_, ExtendedCV _) <- ovs] of
@@ -624,8 +635,58 @@ getValue s = do
                               , ""
                               ] ++ map ("    " ++) (lines (show mdl)))
 
-      cv <- getValueCV Nothing sv
-      pure $ fromCV cv
+      st <- queryState
+      io $ checkSubmitted st queryNextNode
+      io (lookupCachedSV st (unSBV s)) >>= \case
+        Just sv -> fromCV <$> getValueCV Nothing sv
+        Nothing -> do
+          queryDebug ["[getValue] Translating a temporary expression"]
+          term <- io $ localValue queryConfig st s
+          case term of
+            Left sv   -> fromCV <$> getValueCV Nothing sv
+            Right rhs -> fromCV <$> getLocalValue (kindOf s) rhs
+
+-- A cache miss can still hash-cons to a known node. Otherwise bind each
+-- new node once, in dependency order. The only thing to escape the scope
+-- of the snapshot is an existing node or the fully rendered term.
+localValue :: SMTConfig -> State -> SBV a -> IO (Either SV T.Text)
+localValue cfg st s = snd <$> withNewIncState Temporary st translate
+  where translate ctx = do
+          previous <- progValidity <$> readIORef (rProgInfo ctx)
+          observed <- S.length <$> readIORef (rObservables ctx)
+          sv       <- sbvToSV ctx s
+          info     <- readIORef (rProgInfo ctx)
+          kinds    <- readIORef (rUsedKinds ctx)
+          let !_ = checkSMTKinds cfg info kinds
+              new = progValidity info `Map.difference` previous
+          batch <- readIORef (rIncState ctx)
+          (commands, _) <- batchCommands cfg ctx info{progValidity = new} batch
+
+          -- Observations have no SMT command of their own, but rolling
+          -- one back silently would lose its entry in getObservables.
+          count <- S.length <$> readIORef (rObservables ctx)
+          when (count /= observed) $ rejected "a new observable" advice
+          case commands of
+            [] -> pure (Left sv)
+            _  -> do bs <- mapM binding commands
+                     let !term = T.concat (bs ++ [showText sv, T.replicate (length bs) ")"])
+                     pure (Right term)
+
+        binding (Binding (v, rhs) _) = pure $ "(let ((" <> showText v <> " " <> rhs <> ")) "
+        binding (DeclareTypes ks _)  = rejected ("declaring " ++ types ks)
+                                                "Use registerType for the required type, then call checkSat again."
+        binding (Command why _)      = rejected why advice
+
+        types [] = "a new type predicate"
+        types ks = intercalate ", " (map (T.unpack . showBaseKind) ks)
+
+        advice = "Constrain a fresh variable to equal the expression, call checkSat again,\nthen read the variable."
+        rejected why hint = error $ unlines
+          [ "Data.SBV.getValue: This expression requires " ++ why ++ "."
+          , "The current model is unchanged."
+          , hint
+          , "If you used checkSatAssuming, repeat it with the same assumptions instead."
+          ]
 
 -- | A class which allows for sexpr-conversion to functions
 class (HasKind r, SatModel r) => SMTFunction fun a r | fun -> a r where
@@ -1435,28 +1496,45 @@ isInvalidSetKey si = go
 -- | Generalization of 'Data.SBV.Control.getValueCV'
 getValueCV :: (MonadIO m, MonadQuery m) => Maybe Int -> SV -> m CV
 getValueCV mbi s
-  | kindOf s /= KReal
-  = getValueCVHelper mbi s
-  | True
-  = do cfg <- getConfig
+  | kindOf s == KReal = readRealValue (show s) (getValueCVHelper mbi s)
+  | True              = getValueCVHelper mbi s
+
+-- Solvers can rewrite the echoed let term. Require exactly one pair, and
+-- retain the strict name check in extractValue for ordinary model reads.
+getLocalValue :: (MonadIO m, MonadQuery m) => Kind -> T.Text -> m CV
+getLocalValue k term
+  | k == KReal = readRealValue (T.unpack term) readTerm
+  | True       = readTerm
+  where readTerm = do
+          let cmd = "(get-value (" <> term <> "))"
+              bad = unexpected "get-value" cmd ("a value binding for kind: " ++ show k) Nothing
+          r <- ask cmd
+          si <- queryState >>= getSInfo
+          parse r bad $ \case
+            EApp [EApp [_, val]] | Just cv <- recoverKindedValue si k val -> pure cv
+            _ -> bad r Nothing
+
+readRealValue :: (MonadIO m, MonadQuery m) => String -> m CV -> m CV
+readRealValue term readTerm = do
+       cfg <- getConfig
        -- Only Z3 currently sets supportsApproxReals. This path requires
        -- its nonstandard :pp.decimal and :pp.decimal_precision options.
        if not (supportsApproxReals (capabilities (solver cfg)))
-          then getValueCVHelper mbi s
+          then readTerm
           else do send True "(set-option :pp.decimal false)"
-                  rep1 <- getValueCVHelper mbi s
+                  rep1 <- readTerm
                   send True   "(set-option :pp.decimal true)"
                   send True $ "(set-option :pp.decimal_precision " <> showText (printRealPrec cfg) <> ")"
-                  rep2 <- getValueCVHelper mbi s
+                  rep2 <- readTerm
 
                   -- Do not leave decimals on: Whatever is read next has to come as it is. A rational, by itself
                   -- or inside something else, is not recognized as one if it comes as a decimal that is cut off.
                   send True "(set-option :pp.decimal false)"
 
-                  let bad = unexpected "getValueCV" "get-value" ("a real-valued binding for " ++ show s) Nothing (show (rep1, rep2)) Nothing
+                  let bad = unexpected "getValueCV" "get-value" ("a real-valued binding for " ++ term) Nothing (show (rep1, rep2)) Nothing
 
                   case (rep1, rep2) of
-                    (CV KReal (CAlgReal a), CV KReal (CAlgReal b)) -> pure $ CV KReal (CAlgReal (mergeAlgReals ("Cannot merge real-values for " ++ show s) a b))
+                    (CV KReal (CAlgReal a), CV KReal (CAlgReal b)) -> pure $ CV KReal (CAlgReal (mergeAlgReals ("Cannot merge real-values for " ++ term) a b))
                     _                                              -> bad
 
 -- | Retrieve value from the solver

@@ -38,17 +38,16 @@
                      true)
               1
               true)))
-[GOOD] (define-fun s6 () (Array Int Bool) (store s1 s0 true))
-[SEND] (get-value (s6))
-[RECV] ((s6 (store (store (store (store ((as const (Array Int Bool)) false) 4 true) 3 true)
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s6 (store s1 s0 true))) s6)))
+[RECV] (((let ((s6 (store s1 s0 true))) s6) (store (store (store (store ((as const (Array Int Bool)) false) 4 true) 3 true)
                      1
                      true)
               2
               true)))
-[GOOD] (define-fun s7 () (Array Int Bool) (complement s1))
-[GOOD] (define-fun s8 () (Array Int Bool) (store s7 s0 true))
-[SEND] (get-value (s8))
-[RECV] ((s8 (store (store (store (store ((as const (Array Int Bool)) true) 4 false) 3 false)
+[getValue] Translating a temporary expression
+[SEND] (get-value ((let ((s6 (complement s1))) (let ((s7 (store s6 s0 true))) s7))))
+[RECV] (((let ((s6 (complement s1))) (let ((s7 (store s6 s0 true))) s7)) (store (store (store (store ((as const (Array Int Bool)) true) 4 false) 3 false)
                      1
                      false)
               2

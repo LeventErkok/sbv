@@ -78,7 +78,9 @@ tests = testGroup "Basics.NativeChar"
       result <- runSMT $ do
         s <- sString_
         constrain $ s .== "ABC"
-        query $ ensureSat >> getValue (L.map (C.chr . (+ 1) . C.ord) s)
+        mapped <- sString_
+        constrain $ mapped .== L.map (C.chr . (+ 1) . C.ord) s
+        query $ ensureSat >> getValue mapped
       assertEqual "mapped characters" "BCD" result
   , testCase "unevaluated seq.map model" mappedModel
   , testCase "native SMT" nativeSMT

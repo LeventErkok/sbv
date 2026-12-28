@@ -450,14 +450,18 @@ retrieveResponse :: String -> Maybe Int -> Query [String]
 retrieveResponse = Trans.retrieveResponse
 
 -- | Get the value of a term in the current model. Check satisfiability first
--- and again after adding constraints or calling 'push', 'pop' or 'resetAssertions'.
+-- and again after adding constraints, making declarations or definitions, or
+-- calling 'push', 'pop' or 'resetAssertions'.
 -- A new check can change the model, so read all related values after the same check.
 -- After 'Data.SBV.Control.Unk', a solver may supply a candidate model. Such a model need
 -- not satisfy all constraints.
 --
--- Some terms, such as a 'Data.SBV.select' table, need assertions when first
--- translated. Use @registerFunction term@ before entering the query or bind
--- the term to a fresh variable with a constraint before checking satisfiability.
+-- New expressions such as @x + 1@ are evaluated in the current model.
+-- If an expression needs a new sort, use 'Data.SBV.registerType' before
+-- the check. If it needs declarations or assertions, such as a new
+-- 'Data.SBV.select' table, constrain a fresh variable to equal the expression
+-- before the check, then read that variable. A rejected read leaves the
+-- current model unchanged.
 --
 -- NB. For a version which generalizes over the underlying monad, see 'Data.SBV.Trans.Control.getValue'
 getValue :: SymVal a => SBV a -> Query a
