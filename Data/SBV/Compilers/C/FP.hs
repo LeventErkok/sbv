@@ -162,7 +162,7 @@ arbitraryFPRuntime cfg ks asgns
          , not (exactNativeFPCast (floatCastKind cfg fr) (floatCastKind cfg to)) = [FloatCast fr to]
        casts (_, SBVApp castOp@(KindCast fr to) _)
          | Nothing <- mappedRealFloorWidth cfg castOp
-         , mappedFloatCast cfg fr to = [FloatCast fr to]
+         , needsFloatHelper cfg fr to = [FloatCast fr to]
        casts _ = []
 
        floatCasts = nub (concatMap casts asgns)
@@ -274,7 +274,7 @@ arbitraryFPExpr cfg consts op svs resultKind args
 
        isSupportedCast = case op of
          IEEEFP (FP_Cast fr to _) -> supportedFPCast cfg fr to
-         KindCast fr to          -> mappedFloatCast cfg fr to
+         KindCast fr to          -> needsFloatHelper cfg fr to
          _                        -> False
 
        unsupported = error $ "SBV->C: arbitrary floating-point lowering does not yet support " ++ show op
@@ -498,6 +498,12 @@ floatCastKind cfg KReal = case cgReal cfg of
                            Just CgDouble -> KDouble
                            _             -> KReal
 floatCastKind cfg kind = mappedIntegerKind (cgInteger cfg) kind
+
+-- | An integral cast to a floating type can use a C cast only when both
+-- representations are native. Use the same test for calls and definitions.
+needsFloatHelper :: CgConfig -> Kind -> Kind -> Bool
+needsFloatHelper cfg fr to = mappedFloatCast cfg fr to || isFP to
+                          || ((isFloat to || isDouble to) && (isWideBV fr || isExactGMPKind cfg fr))
 
 -- | Test whether a cast crosses an explicitly mapped floating representation,
 -- including integer mappings used as a floating-point source or destination.

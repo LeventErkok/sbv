@@ -132,6 +132,17 @@ tests = testGroup "CodeGeneration.CgTests"
   , escapedValueLabels
   , testCase "execute IEEE native floating-point remainders" nativeFloatingRemainders
   , testCase "strong scalar equality" strongScalarEquality
+  , goldenString "cgMappedEquality" $ withSystemTempDirectory "sbv-mapped-equality" $ \dir ->
+      compileProgramAndRunGenerated dir "mappedEquality" $ do
+        cgIntegerSize 16
+        cgSRealType CgDouble
+        cgSetDriverValues [7, 3]
+        i <- cgInput "i" :: SBVCodeGen SInteger
+        r <- cgInput "r" :: SBVCodeGen SReal
+        cgOutput "integerEqual"     (i .=== 7)
+        cgOutput "integerDifferent" (i ./== 7)
+        cgOutput "realEqual"        (r .=== 4)
+        cgOutput "realDifferent"    (r ./== 4)
   , testCase "cons and transform strings" stringCons
   , goldenString "cgStringListIndex" $ withSystemTempDirectory "sbv-string-index" $ \dir -> do
       result <- compileProgramAndRunGenerated dir "stringListIndex" $ do
@@ -183,6 +194,18 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "compare lists and strings with nil by length" emptySequenceComparisons
   , arrayCollectionComparisons
   , testCase "preserve external prototypes in libraries" libraryExternalPrototypes
+  , goldenString "cgNumericCasts" $ withSystemTempDirectory "sbv-casts" $ \dir ->
+      compileProgramAndRunGenerated dir "numericCasts" $ do
+        cgSetDriverValues [7, 2 ^ (64 :: Int), 13]
+        cgSRealType CgDouble
+        x <- cgInput "x" :: SBVCodeGen SWord8
+        y <- cgInput "y" :: SBVCodeGen (SWord 65)
+        z <- cgInput "z" :: SBVCodeGen SInteger
+        cgOutput "half"  (sFromIntegral x :: SFPHalf)
+        cgOutput "wide"  (sFromIntegral y :: SFloat)
+        cgOutput "exact" (sFromIntegral z :: SDouble)
+        cgReturn         (sFromIntegral z :: SReal)
+  , renderFailures
   , testCase "reject empty or conflicting libraries before rendering" libraryValidation
   , testCase "terminate on failed library preconditions and assertions" libraryRuntimeFailures
   , testCase "reject invalid and reserved public C names before rendering" publicCNameValidation
@@ -853,6 +876,27 @@ emptySequenceComparisons = withSystemTempDirectory "sbv-empty-sequence" $ \dir -
     , "}"
     ]
   runEmbeddedCaller dir "compareEmpty"
+
+-- | Force failures in the last part of a header or driver, after a valid
+-- library component, to check that no earlier file has been written.
+renderFailures :: TestTree
+renderFailures = testGroup "reject incomplete C output"
+  [ testCase (part ++ if library then " library" else " standalone") $
+      withSystemTempDirectory "sbv-render" $ \dir -> do
+        let generate | library = void $ compileToCLib (Just dir) "checkedLibrary" [("valid", cgReturn sTrue), ("bad", program)]
+                     | True    = compileToC (Just dir) "bad" program
+        expectSBVError [message] generate
+        assertEqual "Rendering failed after writing files" [] =<< listDirectory dir
+  | library <- [False, True]
+  , (part, message, program) <- [ ("header", "missing prototype", badHeader)
+                                , ("driver", "missing seed",      badDriver)
+                                ]
+  ]
+ where badHeader = do cgAddPrototype [error "missing prototype"]
+                      cgReturn sTrue
+       badDriver = do cgSetDriverValues [error "missing seed"]
+                      x <- cgInput "x" :: SBVCodeGen SWord8
+                      cgReturn x
 
 -- | Reject direct and nested array comparisons, including sequence operations
 -- that implicitly compare elements and comparisons inside defined functions.

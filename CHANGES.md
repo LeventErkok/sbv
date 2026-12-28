@@ -181,12 +181,14 @@
 
   * Fixed `complement` on `SWord 1` in both C backends.
 
-  * Fixed `.===` and `./==` on Booleans and native bit-vectors in generated C,
-    along with `(.:)`, `map` and `filter` on strings.
+  * Fixed `.===` and `./==` in generated C for Booleans, native bit-vectors,
+    mapped integers and mapped reals, along with `(.:)`, `map` and `filter` on strings.
 
   * Generated C supports tuple equality, indexing an `SList String` and `distinct` on ADTs.
 
-  * C generation checks driver values and external identifiers before writing files.
+  * C generation checks driver values and external identifiers and renders the
+    complete program or library before writing files.
+    Fixed `sFromIntegral` in generated C for wide integers and floating-point formats.
     Only library components that use LibBF include its header.
     Empty-list `minimum` and `maximum` and failed `lookup` now report a runtime error.
 

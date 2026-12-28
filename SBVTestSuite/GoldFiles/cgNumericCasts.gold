@@ -1,0 +1,4 @@
+numericCasts(7, y, z, &half, &wide, &exact) = 0x1.ap+3
+  half =0x0000000000004700
+  wide = 0x1p+64
+  exact = 0x1.ap+3

@@ -43,6 +43,7 @@ module Data.SBV.Compilers.CodeGen (
         , cgGenerateDriver, cgGenerateMakefile, codeGen, renderCgPgmBundle
         ) where
 
+import Control.DeepSeq           (deepseq)
 import Control.Monad             (filterM, replicateM, unless)
 import Control.Monad.Trans       (MonadIO(liftIO), lift)
 import Control.Monad.State.Lazy  (MonadState, StateT(..), modify')
@@ -477,14 +478,14 @@ codeGen l cgConfig nm (SBVCodeGen comp) = do
 
 -- | Render a code-gen bundle to a directory or to stdout
 renderCgPgmBundle :: Maybe FilePath -> (CgConfig, CgPgmBundle) -> IO ()
-renderCgPgmBundle Nothing        (_  , bundle)              = print bundle
-renderCgPgmBundle (Just dirName) (cfg, CgPgmBundle _ files) = do
+renderCgPgmBundle Nothing        (_  , bundle)              = let contents = show bundle in contents `deepseq` putStrLn contents
+renderCgPgmBundle (Just dirName) (cfg, CgPgmBundle _ files) = rendered `deepseq` do
 
         b <- doesDirectoryExist dirName
         unless b $ do unless overWrite $ putStrLn $ "Creating directory " ++ show dirName ++ ".."
                       createDirectoryIfMissing True dirName
 
-        dups <- filterM (\fn -> doesFileExist (dirName </> fn)) (map fst files)
+        dups <- filterM (\fn -> doesFileExist (dirName </> fn)) (map fst rendered)
 
         goOn <- case (overWrite, dups) of
                   (True, _) -> pure True
@@ -496,15 +497,19 @@ renderCgPgmBundle (Just dirName) (cfg, CgPgmBundle _ files) = do
                                   resp <- getLine
                                   pure $ map toLower resp `isPrefixOf` "yes"
 
-        if goOn then do mapM_ renderFile files
+        if goOn then do mapM_ renderFile rendered
                         unless overWrite $ putStrLn "Done."
                 else putStrLn "Aborting."
 
   where overWrite = cgOverwriteGenerated cfg
 
-        renderFile (f, (_, ds)) = do let fn = dirName </> f
-                                     unless overWrite $ putStrLn $ "Generating: " ++ show fn ++ ".."
-                                     writeFile fn (render' (vcat ds))
+        -- Force the final bundle, including merged headers and drivers, before
+        -- opening any output file. Reuse the rendered contents when writing.
+        rendered = [(f, render' (vcat ds)) | (f, (_, ds)) <- files]
+
+        renderFile (f, contents) = do let fn = dirName </> f
+                                      unless overWrite $ putStrLn $ "Generating: " ++ show fn ++ ".."
+                                      writeFile fn contents
 
 -- | An alternative to Pretty's @render@, which might have "leading" white-space in empty lines. This version
 -- eliminates such whitespace.

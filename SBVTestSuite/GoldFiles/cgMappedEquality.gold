@@ -1,0 +1,5 @@
+mappedEquality(0x0007, 3.0, &integerEqual, &integerDifferent, &realEqual, &realDifferent) ->
+  integerEqual = 1
+  integerDifferent = 0
+  realEqual = 0
+  realDifferent = 1

@@ -437,11 +437,10 @@ The following distinctions apply equally to standalone functions and libraries:
   a single exact value. A native real mapping explicitly opts into approximate
   arithmetic; it does not choose an approximation for an algebraic literal.
 
-These unsupported cases report an explicit diagnostic during generation,
-including retained private-function and array-lambda bodies. Validation of an
-entire library precedes file output: a rejected component does not leave earlier
-components partially written. This is not a filesystem transaction; an I\/O
-failure while writing otherwise valid output can still leave files behind.
+SBV diagnoses unsupported operations during generation, including those in
+defined functions and array lambdas. It renders the complete program or
+library, including the header and driver, before writing any files.
+An I\/O failure during writing can still leave partial output.
 Already constant-folded or eliminated operations do not require a lowering.
 Runtime failures and caller preconditions are separate contracts, described
 above; in particular, violating the RNE entry requirement is not diagnosed.

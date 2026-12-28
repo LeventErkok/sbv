@@ -2808,6 +2808,11 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
         -- for And/Or, translate to boolean versions if on boolean kind
         p And [a, b] | kindOf (hd "And" opArgs) == KBool = a <+> text "&&" <+> b
         p Or  [a, b] | kindOf (hd "Or"  opArgs) == KBool = a <+> text "||" <+> b
+        -- GMP handles exact integers and reals above. For mapped values,
+        -- strong equality still agrees with ordinary equality.
+        p (Equal True) args
+          | kindOf (hd "Equal" opArgs) `elem` [KUnbounded, KReal]
+          = p (Equal False) args
         p o [a, b]
           | Just co <- lookup o cBinOps
           = a <+> text co <+> b

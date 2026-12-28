@@ -48,6 +48,7 @@ import Data.SBV.Compilers.C.BV         (isWideBV, mappedIntegerKind)
 import Data.SBV.Compilers.C.Lowering   (CLowering, CRequirement(..), expressionLowering)
 import Data.SBV.Compilers.CodeGen      (CgConfig(..))
 import Data.SBV.Core.Data
+import Data.SBV.Core.Kind              (isSomeKindOfFloat)
 import Data.SBV.Core.Symbolic          (NROp(..))
 
 -- | Test whether a kind uses the exact GMP representation under this
@@ -175,8 +176,7 @@ gmpExpr cfg op svs resultKind args
   | IEEEFP{} <- op
   = Nothing
   | KindCast fr to <- op
-  , Just{} <- cgReal cfg
-  , KReal `elem` [fr, to]
+  , isSomeKindOfFloat to || (KReal `elem` [fr, to] && not (isExactGMPKind cfg KReal))
   = Nothing
   | LkUp{} <- op
   = Nothing
