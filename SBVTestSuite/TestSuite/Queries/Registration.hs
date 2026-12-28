@@ -265,6 +265,7 @@ tests = testGroup "Queries.Registration"
         forM_ [250000, 250001, 500000, 1000000] $ \us -> timeout us ensureSat
       unlines . filter (isPrefixOf "[SEND, TimeOut: ") . lines <$> readFile logFile
   , queryAbducts
+  , queryNames
   , tableTests
   , fallbackTests
   ]
@@ -934,6 +935,49 @@ queryRawChecks = testGroup "queryRawChecks" $ map testsFor [("z3", z3), ("cvc5",
                 expectQueryError "Data.SBV.getValue" $ getValue x
                 expectQueryError "Data.SBV.getUnsatCore" getUnsatCore
           ]
+
+queryNames :: TestTree
+queryNames = testGroup "query result names"
+  [ goldenString "queryNames_assignment" $ do
+      result <- runSMT $ do
+        setOption $ ProduceAssignments True
+        x <- sInteger "x"
+        namedConstraint "positive" (x .> 0)
+        query $ do
+          namedConstraint "s999" (x .< 4)
+          ensureSat
+          getAssignment
+      pure $ show (sort result) ++ "\n"
+  , goldenString "queryNames_core" $ do
+      result <- runSMT $ do
+        setOption $ ProduceUnsatCores True
+        x <- sInteger "x"
+        namedConstraint "__assumption_proxy_s99_101" (x .> 0)
+        query $ do
+          _ <- checkSatAssuming [x .< 0]
+          getUnsatCore
+      pure $ show result ++ "\n"
+  , goldenString "queryNames_abduct" $ runSMTWith cvc5 $ do
+      setOption $ ProduceAbducts True
+      x <- sInteger "first input"
+      y <- sInteger "y"
+      constrain $ x .>= 0
+      query $ do
+        first  <- getAbduct Nothing "abd" (x + y .>= 2)
+        second <- getAbductNext
+        pure $ unlines [first, second]
+  , testCase "rename only free symbols in an abduct" $ do
+      let body = "(define-fun abd () Bool (let ((s0 s0)) (= s0 \"s0\")))"
+          change cmd | T.pack "(get-abduct " `T.isPrefixOf` cmd
+                     = T.pack $ "(echo \"" ++ concatMap escape body ++ "\")"
+                     | True = cmd
+          escape '"' = "\"\""
+          escape c   = [c]
+      result <- runSMTWith z3{smtLib2Compliant = False, solver = (solver z3){preprocess = change}} $ do
+        x <- sString "x"
+        query $ getAbduct Nothing "abd" (x .== literal "s0")
+      result == "(define-fun abd () Bool (let ((s0 x)) (= s0 \"s0\")))" @? result
+  ]
 
 -- cvc5 can continue enumerating abducts for the old assertions after a reset.
 queryAbducts :: TestTree

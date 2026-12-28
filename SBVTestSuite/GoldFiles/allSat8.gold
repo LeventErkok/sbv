@@ -34,27 +34,15 @@ Looking for solution 1
 [RECV] sat
 [SEND] (get-value (f))
 [RECV] ((f (lambda ((x!1 Int)) (+ 1 x!1))))
+[GOOD] (declare-fun sbv.internal.allSat.1.fun.0.arg.0 () Int)
+[GOOD] (define-fun sbv.internal.allSat.1.fun.0.reject () Bool
+         (distinct (f sbv.internal.allSat.1.fun.0.arg.0)
+          (let ((x!1 sbv.internal.allSat.1.fun.0.arg.0)) (+ 1 x!1))
+         ))
+[GOOD] (define-fun sbv.internal.allSat.1.reject () Bool sbv.internal.allSat.1.fun.0.reject)
+[GOOD] (assert sbv.internal.allSat.1.reject)
+Looking for solution 2
+[SEND] (check-sat)
+[RECV] unsat
 *** Solver   : Z3
-*** Exit code: ExitFailure (-15)
-
-EXCEPTION CAUGHT:
-
-*** allSat: Unsupported: Building a rejecting instance for:
-***
-***     f :: SInteger -> SInteger
-***     f x = x + 1
-***
-*** At this time, SBV cannot compute allSat when the model has a non-table definition.
-***
-*** You can ignore specific functions via the 'isNonModelVar' filter:
-***
-***    allSatWith z3{isNonModelVar = (`elem` ["f"])} ...
-***
-*** Or you can ignore all uninterpreted functions for all-sat purposes using the 'allSatTrackUFs' parameter:
-***
-***    allSatWith z3{allSatTrackUFs = False} ...
-***
-*** You can see the response from the solver by running with the '{verbose = True}' option.
-***
-*** NB. If this is a use case you'd like SBV to support, please get in touch!
-
+*** Exit code: ExitSuccess

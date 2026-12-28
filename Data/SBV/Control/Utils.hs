@@ -39,7 +39,7 @@ module Data.SBV.Control.Utils (
 
 import Data.List  (sortOn, partition, groupBy, intercalate, isPrefixOf, isSuffixOf, nub, genericReplicate, mapAccumL)
 
-import Data.Char      (chr, ord, isPunctuation, isSpace, isDigit)
+import Data.Char      (chr, ord, isPunctuation, isSpace, isDigit, isHexDigit)
 import Data.Function  (on)
 import Data.Bifunctor (first)
 
@@ -69,7 +69,7 @@ import Data.SBV.Core.Data     ( SV(..), trueSV, falseSV, CV(..), trueCV, falseCV
                               , newExpr, SBVExpr(..), Op(..), SBV(..)
                               , SolverContext(..), SBool, Objective(..), SolverCapabilities(..), capabilities
                               , Result(..), SMTProblem(..), trueSV, SymVal(..), SBVPgm(..), Solver(..), SMTSolver(..), SBVRunMode(..)
-                              , SBVType(..), forceSVArg, (.=>)
+                              , SBVType(..), forceSVArg
                               , RCSet(..), QuantifiedBool(..), ArrayModel(..), SInfo(..), getSInfo
                               , GeneralizedCV(..), ExtCV(..)
                               )
@@ -1397,7 +1397,14 @@ getUICVal mbi (nm, (_, _, t)) = case t of
 
 -- | Generalization of 'Data.SBV.Control.getUIFunCVAssoc'
 getUIFunCVAssoc :: forall m. (MonadIO m, MonadQuery m) => Maybe Int -> (String, (Bool, Maybe [String], SBVType)) -> m (Either String ([([CV], CV)], CV))
-getUIFunCVAssoc mbi (nm, (isCurried, mbArgs, typ)) = do
+getUIFunCVAssoc mbi ui = first fst <$> getUIFunInterpretation mbi ui
+
+-- A non-table interpretation has two uses. Show the Haskell rendering
+-- in the model, but keep the original SMT-LIB for blocking it in allSat.
+type FunctionInterpretation = Either (String, String) ([([CV], CV)], CV)
+
+getUIFunInterpretation :: (MonadIO m, MonadQuery m) => Maybe Int -> (String, (Bool, Maybe [String], SBVType)) -> m FunctionInterpretation
+getUIFunInterpretation mbi (nm, (isCurried, mbArgs, typ)) = do
   let modelIndex = case mbi of
                      Nothing -> ""
                      Just i  -> " :model_index " ++ show i
@@ -1423,7 +1430,7 @@ getUIFunCVAssoc mbi (nm, (isCurried, mbArgs, typ)) = do
       toRes = recoverKindedValue si rt
 
       -- if we fail to parse, we'll return this answer as the string
-      fallBack e = formatFunctionResponse e r nm isCurried mbArgs
+      fallBack e = (formatFunctionResponse e r nm isCurried mbArgs, r)
 
       -- In case we end up in the pointwise scenario, boolify the result
       -- as that's the only type we support here.
@@ -1682,7 +1689,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                     mkVar nmt = error $ "Data.SBV: Impossible happened; allSat.mkVar. Unexpected: " ++ show nmt
                                 uiVars <- io $ S.fromList <$> mapM mkVar allUiRegs
                                 fastAllSat (S.length uiVars) allModelInputs (uiVars S.>< extractVars) (uiVars S.>< vars) cfg start
-                        else    loop topState (allUiFuns, uiFuns) allUiRegs allModelInputs vars (not (null usorts)) cfg start
+                        else    loop (allUiFuns, uiFuns) allUiRegs allModelInputs vars (not (null usorts)) cfg start
 
    where finalize cnt cfg sofar extra
                 = when (allSatPrintAlong cfg) $ do
@@ -1868,7 +1875,7 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
          -- All sat loop. This is slower, as it implements the reject-the-previous model and loop around logic. But
          -- it can handle uninterpreted sorts; so we keep it here as a fall-back.
-         loop topState (allUiFuns, uiFunsToReject) allUiRegs allInputs vars hasUSorts cfg = go (1::Int)
+         loop (allUiFuns, uiFunsToReject) allUiRegs allInputs vars hasUSorts cfg = go (1::Int)
            where go :: Int -> AllSatResult -> m AllSatResult
                  go !cnt !sofar
                    | Just maxModels <- allSatMaxModelCount cfg, cnt > maxModels
@@ -1899,9 +1906,10 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                           Sat    -> do assocs <- mapM (\(sval, NamedSymVar sv n) -> do !cv <- getValueCV Nothing sv
                                                                                        pure (sv, (n, (sval, cv)))) vars
 
-                                       let getUIFun ui@(nm, (isCurried, _, t)) = do cvs <- getUIFunCVAssoc Nothing ui
-                                                                                    pure (nm, (isCurried, t, cvs))
-                                       uiFunVals <- mapM getUIFun allUiFuns
+                                       let getUIFun ui@(nm, (isCurried, _, t)) = do
+                                             v <- getUIFunInterpretation Nothing ui
+                                             pure (nm, isCurried, t, v)
+                                       functions <- mapM getUIFun allUiFuns
 
                                        uiRegVals <- mapM (\ui@(nm, _) -> (nm,) <$> getUICVal Nothing ui) allUiRegs
 
@@ -1923,95 +1931,14 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
                                            model = SMTModel { modelObjectives = []
                                                             , modelBindings   = F.toList <$> bindings
                                                             , modelAssocs     = consts ++ obs ++ inps
-                                                            , modelUIFuns     = first unBar <$> uiFunVals
+                                                            , modelUIFuns     = [(unBar n, (c, t, first fst v)) | (n, c, t, v) <- functions]
                                                             , modelUIBindings = uiBindings
                                                             }
                                            m = Satisfiable cfg model
 
-                                           -- Named constants, free variables and their fields can share a class.
-                                           inputs = uiRegSVs ++ map (snd . snd) (F.toList assocs)
-                                           (uninterpreteds, interpreteds)
-                                             | hasUSorts = partition (isUninterpreted . kindOf . fst) (concatMap modelFields inputs)
-                                             | True      = ([], inputs)
-
-                                           uiRegSVs = [(cvt n (kindOf cv), cv) | (n, cv) <- uiRegVals]
-                                             where cvt :: String -> Kind -> SVal
-                                                   cvt nm k = SVal k $ Right $ cache r
-                                                     where r st = newExpr st k (SBVApp (Uninterpreted (T.pack nm)) [])
-
-                                           -- For each interpreted variable, figure out the model equivalence
-                                           interpretedEqs :: [SVal]
-                                           interpretedEqs = [modelConstraint True sv cv | (sv, cv) <- interpreteds]
-
-                                           -- User names may already be quoted. Give each model and function
-                                           -- its own internal names, keeping the user's name only for calls.
-                                           modelName = sbvHiddenName ("allSat." ++ show cnt)
-
-                                           -- A function differs from its old table if they disagree at some input.
-                                           -- This test occurs positively in the blocking clause, so fresh constants
-                                           -- can witness the difference even in a quantifier-free logic. Give each
-                                           -- function and each blocked model its own witnesses. These SMT-only
-                                           -- declarations do not become inputs to the next round of enumeration.
-                                           uninterpretedReject :: Maybe [T.Text]
-                                           uninterpretedFuns   :: [T.Text]
-                                           (uninterpretedReject, uninterpretedFuns) = (uiReject, concat defs)
-                                               where uiReject = case rejects of
-                                                                  []  -> Nothing
-                                                                  xs  -> Just xs
-
-                                                     tracked         = [ui | ui@(nm, _) <- uiFunVals, nm `elem` uiFunsToReject]
-                                                     (rejects, defs) = unzip $ zipWith mkNotEq [(0::Int)..] tracked
-
-                                                     -- Otherwise, we have things to refute, go for it if we have a good interpretation for it
-                                                     mkNotEq _ (nm, (_, typ, Left def)) =
-                                                        error $ unlines [
-                                                            ""
-                                                          , "*** allSat: Unsupported: Building a rejecting instance for:"
-                                                          , "***"
-                                                          , "***     " ++ nm ++ " :: " ++ show typ
-                                                          , "***     " ++ def
-                                                          , "***"
-                                                          , "*** At this time, SBV cannot compute allSat when the model has a non-table definition."
-                                                          , "***"
-                                                          , "*** You can ignore specific functions via the 'isNonModelVar' filter:"
-                                                          , "***"
-                                                          , "***    allSatWith z3{isNonModelVar = (`elem` [" ++ show (unBar nm) ++ "])} ..."
-                                                          , "***"
-                                                          , "*** Or you can ignore all uninterpreted functions for all-sat purposes using the 'allSatTrackUFs' parameter:"
-                                                          , "***"
-                                                          , "***    allSatWith z3{allSatTrackUFs = False} ..."
-                                                          , "***"
-                                                          , "*** You can see the response from the solver by running with the '{verbose = True}' option."
-                                                          , "***"
-                                                          , "*** NB. If this is a use case you'd like SBV to support, please get in touch!"
-                                                          ]
-                                                     mkNotEq idx (nm, (_, SBVType ts, Right vs)) = (reject, witnesses ++ dif)
-                                                       where prefix = T.pack modelName <> ".fun." <> showText idx
-                                                             reject = prefix <> ".reject"
-
-                                                             -- convert a constant
-                                                             scv = cvToSMTLibWith (solverRoundingMode cfg)
-
-                                                             ats       = init ts
-                                                             params    = [prefix <> ".arg." <> showText i | i <- [0 .. length ats - 1]]
-                                                             witnesses = ["(declare-fun " <> p <> " () " <> smtType t <> ")" | (p, t) <- zip params ats]
-
-                                                             chain (vals, fallThru) = walk vals
-                                                               where walk []               = ["   " <> scv fallThru <> T.replicate (length vals) ")"]
-                                                                     walk ((as, r) : rest) = ("   (ite " <> cond as <> " " <> scv r) :  walk rest
-
-                                                                     cond as = "(and " <> T.unwords (zipWith eq params as) <> ")"
-                                                                     eq p a  = "(= " <> p <> " " <> scv a <> ")"
-
-                                                             dif = [ "(define-fun " <> reject <> " () Bool"
-                                                                   , "  (distinct (" <> T.pack nm <> " " <> T.unwords params <> ")"
-                                                                   ] ++ chain vs ++ ["  ))"]
-
-                                           eqs = interpretedEqs ++ partitionChanges uninterpreteds
-
-                                           disallow = case eqs of
-                                                        [] -> Nothing
-                                                        _  -> Just $ SBV $ foldr1 svOr eqs
+                                           inputs  = map (snd . snd) (F.toList assocs)
+                                           changed = inputChanges hasUSorts uiRegVals inputs
+                                           tracked = [(n, t, v) | (n, _, t, v) <- functions, n `elem` uiFunsToReject]
 
                                        when (allSatPrintAlong cfg) $ do
                                          io $ putStrLn $ "Solution #" ++ show cnt ++ ":"
@@ -2019,44 +1946,128 @@ getAllSatResult = do queryDebug ["*** Checking Satisfiability, all solutions.."]
 
                                        let resultsSoFar = sofar { allSatResults = m : allSatResults sofar }
 
-                                           -- This is clunky, but let's not generate a rejector unless we really need it
-                                           needMoreIterations
-                                                 | Just maxModels <- allSatMaxModelCount cfg, (cnt+1) > maxModels = False
-                                                 | True                                                           = True
-
-                                       -- Send function disequalities, if any:
-                                       if not needMoreIterations
+                                       if allSatMaxModelCount cfg == Just cnt
                                           then go (cnt+1) resultsSoFar
-                                          else do let uiFunRejector   = modelName ++ ".reject"
-                                                      header          = "define-fun " ++ uiFunRejector ++ " () Bool"
+                                          else do blocked <- blockModel changed (functionChanges cfg cnt tracked)
+                                                  if blocked
+                                                     then go (cnt+1) resultsSoFar
+                                                     else do finalize (cnt+1) cfg resultsSoFar Nothing
+                                                             pure resultsSoFar
 
-                                                      defineRejector []     = pure ()
-                                                      defineRejector [x]    = send True $ "(" <> T.pack header <> " " <> x <> ")"
-                                                      defineRejector (x:xs) = mapM_ (send True) $ mergeSExpr
-                                                                                                                  $  T.pack ("(" ++ header)
-                                                                                                                  :  ("        (or " <> x)
-                                                                                                                  :  ["            " <> e | e <- xs]
-                                                                                                                  ++ ["        ))"]
-                                                  rejectFuncs <- case uninterpretedReject of
-                                                                   Nothing -> pure Nothing
-                                                                   Just fs -> do mapM_ (send True) $ mergeSExpr uninterpretedFuns
-                                                                                 defineRejector fs
-                                                                                 pure $ Just uiFunRejector
+         -- Constants, variables and their fields can share an equivalence class.
+         inputChanges :: Bool -> [(String, CV)] -> [(SVal, CV)] -> Maybe SBool
+         inputChanges hasUSorts constants vars = case changes of
+           []   -> Nothing
+           ds   -> Just $ SBV $ foldr1 svOr ds
+           where inputs = [(constant n (kindOf cv), cv) | (n, cv) <- constants] ++ vars
+                 constant nm k = SVal k $ Right $ cache $ \st -> newExpr st k (SBVApp (Uninterpreted (T.pack nm)) [])
 
-                                                  -- send the disallow clause and the uninterpreted rejector:
-                                                  case (disallow, rejectFuncs) of
-                                                     (Nothing, Nothing) -> do finalize (cnt+1) cfg resultsSoFar Nothing
-                                                                              pure resultsSoFar
-                                                     (Just d,  Nothing) -> do constrain d
-                                                                              go (cnt+1) resultsSoFar
-                                                     (Nothing, Just f)  -> do send True $ "(assert " <> T.pack f <> ")"
-                                                                              go (cnt+1) resultsSoFar
-                                                     (Just d,  Just f)  -> -- This is where it gets ugly. We have an SBV and a string and we need to "or" them.
-                                                                           -- But we need a way to force 'd' to be produced. So, go ahead and force it:
-                                                                           do constrain $ d .=> d  -- NB: Redundant, but it makes sure the corresponding constraint gets shown
-                                                                              svd <- io $ svToSV topState (unSBV d)
-                                                                              send True $ "(assert (or " <> T.pack f <> " " <> showText svd <> "))"
-                                                                              go (cnt+1) resultsSoFar
+                 (uninterpreted, interpreted)
+                   | hasUSorts = partition (isUninterpreted . kindOf . fst) (concatMap modelFields inputs)
+                   | True      = ([], inputs)
+                 changes = [modelConstraint True sv cv | (sv, cv) <- interpreted] ++ partitionChanges uninterpreted
+
+         -- Return False when there is nothing left to distinguish.
+         blockModel :: Maybe SBool -> Maybe (T.Text, [T.Text]) -> m Bool
+         blockModel Nothing  Nothing          = pure False
+         blockModel (Just d) Nothing          = constrain d >> pure True
+         blockModel changed  (Just (f, defs)) = do
+           mapM_ (send True) defs
+           clause <- case changed of
+                       Nothing -> pure f
+                       Just d  -> do sv <- inNewContext (`sbvToSV` d)
+                                     pure $ "(or " <> f <> " " <> showText sv <> ")"
+           send True $ "(assert " <> clause <> ")"
+           pure True
+
+-- A function differs from its previous interpretation if there is an
+-- input where the results differ. Since each test occurs positively in
+-- a disjunction, fresh constants can witness the differences even in a
+-- quantifier-free logic. They never become SBV inputs to the next round.
+functionChanges :: SMTConfig -> Int -> [(String, SBVType, FunctionInterpretation)] -> Maybe (T.Text, [T.Text])
+functionChanges _   _   []      = Nothing
+functionChanges cfg cnt tracked = Just (name, mergeSExpr (concat defs ++ combined))
+  where prefix = T.pack $ sbvHiddenName ("allSat." ++ show cnt)
+        name   = prefix <> ".reject"
+        header = "(define-fun " <> name <> " () Bool"
+        (rejects, defs) = unzip $ zipWith difference [0::Int ..] tracked
+        combined = case rejects of
+                     []     -> []
+                     [x]    -> [header <> " " <> x <> ")"]
+                     (x:xs) -> [header, "        (or " <> x] ++ ["            " <> e | e <- xs] ++ ["        ))"]
+
+        difference idx (nm, typ@(SBVType ts), value) = (reject, witnesses ++ def)
+          where fun       = prefix <> ".fun." <> showText idx
+                reject    = fun <> ".reject"
+                params    = [fun <> ".arg." <> showText i | i <- [0 .. length ts - 2]]
+                witnesses = ["(declare-fun " <> p <> " () " <> smtType t <> ")" | (p, t) <- zip params ts]
+                def       = [ "(define-fun " <> reject <> " () Bool"
+                            , "  (distinct (" <> T.pack nm <> " " <> T.unwords params <> ")"
+                            ] ++ previous ++ ["  ))"]
+
+                previous = case value of
+                  Right (rows, deflt) -> map row rows ++ ["   " <> scv deflt <> T.replicate (length rows) ")"]
+                  Left (display, raw)
+                    | Just body <- lambdaAt nm params raw -> ["   " <> body]
+                    | True -> error $ unlines [ ""
+                                              , "*** Data.SBV.allSat: Cannot block the following function model:"
+                                              , "***     " ++ nm ++ " :: " ++ show typ
+                                              , "***     " ++ display
+                                              , "*** Expected a table or a supported closed SMT-LIB lambda."
+                                              , "*** Use isNonModelVar to ignore this function or allSatTrackUFs = False to ignore all functions."
+                                              ]
+
+                scv         = cvToSMTLibWith (solverRoundingMode cfg)
+                row (as, r) = "   (ite (and " <> T.unwords (zipWith eq params as) <> ") " <> scv r
+                eq p a      = "(= " <> p <> " " <> scv a <> ")"
+
+-- Evaluate a solver lambda at the fresh witnesses. A reference to a
+-- model-local constant or another function could change in the next
+-- model. Only reuse terms built from bound variables, exact literals and
+-- total operations. A simultaneous let avoids textual substitution.
+lambdaAt :: String -> [T.Text] -> String -> Maybe T.Text
+lambdaAt nm params reply
+  | Just (App [App [Atom actual, App [Atom "lambda", App args, body]]]) <- parseSMTTerm reply
+  , unBar actual == unBar nm
+  , Just names <- traverse binder args
+  , length names == length params
+  , closed (map unBar names) body
+  = let bind n p = App [Atom n, Atom (T.unpack p)]
+    in Just $ T.pack $ renderSMTTerm $ App [Atom "let", App (zipWith bind names params), body]
+  | True
+  = Nothing
+  where binder (App [Atom n, _]) = Just n
+        binder _                 = Nothing
+
+        closed vars (Atom a) = unBar a `elem` vars || literalAtom a
+        closed vars (App [Atom "let", App bindings, body])
+          | Just ns <- traverse binder bindings
+          = all (closedBinding vars) bindings && closed (map unBar ns ++ vars) body
+        closed _ (App [Atom "_", Atom ('b':'v':v), Atom w]) = digits v && digits w
+        closed vars (App (Atom op:args)) = op `elem` operators && all (closed vars) args
+        closed vars (App (App (Atom "_":Atom op:indices):args))
+          = op `elem` indexed && all index indices && all (closed vars) args
+        closed _ (App _) = False
+
+        closedBinding vars (App [_, rhs]) = closed vars rhs
+        closedBinding _    _              = False
+        index (Atom n) = digits n
+        index (App _)  = False
+
+        literalAtom ('#':'b':bs) = not (null bs) && all (`elem` ("01" :: String)) bs
+        literalAtom ('#':'x':xs) = not (null xs) && all isHexDigit xs
+        literalAtom ('"':_)      = True
+        literalAtom a            = a == "true" || a == "false" || digits a
+        digits s                 = not (null s) && all isDigit s
+
+        operators = concatMap words
+          [ "not => and or xor = distinct ite + - * abs <= < >= >"
+          , "concat bvnot bvneg bvand bvor bvxor bvnand bvnor bvxnor bvcomp"
+          , "bvadd bvsub bvmul bvudiv bvsdiv bvurem bvsrem bvsmod bvshl bvlshr bvashr"
+          , "bvult bvule bvugt bvuge bvslt bvsle bvsgt bvsge"
+          , "str.++ str.len str.< str.<= str.at str.substr str.contains str.prefixof str.suffixof"
+          ]
+        indexed = words "extract repeat zero_extend sign_extend rotate_left rotate_right"
 
 -- | Generalization of 'Data.SBV.Control.getUnsatAssumptions'
 getUnsatAssumptions :: (MonadIO m, MonadQuery m) => [String] -> [(String, a)] -> m [a]

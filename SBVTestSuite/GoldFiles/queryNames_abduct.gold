@@ -1,0 +1,2 @@
+(define-fun abd () Bool (= y 2))
+(define-fun abd () Bool (and (= y 1) (= y |first input|)))

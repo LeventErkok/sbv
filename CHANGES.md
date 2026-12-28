@@ -68,7 +68,8 @@
         axiom-free proofs. Termination checks reject circular or unchecked dependencies,
         unguarded recursive field accesses and recursion under quantifiers or
         `lambdaArray`. Use contracts for self-referential measures and `sCase` for
-        constructor guards.
+        constructor guards. Mutual recursion on ADTs checks structural descent
+        directly, avoiding a hang in Z3.
 
       - Use TP for infinite lists, productive functions and floating-point enumerations.
         Outside TP, use `constrain $ n ./= m` to exclude zero steps in `[n, m .. k]`.
@@ -103,13 +104,19 @@
   * Fixed `select` table names colliding with user symbols. `sEnum` now accepts
     commas and nested ranges inside expressions.
 
+  * Float equality in literal lists and nonrecursive ADTs follows Haskell for
+    signed zeros and NaNs. Use `Data.SBV.List.listEq` for symbolic lists of floats.
+
+  * `getAssignment` and `getUnsatCore` hide internal names. Abducts use input names.
+
   * `allSat` tracks equality of uninterpreted values across variables, named constants,
     tuples, ADTs and lists. It rejects blocking arrays or sets containing uninterpreted
     sorts. The summary names excluded functions and reports `Unknown`.
 
   * `allSat` handles quoted function names and quantifier-free logics such as `QF_UFBV`.
     Use the original names without SMT quoting for model lookups and `isNonModelVar`.
-    `getFunction` decodes large Z3 tables with nested `let` bindings.
+    It can also block closed function models such as `f x = x`. `getFunction`
+    decodes large Z3 tables with nested `let` bindings.
 
   * Model extraction rejects mismatched types and incomplete parses. Fixed decoding of
     character sets and rationals read after reals. Duplicate model names now get suffixes

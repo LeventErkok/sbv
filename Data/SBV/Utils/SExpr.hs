@@ -14,6 +14,7 @@
 {-# OPTIONS_GHC -Wall -Werror #-}
 
 module Data.SBV.Utils.SExpr ( SExpr(..), parseSExpr, parseSExprBinding, parseSymbolList, parseAssignments
+                            , SMTTerm(..), parseSMTTerm, renderSMTTerm
                             , startSExpr, scanCommandLine, scanReplyLine, completeSExpr, inQuotedToken, flattenSExpr
                             , parseSExprFunction, makeHaskellFunction, formatFunctionResponse
                             , unQuote, simplifyECon, roundingModeName
@@ -161,6 +162,36 @@ tokenizeWith retain inp = go inp []
          where walk !n (c:cs)
                  | not (isSpace c || c `elem` "():" || nextMode Normal c /= Normal) = walk (n+1) cs
                walk n rest = (take n src, rest)
+
+-- | We normally use 'SExpr', which normalizes solver replies to extract values.
+-- We use 'SMTTerm' only when blocking a non-table function model in @allSat@
+-- or renaming inputs in abducts. Both need to preserve the SMT-LIB syntax,
+-- including literal spellings, bit widths and singleton applications.
+-- In these two cases we parse the original reply twice, once as 'SExpr'
+-- and once as 'SMTTerm'. We never convert between the two representations.
+data SMTTerm = Atom String | App [SMTTerm]
+
+renderSMTTerm :: SMTTerm -> String
+renderSMTTerm (Atom s) = s
+renderSMTTerm (App ts) = "(" ++ unwords (map renderSMTTerm ts) ++ ")"
+
+parseSMTTerm :: String -> Maybe SMTTerm
+parseSMTTerm input = do (term, []) <- parse (tokenize input)
+                        pure term
+  where parse []        = Nothing
+        parse (")":_)   = Nothing
+        parse ("(":ts)  = args [] ts
+        parse (t:ts)    = Just (Atom (restore t), ts)
+
+        args acc (")":ts) = Just (App (reverse acc), ts)
+        args acc ts       = do (t, rest) <- parse ts
+                               args (t:acc) rest
+
+        -- The tokenizer decoded doubled quotes inside string literals.
+        restore ('"':s) = '"' : concatMap escape (init s) ++ "\""
+        restore t       = t
+        escape '"'      = "\"\""
+        escape c        = [c]
 
 -- | Unsat cores and assumption lists contain names, never values. Keep
 -- the original tokens so that e.g. -01 and -1 remain distinct.

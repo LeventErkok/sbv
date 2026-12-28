@@ -22,13 +22,12 @@ import Data.SBV.Control
 -- and we want to make @x + y >= 2@. We have:
 --
 -- >>> example
--- Got: (define-fun abd () Bool (= s1 2))
--- Got: (define-fun abd () Bool (and (= s1 1) (= s1 s0)))
--- Got: (define-fun abd () Bool (and (= s0 2) (= s1 1)))
--- Got: (define-fun abd () Bool (and (<= 1 s0) (= s1 1)))
+-- Got: (define-fun abd () Bool (= y 2))
+-- Got: (define-fun abd () Bool (and (= y 1) (= y x)))
+-- Got: (define-fun abd () Bool (and (= x 2) (= y 1)))
+-- Got: (define-fun abd () Bool (and (<= 1 x) (= y 1)))
 --
--- Note that @s0@ refers to @x@ and @s1@ refers to @y@ above. You can verify
--- that adding any of these will ensure @x + y >= 2@.
+-- Adding any of these constraints ensures @x + y >= 2@.
 example :: IO ()
 example = runSMTWith cvc5 $ do
 

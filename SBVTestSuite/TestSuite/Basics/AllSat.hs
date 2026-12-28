@@ -9,6 +9,7 @@
 -- Test suite for basic allsat calls
 -----------------------------------------------------------------------------
 
+{-# LANGUAGE DataKinds           #-}
 {-# LANGUAGE EmptyDataDeriving   #-}
 {-# LANGUAGE FlexibleContexts    #-}
 {-# LANGUAGE FlexibleInstances   #-}
@@ -25,10 +26,10 @@ import Utils.SBVTestFramework
 import Control.Monad(void)
 import Data.List (isInfixOf, isSuffixOf, sort, sortOn)
 import qualified Data.Map.Strict as Map
+import qualified Data.Text as Text
 import Data.Maybe (fromMaybe)
 import Test.Tasty.HUnit (assertEqual)
 
-import qualified Control.Exception as C
 import qualified Data.SBV.Dynamic as D
 import qualified Data.SBV.List as L
 import qualified Data.SBV.Maybe as M
@@ -256,6 +257,59 @@ functionLogic = testGroup "allSatFunctionLogic"
 
         complete r = not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
 
+-- Block a function and an ordinary input together. Either one can
+-- change independently, so rejecting a model must use a disjunction.
+mixedBlocking :: TestTree
+mixedBlocking = goldenString "allSatMixedBlocking" $ do
+  let f = uninterpret "flag" :: SBool -> SBool
+  r <- allSatWith z3{allSatMaxModelCount = Just 5} $ do
+    _ <- sBool "x"
+    pure $ f sFalse
+  not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
+  assertEqual "solutions" 4 (length (allSatResults r))
+  let pairs = [(x, fromCV @Bool $ fromMaybe def (lookup [True] [(map fromCV args, v) | (args, v) <- rows]))
+              | m <- allSatResults r, Just x <- [getModelValue "x" m :: Maybe Bool]
+              , Just (_, _, Right (rows, def)) <- [getModelUIFunValue "flag" m]]
+  pure $ unlines (map show (sort pairs))
+
+nonTable :: TestTree
+nonTable = testGroup "allSat non-table"
+  [ goldenString "allSatIdentity" $ do
+      r <- allSatWith cfg $ do
+        let f = uninterpret "f" :: SWord 2 -> SWord 2
+        constrain $ quantifiedBool $ \(Forall x) -> f x .== x
+        x <- free "x"
+        pure $ f x .== x
+      complete 4 r
+      pure $ show (sort (getModelValues "x" r :: [Maybe (WordN 2)])) ++ "\n"
+  , testCase "quoted function" $ do
+      let f = uninterpret "next value" :: SWord 16 -> SWord 16
+      r <- allSatWith cfg $ quantifiedBool $ \(Forall x) -> f x .== x + 1
+      complete 1 r
+  , testCase "integer projection" $ do
+      let f = uninterpret "f" :: SInteger -> SInteger -> SInteger
+      r <- allSatWith cfg $ quantifiedBool $ \(Forall x) (Forall y) -> f x y .== x
+      complete 1 r
+  , testCase "two possible bodies" $ do
+      let f = uninterpret "branch" :: SWord 3 -> SWord 3
+      r <- allSatWith cfg $ quantifiedBool (\(Forall x) -> f x .== x)
+                        .|| quantifiedBool (\(Forall y) -> f y .== y + 1)
+      complete 2 r
+  , testCase "reject a model-local reference" $ do
+      -- Simulate a function value that mentions a solver helper. Reusing
+      -- this as-is could silently change the previous model's meaning.
+      let change cmd | Text.pack "(get-value (f)" `Text.isPrefixOf` cmd
+                     = Text.pack "(echo \"((f (lambda ((x Int)) (+ x helper!0))))\")"
+                     | True = cmd
+          f = uninterpret "f" :: SInteger -> SInteger
+      expectSBVError ["Cannot block", "closed SMT-LIB lambda"] $
+        allSatWith cfg{smtLib2Compliant = False, solver = (solver cfg){preprocess = change}} (f 0 .== 1)
+  ]
+  where cfg = z3{allSatMaxModelCount = Just 5}
+        complete n r = do
+          not (allSatMaxModelCountReached r || allSatSolverReturnedUnknown r || allSatSolverReturnedDSat r) @? show r
+          assertEqual "solutions" n (length (allSatResults r))
+
 tests :: TestTree
 tests =
   testGroup "Basics.AllSat"
@@ -265,6 +319,8 @@ tests =
     , modelNames
     , functionNames
     , functionLogic
+    , mixedBlocking
+    , nonTable
     , testCase "unknown before the first solution" $ do
         -- Exercise both enumeration algorithms without relying on a timeout.
         let cfg = z3{solverSetOptions = [], satCmd = "(echo \"unknown\")"}
@@ -290,8 +346,9 @@ tests =
     , goldenVsStringShow "allSat5" $ fmap srt $ allSat $ \x y -> x .< y .&& y .< (4::SWord8)
     , goldenVsStringShow "allSat6" $            allSat t3
     , goldenCapturedIO   "allSat7" $ \rf -> void (allSatWith z3{verbose=True, redirectVerbose=Just rf} t4)
-    , goldenCapturedIO   "allSat8" $ \rf -> void (allSatWith z3{verbose=True, redirectVerbose=Just rf} t5)
-                                            `C.catch` (\(e :: C.SomeException) -> appendFile rf ("\nEXCEPTION CAUGHT:\n" ++ show e ++ "\n"))
+    , goldenCapturedIO   "allSat8" $ \rf -> do
+          r <- allSatWith z3{verbose=True, redirectVerbose=Just rf, allSatMaxModelCount=Just 2} t5
+          assertEqual "unique successor function" 1 (length (allSatResults r))
     ]
 
 srt :: AllSatResult -> AllSatResult

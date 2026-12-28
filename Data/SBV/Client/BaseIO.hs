@@ -114,6 +114,11 @@ allSat = Trans.allSat
 -- possibility, since the @Just@ field can equal that variable or differ from it.
 -- Blocking an array or set containing an uninterpreted sort is unsupported.
 --
+-- To distinguish functions, 'allSat' compares each new interpretation with
+-- previous ones at fresh inputs. It accepts tables and closed SMT-LIB lambdas
+-- built from supported operations, such as the identity or bit-vector addition.
+-- A body referring to another model value cannot safely be reused this way.
+--
 -- 'allSat' displays functions whose argument or result types contain
 -- uninterpreted sorts and names them in the summary. Differences in their
 -- tables do not count as separate solutions. To count distinct results at

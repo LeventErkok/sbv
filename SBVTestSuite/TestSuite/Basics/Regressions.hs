@@ -207,10 +207,82 @@ valueOf f = show <$> satWith z3 f
 data Priority = Low | Medium | High deriving (Eq, Ord, Show)
 mkSymbolic [''Priority]
 
+-- A recursive field is smaller only under the corresponding constructor guard.
+data A = A Integer | B Integer | C A A deriving Show
+mkSymbolic [''A]
+
+mutualADT :: TestTree
+mutualADT = testGroup "mutual ADT termination"
+  [ testCase "unchanged cross call" $ reject bad
+  , testCase "unguarded field" $ reject unsafe
+  , testCase "guarded fields" $ bounded $ check good
+  , testCase "unchanged extra argument" $ reject (`two` 0)
+  , testCase "decreasing extra argument" $ bounded $ check (`count` 0)
+  ]
+  where bad, badH, unsafe, unsafeH, good, goodH :: SA -> SInteger
+        bad     = smtFunction "ind"     $ \a -> ite (isC a) (bad (getC_1 a) + badH a) 0
+        badH    = smtFunction "indH"    $ \a -> 1 + bad a
+        unsafe  = smtFunction "unsafe"  $ \a -> unsafeH (getC_1 a)
+        unsafeH = smtFunction "unsafeH" $ \a -> ite (isC a) (unsafe (getC_2 a)) 0
+        good    = smtFunction "good"    $ \a -> ite (isC a) (1 + goodH (getC_1 a)) 0
+        goodH   = smtFunction "goodH"   $ \a -> ite (isC a) (1 + good (getC_2 a)) 0
+
+        two, twoH, count, countH :: SA -> SInteger -> SInteger
+        two    = smtFunction "two"    $ \a n -> twoH a n + 1
+        twoH   = smtFunction "twoH"   $ \a n -> two a n + 1
+        count  = smtFunction "count"  $ \a n -> ite (n .> 0) (countH a (n - 1)) 0
+        countH = smtFunction "countH" $ \a n -> ite (n .> 0) (count a (n - 1)) 0
+
+        reject f = bounded $ expectSBVError ["Cannot determine a termination measure for mutual recursion group"] (check f)
+        check f  = runSMTWith z3{extraArgs = ["-T:2", "-memory:512"]} $ do
+                     a <- free_ @A
+                     constrain $ f a .== (0 :: SInteger)
+                     query (pure ())
+        bounded action = do
+          result <- Timeout.timeout 6000000 action
+          result == Just () @? "Termination check timed out"
+
+floatEquality :: TestTree
+floatEquality = testGroup "nested float equality"
+  [ goldenString "regress_floatEquality" $ pure $ unlines
+      [ show (a, b) ++ " " ++ unwords [ row "Maybe"  (Just a) (Just b)
+                                      , row "Either" (Left a :: Either Float Integer) (Left b)
+                                      , row "list"   [a] [b]
+                                      , row "ADT"    (BoxF (NumF a)) (BoxF (NumF b))]
+      | (a, b) <- [(0, 1), (0, -0), (nan, nan), (1, 1)]]
+  , testCase "literal nested fields" $ do
+      forM_ [0, -0, nan, 1 :: Float] $ \a -> forM_ [0, -0, nan, 1] $ \b -> do
+        let x = [Just (a, [Right a :: Either Integer Float])]
+            y = [Just (b, [Right b])]
+        assertEqual "literal equality" (Just (x == y)) (unliteral (literal x .== literal y))
+        assertEqual "literal inequality" (Just (x /= y)) (unliteral (literal x ./= literal y))
+  , testCase "Maybe" $ assertIsThm $ \(x :: SMaybe Float) y ->
+      (x .== y) .== (M.isNothing x .&& M.isNothing y .|| M.isJust x .&& M.isJust y .&& M.fromJust x .== M.fromJust y)
+  , testCase "Either" $ assertIsThm $ \(x :: SEither Double Integer) y ->
+      (x ./= y) .== sNot (E.isLeft x .&& E.isLeft y .&& E.fromLeft x .== E.fromLeft y
+                        .|| E.isRight x .&& E.isRight y .&& E.fromRight x .== E.fromRight y)
+  , testCase "user type on cvc5" $ assert $ isTheoremWith cvc5 $ \(x :: SFloat) y ->
+      (sBoxF (sNumF x) .== sBoxF (sNumF y)) .== (x .== y)
+  , testCase "multiple fields" $ assertIsThm $ \(x :: SFloat) y i j ->
+      (sWrap (M.sJust x) i .== sWrap (M.sJust y) j) .== (x .== y .&& i .== j)
+  , testCase "different constructors" $ assertIsThm $ \(x :: SMaybe Float) ->
+      (literal Nothing .== x) .== M.isNothing x
+  , testCase "guard recursive types" $ expectSBVError ["Unsupported complicated comparison"] $
+      sat $ \(x :: SBV (Branch Float)) -> x .== x
+  , testCase "symbolic list requires listEq" $ expectSBVError ["listEq"] $
+      sat $ \(x :: SList Float) y -> x .== y
+  ]
+  where row :: SymVal a => String -> a -> a -> String
+        row nm a b = nm ++ " " ++ show (x .== y, x ./= y, x .=== y)
+          where x = literal a
+                y = literal b
+
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.Regressions"
    [ concreteTests
+   , mutualADT
+   , floatEquality
    , mkCompileTest "SBVTestSuite/TestSuite/CompileTests/SCase/InfixConstructor.hs"
    , testGroup "nested ADT order"
        [ goldenString "regress_adtOrder" $ pure $ unlines
@@ -258,8 +330,7 @@ tests = testGroup "Basics.Regressions"
        check nan nan True
        check 0 (-0) False
    , testCase "distinct on float ADTs" $
-       expectSBVError ["Unsupported complicated comparison"] $
-         sat $ \(x :: SMaybe Float) y -> distinct [x, y]
+       assertIsThm $ \(x :: SFloat) -> distinct [M.sJust x, M.sJust (-0)] .== (x ./= 0)
    , goldenString "regress_bmcInitial" $ do
        let impossible (x :: SInteger) = x .> 3 .&& x .< 1
            -- Fail immediately if the unbounded search tries to extend an empty path.
@@ -414,10 +485,8 @@ tests = testGroup "Basics.Regressions"
    , testCase "regress_storedSetParameter" $ do
          let bag k = KADT "Bag" [("a", k)] [("Bag", [KSet (KVar "a")])]
          assert $ map (needsValidity . bag) [KFloat, KBool, KChar, KString, KRational] == [True, False, False, False, True]
-   , testCase "regress_boxEq" $ rejects "Unsupported complicated comparison" $
-         proveWith z3 $ \x -> x .== 0 .=> sBoxF (sNumF x) .== sBoxF (sNumF (-0))
-   , testCase "regress_boxElem" $ rejects "Unsupported complicated comparison" $
-         proveWith z3 $ \x -> x .== 0 .=> sBoxF (sNumF x) `L.elem` L.singleton (sBoxF (sNumF (-0)))
+   , testCase "regress_boxEq" $ assertIsThm $ \x -> x .== 0 .=> sBoxF (sNumF x) .== sBoxF (sNumF (-0))
+   , testCase "regress_boxElem" $ assertIsThm $ \x -> x .== 0 .=> sBoxF (sNumF x) `L.elem` L.singleton (sBoxF (sNumF (-0)))
    , testCase "regress_boxAllSat" $ do
          let choices x = sOr [x .=== sBoxF (sNumF v) | v <- [0, -0, nan]]
          fast <- numberOfModels choices

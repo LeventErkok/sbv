@@ -37,11 +37,12 @@ import Control.Monad.IO.Class (MonadIO)
 import Data.IORef (readIORef, writeIORef)
 
 import qualified Data.Map.Strict as M
+import qualified Data.Set        as Set
 import qualified Data.Text       as T
 import qualified Data.Foldable   as F
 
 
-import Data.Char      (toLower)
+import Data.Char      (toLower, isControl)
 import Data.List      (intercalate, nubBy, partition)
 import Data.Maybe     (fromMaybe, maybeToList)
 import Data.Function  (on)
@@ -52,6 +53,7 @@ import Data.SBV.Core.Symbolic (MonadQuery(..), State(..), ModelState(..), increm
 
 import Data.SBV.SMT.SMT     (OptimizeResult(..))
 import Data.SBV.SMT.SMTLib2 (declAssertions, tableInitializer)
+import Data.SBV.SMT.SMTLibNames (hasSBVPrefix, isSBVInternalName, isReserved, isTheorySymbol, sbvHiddenName)
 import Data.SBV.SMT.Utils   (mergeSExpr)
 
 import Data.SBV.Utils.SExpr
@@ -59,7 +61,7 @@ import Data.SBV.Utils.SExpr
 import Data.SBV.Control.Types
 import Data.SBV.Control.Utils
 
-import Data.SBV.Utils.Lib       (showText, unBar)
+import Data.SBV.Utils.Lib       (showText, unBar, barify)
 import Data.SBV.Utils.PrettyNum (showNegativeNumber)
 
 -- | An Assignment of a model binding
@@ -340,7 +342,7 @@ checkSatAssumingHelper getAssumptions sBools = do
 
                                  let translate (sv, (unique, sb)) = (nm, decls, (proxy, sb))
                                         where nm    = show sv
-                                              proxy = "__assumption_proxy_" ++ nm ++ "_" ++ show unique
+                                              proxy = sbvHiddenName ("assumption." ++ nm ++ "." ++ show unique)
                                               decls = [ "(declare-const " ++ proxy ++ " Bool)"
                                                       , "(assert (= " ++ proxy ++ " " ++ nm ++ "))"
                                                       ]
@@ -565,7 +567,9 @@ getUnsatCore = do
 
         r <- ask cmd
 
-        maybe (bad r Nothing) pure (parseSymbolList r)
+        -- Z3 includes assumption literals in the core. Their proxies are
+        -- private, and checkSatAssumingWithUnsatisfiableSet reports the originals.
+        maybe (bad r Nothing) (pure . filter (not . hasSBVPrefix)) (parseSymbolList r)
 
 -- | Retrieve the unsat core if it was asked for in the configuration
 getUnsatCoreIfRequested :: (MonadIO m, MonadQuery m) => m (Maybe [String])
@@ -642,7 +646,34 @@ askAbduct caller cmd = do
    parse r bad $ \e -> do
      State{rModelState} <- queryState
      io $ writeIORef rModelState (abductState e)
-     pure $ serialize False e
+     inputs <- F.toList <$> getTopLevelInputs
+     pure $ displayAbduct inputs r
+
+-- Replace free input symbols only in the body. Keep the solver spelling
+-- when a user name would be ambiguous or captured by a local binder.
+displayAbduct :: [NamedSymVar] -> String -> String
+displayAbduct inputs r
+  | Just term@(App [Atom "define-fun", nm, App [], ty, body]) <- parseSMTTerm r
+  = let used = Set.fromList (symbols term)
+    in renderSMTTerm $ App [Atom "define-fun", nm, App [], ty, rename (names used) body]
+  | True
+  = r
+  where symbols (Atom a) = [unBar a]
+        symbols (App ts) = concatMap symbols ts
+
+        names used = M.fromList [(show sv, barify n) | NamedSymVar sv name <- inputs, let n = T.unpack name
+                                                     , not (null n || isReserved n || isTheorySymbol n || Set.member n used)
+                                                     , not (any (\c -> isControl c || c == '|' || c == '\\') n)]
+
+        rename env (Atom a) = Atom (M.findWithDefault a (unBar a) env)
+        rename env (App [op@(Atom f), App bs, body])
+          | f `elem` ["let", "exists", "forall", "lambda"]
+          = let bound = [unBar b | App [Atom b, _] <- bs]
+                rhs (App [b, v]) | f == "let" = App [b, rename env v]
+                rhs binding                   = binding
+            in App [op, App (map rhs bs), rename (foldr M.delete env bound) body]
+        rename _ t@(App (Atom "match":_)) = t
+        rename env (App ts)               = App (map (rename env) ts)
 
 -- | Generalization of 'Data.SBV.Control.getInterpolantZ3'. Use this version with Z3.
 getInterpolantZ3 :: (MonadIO m, MonadQuery m) => [SBool] -> m String
@@ -697,7 +728,12 @@ getAssignment = do
                                   ]
 
         r <- ask cmd
-        maybe (bad r Nothing) pure (parseAssignments r)
+        -- Z3 also reports the Boolean nodes behind named constraints.
+        -- A user can legitimately name a constraint "s999".
+        State{rUsedLbls} <- queryState
+        labels <- io $ readIORef rUsedLbls
+        let visible (n, _) = Set.member n labels || not (isSBVInternalName n || hasSBVPrefix n)
+        maybe (bad r Nothing) (pure . filter visible) (parseAssignments r)
 
 -- | Make an assignment. The type 'Assignment' is abstract, the result is typically passed
 -- to 'mkSMTResult':

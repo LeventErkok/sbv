@@ -94,7 +94,7 @@ import Data.Bits   (Bits(..))
 import Data.Int    (Int8, Int16, Int32, Int64)
 import Data.Kind   (Type, Constraint)
 import Data.List   (stripPrefix, intersect, nub, genericLength, genericIndex, unzip4, unzip5, unzip6, unzip7
-                   , intercalate, dropWhileEnd, isPrefixOf, partition, nubBy
+                   , intercalate, dropWhileEnd, isPrefixOf, partition
 #if !MIN_VERSION_base(4,20,0)
                    , foldl'
 #endif
@@ -2074,6 +2074,8 @@ isGuardedRecursive barFuncNms LambdaInfo{liAssignments, liOutput, liConsts} = al
     -- All the uses must be guarded. (A call that is not used at all is fine.)
     isGuarded sv = maybe True (all (== Guarded) . Set.toList) (Map.lookup sv uses)
 
+data Recursion = Self | Mutual [LambdaInfo]
+
 -- | Generate candidate measures based on parameter kinds.
 -- For lists and strings, including tuple fields, we use @length@. For integer args, we use @abs@. For recursive ADTs, we use @sbv.dt.size@.
 -- ADT size measures are tried first (most likely to succeed for structural recursion).
@@ -2081,14 +2083,30 @@ isGuardedRecursive barFuncNms LambdaInfo{liAssignments, liOutput, liConsts} = al
 -- For two or more scalar candidates, we also try lexicographic (tuple) measures
 -- using all pairs and triples, which handles functions like Ackermann that
 -- decrease lexicographically.
-guessMeasures :: [(Quantifier, SV)] -> [(String, MeasureEval, Maybe Int)]
-guessMeasures params = map (\(d, f, mi) -> (d, MeasureEval f, mi)) (adtSingles ++ otherSingles ++ summed) ++ lexPairs ++ lexTriples
+guessMeasures :: Recursion -> [(Quantifier, SV)] -> [(String, MeasureEval, Maybe Int)]
+guessMeasures recursion params = map (\(d, f, mi) -> (d, MeasureEval f, mi)) (adtSingles ++ otherSingles ++ summed) ++ lexPairs ++ lexTriples
   where
     singles :: [(String, [SVal] -> SInteger, Maybe Int)]
-    singles = concatMap mkCandidates (zip [0..] params)
+    singles = case recursion of
+                Self     -> candidates
+                Mutual{} -> otherSingles
+
+    -- In mutual recursion we check ADT projections structurally. Including
+    -- recursive size functions in sums or tuples would still make the solver
+    -- unfold them while attempting to prove non-negativity.
+    candidates = concatMap mkCandidates [(i, p) | (i, p) <- zip [0..] params, applicable i (kindOf (snd p))]
+
+    -- A mutual measure applies to every member. Only project arguments
+    -- present with the same kind at that position in every signature.
+    applicable i k = case recursion of
+                       Self         -> True
+                       Mutual infos -> all matches infos
+      where matches info = case drop i (liParams info) of
+                             (_, sv):_ -> kindOf sv == k
+                             []        -> False
 
     -- ADT size measures are most likely to succeed for ADT-recursive functions, so try them first
-    (adtSingles, otherSingles) = partition (\(_, _, mi) -> isJust mi) singles
+    (adtSingles, otherSingles) = partition (\(_, _, mi) -> isJust mi) candidates
 
     lengthCandidate :: String -> Kind -> ([SVal] -> SVal) -> (String, [SVal] -> SInteger, Maybe Int)
     lengthCandidate arg elemK getSeq = ("length " ++ arg, measure, Nothing)
@@ -2240,8 +2258,8 @@ data StructuralDecrease = GuardedSubterms | UnguardedAccessor | CheckWithSolver
 -- | A chain of accessors selects a strict subterm only when each accessor
 -- sees its own constructor on every path to the recursive call. Otherwise
 -- it can return anything, including the original argument.
-structuralDecrease :: String -> LambdaInfo -> Int -> StructuralDecrease
-structuralDecrease funcNm info@LambdaInfo{liAssignments, liParams} paramIdx
+structuralDecrease :: Set.Set T.Text -> LambdaInfo -> Int -> StructuralDecrease
+structuralDecrease groupNames info@LambdaInfo{liAssignments, liParams} paramIdx
   | UnguardedAccessor `elem` calls             = UnguardedAccessor
   | null calls || CheckWithSolver `elem` calls = CheckWithSolver
   | True                                       = GuardedSubterms
@@ -2250,7 +2268,7 @@ structuralDecrease funcNm info@LambdaInfo{liAssignments, liParams} paramIdx
     asgns     = F.toList liAssignments
     defMap    = Map.fromList asgns
     reach     = computeReachingConditions info
-    calls     = [checkCall sv args | (sv, SBVApp (Uninterpreted nm) args) <- asgns, nm == T.pack (barify funcNm)]
+    calls     = [checkCall sv args | (sv, SBVApp (Uninterpreted nm) args) <- asgns, nm `Set.member` groupNames]
 
     checkCall sv args
       | paramIdx < length args, Just fields <- accessors (args !! paramIdx)
@@ -2295,7 +2313,7 @@ autoGuess cfg funcNm info = do
     debug cfg ["[MEASURE] " <> T.pack funcNm <> ": recursive calls found = " <> showText (length recCalls)]
     go candidates
   where
-    candidates = guessMeasures (liParams info)
+    candidates = guessMeasures Self (liParams info)
     go []                    = pure Nothing
     go ((desc, m, mbIdx):ms) = do
       let logMeasure msg = debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> msg]
@@ -2307,7 +2325,7 @@ autoGuess cfg funcNm info = do
       logMeasure ("trying " <> T.pack desc)
       -- Unfolding a recursive size function on an unchecked selector can
       -- diverge. Try another measure if we cannot justify the projection.
-      case maybe CheckWithSolver (structuralDecrease funcNm info) mbIdx of
+      case maybe CheckWithSolver (structuralDecrease (Set.singleton (T.pack (barify funcNm))) info) mbIdx of
         GuardedSubterms   -> do logMeasure (T.pack desc <> " -> OK (structural recursion)")
                                 success
         UnguardedAccessor -> next "structural recursion: unguarded accessor"
@@ -2335,7 +2353,7 @@ autoGuessOrFail cfg funcNm info = do
         [ "***"
         , "*** Please use 'smtFunctionWithMeasure' to provide an explicit measure."
         ]
-  where candidates  = guessMeasures (liParams info)
+  where candidates  = guessMeasures Self (liParams info)
         guessLines
           | null candidates = [ "***"
                               , "***   No measure candidates could be derived from the argument types."
@@ -2474,44 +2492,15 @@ checkMutualGroup cfg members mbMeasure = do
                  pure False
 
    unless userOK $ do
-     -- Auto-guess: for each function, generate measure candidates
-     let memberCandidates = [(nm, info, guessMeasures (liParams info)) | (nm, info) <- memberList]
-
-     -- Check if any member has no candidates at all
-     case [(nm, info) | (nm, info, []) <- memberCandidates] of
-       (nm, _):_ -> error $ unlines $
-          [ ""
-          , "*** Data.SBV: Cannot determine a termination measure for mutual recursion group."
-          , "***"
-          ]
-          ++ groupLines memberList
-          ++
-          [ "***   Function with no measure candidates: " ++ prettyFuncNm nm
-          , "***"
-          , if isJust mbMeasure
-            then "*** The user-provided measure did not work, and no auto-guess candidates are available."
-            else "*** Please use 'smtFunctionWithMeasure' to provide explicit measures."
-          ]
-       [] -> pure ()
-
-     -- Try to find a working combination. For efficiency, when all members have the same
-     -- parameter kinds, we try the same candidate for all. Otherwise we try combinations.
-     let allCandidateLists = [(nm, info, cs) | (nm, info, cs) <- memberCandidates]
-     tryMeasures allCandidateLists
-
+     let candidates = case infos of
+                        []     -> []
+                        (v:vs) -> guessMeasures (Mutual vs) (liParams v)
+     go candidates
  where
-   tryMeasures :: [(String, LambdaInfo, [(String, MeasureEval, Maybe Int)])] -> IO ()
-   tryMeasures memberInfos = do
-     -- Collect all unique candidates from all members (by description).
-     -- Different members may have different parameter kinds, yielding different candidates.
-     let allCandidates = nubBy (\(d1,_,_) (d2,_,_) -> d1 == d2)
-                              $ concatMap (\(_, _, cs) -> cs) memberInfos
+   infos = Map.elems members
+   names = Set.fromList (map (T.pack . barify) (Map.keys members))
 
-     result <- go allCandidates
-     case result of
-       Just _  -> pure ()
-       Nothing -> do
-         error $ unlines $
+   go [] = error $ unlines $
            [ ""
            , "*** Data.SBV: Cannot determine a termination measure for mutual recursion group."
            , "***"
@@ -2524,22 +2513,18 @@ checkMutualGroup cfg members mbMeasure = do
              else "*** Please use 'smtFunctionWithMeasure' to provide explicit measures."
            ]
 
-    where
-     go [] = pure Nothing
-     go ((desc, m, _mbIdx):rest) = do
-       debug cfg ["[MEASURE] Mutual group: trying measure " <> T.pack desc <> " for all members"]
-       -- Try the same measure for all members. Catch exceptions from kind mismatches
-       -- (e.g., applying abs to a list parameter) and treat them as failure.
-       let memberList = [(nm, info) | (nm, info, _) <- memberInfos]
-       result <- C.try $ checkMutualMeasure checkCandidate cfg memberList m
-       case result of
-         Right True -> do debug cfg ["[MEASURE] Mutual group: measure " <> T.pack desc <> " works for all members"]
-                          pure (Just m)
-         Right False -> do debug cfg ["[MEASURE] Mutual group: measure " <> T.pack desc <> " failed, trying next"]
-                           go rest
-         Left (e :: C.SomeException) -> do
-                           debug cfg ["[MEASURE] Mutual group: measure " <> T.pack desc <> " incompatible: " <> showText e]
-                           go rest
+   go ((desc, m, mbIdx):rest) = do
+     let report msg = debug cfg ["[MEASURE] Mutual group: measure " <> T.pack desc <> msg]
+     debug cfg ["[MEASURE] Mutual group: trying measure " <> T.pack desc <> " for all members"]
+     -- Every edge in the group, including self calls, must descend through
+     -- guarded fields. Never ask the solver to unfold a recursive size function.
+     ok <- case mbIdx of
+             Just i  -> pure $ all (\info -> structuralDecrease names info i == GuardedSubterms) infos
+             Nothing -> checkMutualMeasure checkCandidate cfg (Map.toList members) m
+     if ok
+        then report " works for all members"
+        else do report " failed, trying next"
+                go rest
 
 -- | Verify that a given measure works for all functions in a mutual recursion group.
 -- Uses the same measure for all members. For each function f, check that at every call

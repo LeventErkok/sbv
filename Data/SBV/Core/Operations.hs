@@ -493,7 +493,13 @@ compareSV op x y
            | safeEq                            = symResultSafe
            | KTuple ks <- k, op == Equal False = tupleEq ks x y
            | KTuple ks <- k, op == NotEqual    = svNot (tupleEq ks x y)
+           | KADT n ps cs <- k, n `notElem` recursiveADTs defs
+           , op == Equal False || op == NotEqual
+           = let eq = adtEq (modelFieldKind defs . substituteADTVars n ps) cs x y
+             in if op == NotEqual then svNot eq else eq
            | True                              = symResultFP
+
+         defs = adtDefinitions k
 
          -- This will go down to SMTLib's =. So only use it if we're safe to do so!
          symResultSafe = SVal KBool $ Right $ cache res
@@ -544,24 +550,18 @@ compareSV op x y
                                                        ]
 
               where alternative = case (op, k) of
-                                    (Equal False, KList f) | isFloat f || isDouble f || isFP f -> Just "Data.SBV.List.listEq"
-                                    _                                                          -> Nothing
+                                    (Equal False, KList{}) -> Just "Data.SBV.List.listEq"
+                                    (NotEqual,    KList{}) -> Just "sNot applied to Data.SBV.List.listEq"
+                                    _                      -> Nothing
 
 -- Compare two CVals; if we can. We're being conservative here and deferring to a symbolic result if we get something complicated.
 cCompare :: Kind -> Op -> CVal -> CVal -> Maybe Ordering
 cCompare k op x y =
     case (x, y) of
 
-      -- The presence of NaN's throw this off. Why? Because @NaN `compare` x = GT@ in Haskell. But that's just the wrong thing to do here.
-      -- So protect against NaN's. And a similar story for -0/0.
-      (CFloat  a, CFloat  b) | any (nanOrZero k) [x, y] -> Nothing
-                             | True                     -> Just $ a `compare` b
-
-      (CDouble a, CDouble b) | any (nanOrZero k) [x, y] -> Nothing
-                             | True                     -> Just $ a `compare` b
-
-      (CFP     a, CFP     b) | any (nanOrZero k) [x, y] -> Nothing
-                             | True                      -> Just $ a `compare` b
+      (CFloat  a, CFloat  b) -> floatCmp a b
+      (CDouble a, CDouble b) -> floatCmp a b
+      (CFP     a, CFP     b) -> floatCmp a b
 
       -- Simple cases
       (CInteger  a, CInteger  b) -> Just $ a `compare` b
@@ -663,10 +663,16 @@ cCompare k op x y =
           | True
           = error $ "Mismatching kinds in lexicographic comparison: " ++ show (k1, k2)
 
-        nanOrZero KFloat      (CFloat  v) = isNaN v || v == 0
-        nanOrZero KDouble     (CDouble v) = isNaN v || v == 0
-        nanOrZero (KFP eb sb) (CFP     v) = isNaN v || v == fpFromInteger eb sb 0
-        nanOrZero knd         _           = error $ "Unexpected arguments to nanOrZero: " ++ show knd
+        -- An equality test only inspects EQ. Resolve it here at the leaf,
+        -- before lists, tuples or constructors combine the field results.
+        -- An Ordering cannot express an unordered comparison involving NaN.
+        floatCmp :: RealFloat a => a -> a -> Maybe Ordering
+        floatCmp a b
+          | op == Equal True                    = equality (fpIsEqualObjectH a b)
+          | op == Equal False || op == NotEqual = equality (a == b)
+          | isNaN a || isNaN b                  = Nothing
+          | True                                = Just (compare a b)
+          where equality e = Just $ if e then EQ else GT
 
         -- | Set equality. We return Nothing if the result is too complicated for us to concretely calculate.
         -- Why? Because the Eq instance of CVal is a bit iffy; it's designed to work as an index into maps, not as
@@ -2053,11 +2059,11 @@ svLexLess x y rest
 adtLT :: SVal -> SVal -> Maybe SVal -> SVal
 adtLT x y rest
   | KADT _ [(_, a)] _ <- k, adtOrigin k == Just (qualifiedADTName ''Maybe)
-  = svIte (test "Just" x) (svIte (test "Just" y) (payload "Just" a) svFalse)
-                          (svIte (test "Just" y) svTrue equal)
+  = svIte (adtTest "Just" x) (svIte (adtTest "Just" y) (payload "Just" a) svFalse)
+                             (svIte (adtTest "Just" y) svTrue equal)
   | KADT _ [(_, a), (_, b)] _ <- k, adtOrigin k == Just (qualifiedADTName ''Either)
-  = svIte (test "Left" x) (svIte (test "Left" y) (payload "Left" a) svTrue)
-                          (svIte (test "Left" y) svFalse (payload "Right" b))
+  = svIte (adtTest "Left" x) (svIte (adtTest "Left" y) (payload "Left" a) svTrue)
+                             (svIte (adtTest "Left" y) svFalse (payload "Right" b))
   | KADT _ _ cs@(_:_) <- k, all (null . snd) cs
   = enumLT (map fst cs)
   | True
@@ -2077,13 +2083,27 @@ adtLT x y rest
                         Nothing -> svLessThan (field c a x) (field c a y)
                         Just r  -> svLexLess  (field c a x) (field c a y) r
 
-        test c (SVal _ (Left (CV _ (CADT (d, _))))) = svBool (c == d)
-        test c v = apply KBool (ADTTester (T.pack ("is-" ++ c)) KBool) v
+        field c = adtField c 1
 
-        field _ a (SVal _ (Left (CV _ (CADT (_, [(_, v)]))))) = SVal a (Left (CV a v))
-        field c a v = apply a (ADTAccessor (T.pack ("get" ++ c ++ "_1")) a Nothing) v
+-- | Compare matching constructors of a nonrecursive ADT. A selector is
+-- evaluated only after both operands pass the constructor test.
+adtEq :: (Kind -> Kind) -> [(String, [Kind])] -> SVal -> SVal -> SVal
+adtEq instantiate cs x y = foldr (svOr . match) svFalse cs
+  where match (c, ks) = svIte (adtTest c x `svAnd` adtTest c y)
+                              (foldr svAnd svTrue (zipWith (same c) [1..] ks)) svFalse
+        same c i k    = let field = adtField c i (instantiate k)
+                        in svEqual (field x) (field y)
 
-        apply a op v = SVal a $ Right $ cache $ \st -> svToSV st v >>= mkSymOp1 (ADTOp op) st a
+adtTest :: String -> SVal -> SVal
+adtTest c (SVal _ (Left (CV _ (CADT (d, _))))) = svBool (c == d)
+adtTest c v = adtApply KBool (ADTTester (T.pack ("is-" ++ c)) KBool) v
+
+adtField :: String -> Int -> Kind -> SVal -> SVal
+adtField _ i k (SVal _ (Left (CV _ (CADT (_, fs))))) = SVal k (Left (CV k (snd (fs !! (i - 1)))))
+adtField c i k v = adtApply k (ADTAccessor (T.pack ("get" ++ c ++ "_" ++ show i)) k Nothing) v
+
+adtApply :: Kind -> ADTOp -> SVal -> SVal
+adtApply k op v = SVal k $ Right $ cache $ \st -> svToSV st v >>= mkSymOp1 (ADTOp op) st k
 
 unsupportedOrder :: Kind -> a
 unsupportedOrder k = error $ "Data.SBV.OrdSymbolic: Cannot order values of type " ++ show k

@@ -1,0 +1,4 @@
+(0.0,1.0) Maybe (False,True,False) Either (False,True,False) list (False,True,False) ADT (False,True,False)
+(0.0,-0.0) Maybe (True,False,False) Either (True,False,False) list (True,False,False) ADT (True,False,False)
+(NaN,NaN) Maybe (False,True,True) Either (False,True,True) list (False,True,True) ADT (False,True,True)
+(1.0,1.0) Maybe (True,False,True) Either (True,False,True) list (True,False,True) ADT (True,False,True)

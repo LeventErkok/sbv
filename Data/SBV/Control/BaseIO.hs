@@ -205,6 +205,10 @@ exit = Trans.exit
 -- for this call to not error out! Furthermore, unsat-cores require for the user to name the
 -- constraints to be considered as part of the set, which is done via 'Data.SBV.namedConstraint'.
 --
+-- After 'checkSatAssuming', the returned names form a core /under the assumptions/.
+-- The named constraints alone may be satisfiable. Use 'checkSatAssumingWithUnsatisfiableSet'
+-- to retrieve the contributing assumptions.
+--
 -- NB. There is no notion of a minimal unsat-core, in case unsatisfiability can be derived
 -- in multiple ways. Furthermore, Z3 does not guarantee that the generated unsat
 -- core does not have any redundant assertions either, as doing so can incur a performance penalty.
@@ -326,7 +330,8 @@ getInterpolantZ3 = Trans.getInterpolantZ3
 --      setOption $ ProduceAbducts True
 -- @
 --
--- to enable abduct generation.
+-- to enable abduct generation. The result uses the original input names where
+-- possible, with SMT-LIB quoting as needed.
 getAbduct :: Maybe String -> String -> SBool -> Query String
 getAbduct = Trans.getAbduct
 

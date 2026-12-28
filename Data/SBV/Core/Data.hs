@@ -762,17 +762,12 @@ instance (Random a, SymVal a) => Random (SBV a) where
 -- | Symbolic Equality. Note that we can't use Haskell's 'Eq' class since Haskell insists on returning Bool
 -- Comparing symbolic values will necessarily return a symbolic value.
 --
--- NB. Equality is a built-in notion in SMTLib, and is object-equality. While this mostly matches Haskell's
--- notion of equality, the correspondence isn't exact. This mostly shows up in containers with floats inside,
--- such as sequences of floats, sets of doubles, and arrays of doubles. While SBV tries to maintain Haskell
--- semantics, it does resort to container equality for compound types. For instance, for an IEEE-float,
--- -0 == 0. But for an SMTLib sequence, equals is done over objects. i.e., @[0] == [-0]@ in Haskell, but
--- @literal [0] ./= literal [-0]@ when used as SMTLib sequences. The rabbit-hole goes deep here, especially
--- when @NaN@ is involved, which does not compare equal to itself per IEEE-semantics.
---
--- If you are not using floats, then you can ignore all this. If you do, then SBV will do the right thing for
--- them when checking equality directly, but not when you use containers with floating-point elements. In the
--- latter case, object-equality will be used.
+-- Ordinary equality on floats follows IEEE 754. Signed zeros are equal and
+-- NaN differs from itself. Tuples, literal lists and nonrecursive ADTs compare
+-- their fields using these rules. Use @Data.SBV.List.listEq@ for symbolic
+-- lists containing floats, since that comparison requires recursion.
+-- Strong equality uses SMT object equality throughout, distinguishing signed
+-- zeros and treating all NaNs of the same type as equal.
 --
 -- With 'Generic', the defaults for '(.==)' and '(.===)' compare matching constructors
 -- by applying the corresponding operator to each field. Defining '(.==)' yourself
