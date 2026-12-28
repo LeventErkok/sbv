@@ -26,6 +26,7 @@ tests = testGroup "Basics.Assert"
    [ goldenCapturedIO "safe1" $ t $ \x -> sAssert Nothing "safe1" (x .> (2::SInteger)) (x .== 12)
    , goldenCapturedIO "safe2" $ t $ \x -> sAssert Nothing "safe2" (x .> (2::SInteger)) (12::SInteger)
    , safeReturns
+   , assertionPaths
    , testCase "safe ignores unregistered objectives (cvc5)" $ ignoresGoals cvc5
    , testCase "safe ignores unregistered objectives (z3)"   $ ignoresGoals z3
    , testCase "safe restores symbolic tables between assertions" $ do
@@ -74,6 +75,59 @@ safeReturns = testGroup "safeReturns"
 
         violatedOnce [SafeResult (_, "positive", Satisfiable{})] = pure ()
         violatedOnce results                                     = assertFailure (show results)
+
+-- Check the model, and require exactly one result even when the checked
+-- expression is shared. An empty result would also pass 'all isSafe'.
+assertionPaths :: TestTree
+assertionPaths = testGroup "assertion paths"
+  [ testCase "first use guarded" $ violation $ \x -> let y = w x in ite (x .< 255) y (y + 1)
+  , testCase "first use unguarded at 255" $ violation $ \x -> let y = w x in ite (x .== 255) (y + 1) y
+  , testCase "shared parent" $ violation $ \x -> let y = w x + 1 in ite (x .< 255) y (y + 1)
+  , testCase "shared across outputs" $ violation $ \x -> let y = w x in (ite (x .< 255) y 0, y)
+  , testCase "one guarded use" $ guarded $ \x -> ite (x .< 255) (w x) 0
+  , testCase "both uses guarded" $ guarded $ \x -> let y = w x in ite (x .< 100) y (ite (x .< 200) (y + 1) 0)
+  , testCase "different inner guards" $ guarded $ \x ->
+      let y = w x in ite (x .< 100) (ite (x .> 10) y 0) (ite (x .< 200) y 0)
+  , testCase "guard inside shared parent" $ guarded $ \x -> let y = ite (x .< 255) (w x) 0 in ite (x .< 100) y (y + 1)
+  , testCase "shared across Boolean guards" $ violation $ \x -> let p = b x in (x .< 255 .&& p, x .< 255 .|| p)
+  , testCase "same tag and result, different assertions" $ do
+      results <- safe $ \x -> (ite (x .< 255) (w x) 0, sAssert Nothing "below 255" (x ./= 0) x)
+      case results of
+        [SafeResult (_, _, Unsatisfiable{}), SafeResult (_, _, Satisfiable{})] -> pure ()
+        _ -> assertFailure (show results)
+  , testCase "and guard" $ guarded $ \x -> x .< 255 .&& b x
+  , testCase "or guard" $ guarded $ \x -> x .== 255 .|| b x
+  , testCase "implication guard" $ guarded $ \x -> x .< 255 .=> b x
+  , testCase "strict left operands" $ mapM_ violation
+      [ \x -> b x .&& sFalse, \x -> b x .|| sTrue, \x -> b x .=> sTrue
+      , \x -> b x .~& sFalse, \x -> b x .~| sTrue
+      , \x -> sAnd [b x, sFalse], \x -> sOr [b x, sTrue]
+      , \x -> sAll id [b x, sFalse], \x -> sAny id [b x, sTrue]
+      ]
+  , testCase "skip unused right operands" $ do
+      assertEqual "and" (Just False) (unliteral (sFalse .&& undefined))
+      assertEqual "or" (Just True) (unliteral (sTrue .|| undefined))
+      assertEqual "implies" (Just True) (unliteral (sFalse .=> undefined))
+      assertEqual "guard at 255" (Just True) (unliteral (literal 255 .< (255 :: SWord8) .=> b 255))
+      results <- safe $ \x -> (sFalse .&& b x, sTrue .|| b x, sFalse .=> b x)
+      assert $ null results
+  ]
+  where w :: SWord8 -> SWord8
+        w x = sAssert Nothing "below 255" (x .< 255) x
+        b x = w x .== 1
+
+        violation f = do
+          results <- safe (f <$> (sWord8 "x" :: Symbolic SWord8))
+          case results of
+            [SafeResult (_, "below 255", r@Satisfiable{})] ->
+              assertEqual "counterexample" (Just (255 :: Word8)) (getModelValue "x" r)
+            _ -> assertFailure (show results)
+
+        guarded f = do
+          results <- safe f
+          case results of
+            [SafeResult (_, "below 255", Unsatisfiable{})] -> pure ()
+            _ -> assertFailure (show results)
 
 ignoresGoals :: SMTConfig -> IO ()
 ignoresGoals cfg = do

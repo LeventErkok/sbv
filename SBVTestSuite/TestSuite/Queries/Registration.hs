@@ -28,7 +28,9 @@ import Data.Maybe (fromMaybe)
 import Data.Proxy
 import qualified Data.Text as T
 import GHC.Clock (getMonotonicTimeNSec)
+import System.Directory (getFileSize, renameFile)
 import System.FilePath ((</>))
+import qualified System.Info as System (os)
 import System.IO.Temp (withSystemTempDirectory)
 import qualified System.Timeout as Timeout
 
@@ -205,6 +207,23 @@ tests = testGroup "Queries.Registration"
                        (,) <$> getValue x <*> getValue y
           result == (True, True) @? show result
       ]
+  , transcriptFiles
+  , testCase "transcript stays open and flushes during a query" $ withSystemTempDirectory "sbv-transcript" $ \dir -> do
+      let path = dir </> "session.smt2"
+          -- Renaming an open file on POSIX detects reopening by name
+          -- without relying on timings. Windows can deny the rename.
+          active = if System.os == "mingw32" then path else dir </> "active.smt2"
+      runSMTWith z3{transcript = Just path} $ query $ do
+        io $ when (path /= active) (renameFile path active)
+        initial <- io $ getFileSize active
+        queryDebug [T.pack "live transcript"]
+        logged <- io $ getFileSize active
+        ensureSat
+        checked <- io $ getFileSize active
+        io $ initial > 0 && logged > initial && checked > logged @? "Transcript entries must be visible immediately"
+      contents <- readFile active
+      forM_ ["live transcript", "(check-sat)", "Received: sat", "Finished at", "Exit code: ExitSuccess"] $ \entry ->
+        entry `isInfixOf` contents @? ("Missing transcript entry " ++ entry)
   , goldenString "queryTranscriptEnd" $ withSystemTempDirectory "sbv-transcript" $ \dir -> do
       let traceEnd scenario action = do
             let path = dir </> scenario
@@ -277,6 +296,59 @@ tests = testGroup "Queries.Registration"
   , fallbackTests
   ]
 
+-- A transcript belongs to one solver session and must be replayable.
+transcriptFiles :: TestTree
+transcriptFiles = testGroup "transcript files"
+  [ testCase "verbose output needs a separate file" $ withSystemTempDirectory "sbv-logs" $ \dir -> do
+      let path = dir </> "session.smt2"
+          cfg = z3{verbose = True, redirectVerbose = Just path, transcript = Just path}
+          count :: SInteger -> SInteger
+          count = smtFunction "count" $ \x -> ite (x .<= 0) 0 (1 + count (x - 1))
+          run cfg' = runSMTWith cfg' $ do
+            x <- sInteger "x"
+            constrain $ x .== 2
+            query $ do constrain $ count x .== 2
+                       ensureSat
+      writeFile path "untouched"
+      expectSBVError ["redirectVerbose", "transcript"] (run cfg)
+      original <- readFile path
+      original == "untouched" @? "Rejected configuration changed the log"
+      run cfg{redirectVerbose = Just (dir </> "verbose.log")}
+      complete path
+  , testCase "concurrent queries" $ withSystemTempDirectory "sbv-queries" $ \dir -> do
+      let path = dir </> "session.smt2"
+      results <- satConcurrentWithAll z3{transcript = Just path} [pure (), pure ()] sTrue
+      [modelExists r | (_, _, r) <- results] == [True, True] @? show results
+      mapM_ complete [path, dir </> "session_2.smt2"]
+  , testCase "WithAny closes cancelled transcripts before returning" $ withSystemTempDirectory "sbv-any" $ \dir -> do
+      let path = dir </> "session.smt2"
+      -- Keep the cancelled query in cleanup long enough to expose an early return.
+      race z3{transcript = Just path} (threadDelay 100000)
+      entries <- lines <$> readFile (dir </> "session_2.smt2")
+      forM_ [";;; SBV: Caught an exception", ";;; SBV: Finished at", ";;; Exit code:"] $ \prefix ->
+        length (filter (prefix `isPrefixOf`) entries) == 1 @? ("Expected one " ++ prefix)
+      complete path
+  , testCase "WithAny skips waiting for cleanup without transcripts" $ do
+      release <- newEmptyMVar
+      result <- Timeout.timeout 5000000 (race z3 (takeMVar release)) `C.finally` putMVar release ()
+      result == Just () @? "WithAny waited for the cancelled query"
+  , testCase "concurrent solvers preserve explicit names" $ withSystemTempDirectory "sbv-solvers" $ \dir -> do
+      let cfg file = z3{transcript = Just (dir </> file)}
+      results <- proveWithAll (map cfg ["proof.smt2", "proof.smt2", "proof_2.smt2"]) sTrue
+      length [() | (_, _, ThmResult Unsatisfiable{}) <- results] == 3 @? show results
+      mapM_ (complete . (dir </>)) ["proof.smt2", "proof_2.smt2", "proof_3.smt2"]
+  ]
+  where race cfg cleanup = do
+          ready <- newEmptyMVar
+          let winner = io $ takeMVar ready
+              loser  = io $ (putMVar ready () >> threadDelay 10000000) `C.onException` cleanup
+          (_, _, result) <- satConcurrentWithAny cfg [winner, loser] sTrue
+          modelExists result @? show result
+        complete path = do
+          entries <- lines <$> readFile path
+          forM_ [";;; SBV: Starting at", "(check-sat)", ";;; SBV: Finished at", ";;; Exit code: ExitSuccess"] $ \prefix ->
+            length (filter (prefix `isPrefixOf`) entries) == 1 @? ("Expected one " ++ prefix ++ " in " ++ path)
+
 -- Stop answering at check-sat. The sleep bounds even a failed cancellation
 -- and exec makes the sleeping process itself the one SBV must terminate.
 solverCancellation :: TestTree
@@ -285,6 +357,16 @@ solverCancellation = testGroup "solver cancellation"
   , testCase "prove timeout" $ timesOut $ proveWith cfg sTrue
   , testCase "timeout during solver setup" $
       timesOut $ satWith cfg{solver = (solver cfg){options = const ["-c", "exec sleep 4"]}} sTrue
+  , testCase "timeout during solver shutdown" $ withSystemTempDirectory "sbv-shutdown" $ \dir -> do
+      -- Answer the query, then keep the pipes open after SBV closes stdin.
+      let path = dir </> "shutdown.smt2"
+          slowExit = "while read -r cmd; do case \"$cmd\" in '(check-sat)'*) echo sat;; *) echo success;; esac; done; exec sleep 4"
+          slow = cfg{transcript = Just path, solver = (solver cfg){options = const ["-c", slowExit]}}
+      timesOut $ runSMTWith slow $ query ensureSat
+      entries <- lines <$> readFile path
+      any (isInfixOf "[RECV] sat") entries @? "Expected a reply before cancellation"
+      forM_ [";;; SBV: Caught an exception", ";;; SBV: Finished at", ";;; Exit code:"] $ \prefix ->
+        length (filter (prefix `isPrefixOf`) entries) == 1 @? ("Expected one " ++ prefix)
   , testCase "killThread" $ do
       ready <- newEmptyMVar
       done  <- newEmptyMVar

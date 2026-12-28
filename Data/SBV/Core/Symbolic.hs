@@ -42,7 +42,7 @@ module Data.SBV.Core.Symbolic
   , SBVType(..), svUninterpreted, svUninterpretedNamedArgs, newUninterpreted
   , SVal(..)
   , svMkSymVar, sWordN, sWordN_, sIntN, sIntN_
-  , svToSV, svToSymSV, forceSVArg, variableContext
+  , svToSV, svToSymSV, forceSVArg, variableContext, checkedBranches
   , SBVExpr(..), newExpr, isCodeGenMode, isSafetyCheckingIStage, isRunIStage, isSetupIStage
   , Cached, cache, uncache, lookupCachedSV, modifyState, modifyIncState
   , NamedSymVar(..), Name, UserInputs, Inputs(..), getSV, swNodeId
@@ -94,7 +94,8 @@ import qualified Control.Monad.Writer.Strict as SW
 import qualified Data.IORef                  as R    (modifyIORef')
 import qualified Data.Generics               as G    (Data(..))
 import qualified Data.Generics.Uniplate.Data as G
-import qualified Data.IntMap.Strict          as IMap (IntMap, empty, lookup, insertWith)
+import qualified Data.IntMap.Strict          as IMap (IntMap, empty, lookup, insert, insertWith, null)
+import qualified Data.IntMap.Merge.Strict    as Merge (mergeA, preserveMissing, traverseMissing, zipWithAMatched)
 import qualified Data.Map.Strict             as Map  (Map, empty, toList, lookup, insert, size, keysSet, member, null, keys, elems, union)
 import qualified Data.Set                    as Set  (Set, empty, toList, toAscList, insert, member, notMember, null, fromList)
 import qualified Data.Foldable               as F    (toList)
@@ -102,6 +103,8 @@ import qualified Data.Sequence               as S    (Seq, empty, (|>), lookup, 
 import qualified Data.Text                   as T
 import           Data.Text                   (Text)
 
+import System.Directory (canonicalizePath)
+import System.FilePath (equalFilePath)
 import System.Mem.StableName
 import System.Random
 
@@ -743,6 +746,7 @@ data SBVExpr = SBVApp !Op ![SV]
 -- | To improve hash-consing, take advantage of commutative operators by
 -- reordering their arguments. In generated C, the left operand of a
 -- Boolean And/Or guards the right one, including after simplifying an ite.
+-- The termination checker needs this same order in lambda bodies.
 -- Keep that order in the hash-consing key as well as in the emitted DAG.
 reorder :: Bool -> SBVExpr -> SBVExpr
 reorder shortCircuit s@(SBVApp op args)
@@ -846,6 +850,7 @@ data ModelState = NeedsCheck | NewDeclarations | AwaitingCheck | Checked CheckSa
 data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> IO String
                              , querySend                :: Maybe Int -> Text -> IO ()
                              , queryRetrieveResponse    :: Maybe Int -> IO String
+                             , queryLog                 :: [Text] -> IO ()
                              , queryConfig              :: SMTConfig
                              , queryTerminate           :: Maybe C.SomeException -> IO ()
                              , queryTimeOutValue        :: Maybe Int
@@ -1040,7 +1045,11 @@ type UIMap = Map.Map String (Bool, Maybe [String], SBVType)   -- If Bool is true
 type CgMap = Map.Map String [String]
 
 -- | Cached values, implementing sharing
-type Cache a = IMap.IntMap [(StableName (State -> IO a), a)]
+type Cache a = IMap.IntMap [(StableName (State -> IO SV), a)]
+
+-- One entry per sAssert, in registration order. Two checks may have the
+-- same message or even return the very same SV.
+type Assertions = IMap.IntMap (String, Maybe CallStack, SV)
 
 -- | Closures already checked for one SMT function. Stable-name hashes can
 -- collide and can be reused after GC, so keep the names in each bucket.
@@ -1155,13 +1164,16 @@ withNewIncState mode st cont = C.mask $ \restore -> do
                              , save rtblMap, save spgm, save rconstMap, save rexprMap, save rSVCache
                              , save rUIMap, save rUserFuncs, save rNameRoles, save rRelations
                              , save rInfiniteCases, save rCompilingFuncs, save rDefns, save rMeasureChecks
-                             , save rFuncLambdaInfos, save rNoTermCheckFunctions, save rAsserts
+                             , save rFuncLambdaInfos, save rNoTermCheckFunctions, save rAsserts, save rAssertCtr
                              ]
+        restoreChecks <- case rCheckedCache st of
+                           Nothing -> pure (pure ())
+                           Just rc -> writeIORef rc <$> readIORef rc
         writeIORef (rIncState st) new
         let cleanup = case mode of
                         Submit    -> C.onException
                         Temporary -> C.finally
-        r <- restore (cont st) `cleanup` sequence_ rollback
+        r <- restore (cont st) `cleanup` (restoreChecks >> sequence_ rollback)
                                `C.finally` writeIORef (rIncState st) old
         pure (new, r)
 
@@ -1391,7 +1403,9 @@ data State  = State { sbvContext            :: SBVContext
                     , rNoTermCheckFunctions :: IORef (Map.Map String Unchecked)            -- Functions that we take on faith: Those defined with smtFunctionNoTermination, and productive ones
                     , rSMTOptions           :: IORef [SMTOption]
                     , rOptGoals             :: IORef [Objective (SV, SV)]
-                    , rAsserts              :: IORef [(String, Maybe CallStack, SV)]
+                    , rAsserts              :: IORef Assertions
+                    , rAssertCtr            :: IORef Int
+                    , rCheckedCache         :: Maybe (IORef (Cache (SV, Assertions)))
                     , rModelState           :: IORef ModelState
                     , rSVCache              :: IORef (Cache SV)
                     , rQueryState           :: IORef (Maybe QueryState)
@@ -1636,11 +1650,14 @@ newUninterpreted st uiName mbArgNames t uiCode = do
 
 -- | Add a new sAssert based constraint
 addAssertion :: State -> Maybe CallStack -> String -> SV -> IO ()
-addAssertion st cs msg cond = modifyState st rAsserts ((msg, cs, cond):)
-                                        $ noInteractive [ "Named assertions (sAssert):"
-                                                        , "  Tag: " ++ msg
-                                                        , "  Loc: " ++ maybe "Unknown" show cs
-                                                        ]
+addAssertion st cs msg cond = do
+    i <- readIORef (rAssertCtr st)
+    writeIORef (rAssertCtr st) $! i + 1
+    modifyState st rAsserts (IMap.insert i (msg, cs, cond))
+      $ noInteractive [ "Named assertions (sAssert):"
+                      , "  Tag: " ++ msg
+                      , "  Loc: " ++ maybe "Unknown" show cs
+                      ]
 
 -- | Create an internal variable, which acts as an input but isn't visible to the user.
 -- Such variables are existentially quantified in a SAT context, and universally quantified
@@ -1882,7 +1899,7 @@ getTableIndex st at rt elts = do
 -- | Create a new expression; hash-cons as necessary
 newExpr :: State -> Kind -> SBVExpr -> IO SV
 newExpr st k app = do
-   let e = reorder (stForCodeGen st && k == KBool) app
+   let e = reorder (k == KBool && (stForCodeGen st || isJust (parentState st))) app
    exprMap <- readIORef (rexprMap st)
    case e `Map.lookup` exprMap of
      -- NB. Check to make sure that the kind of the hash-consed value
@@ -2175,7 +2192,12 @@ mkNewState cfg currentRunMode = liftIO $ do
      pvs                <- newIORef []
      smtOpts            <- newIORef []
      optGoals           <- newIORef []
-     asserts            <- newIORef []
+     asserts            <- newIORef IMap.empty
+     assertCtr          <- newIORef 0
+     checkedCache       <- case currentRunMode of
+                             SMTMode _ ISafe _ _ -> Just <$> newIORef IMap.empty
+                             CodeGen             -> Just <$> newIORef IMap.empty
+                             _                   -> pure Nothing
      modelState         <- newIORef NeedsCheck
      istate             <- newIORef =<< newIncState
      qstate             <- newIORef Nothing
@@ -2224,6 +2246,8 @@ mkNewState cfg currentRunMode = liftIO $ do
                   , rSMTOptions           = smtOpts
                   , rOptGoals             = optGoals
                   , rAsserts              = asserts
+                  , rAssertCtr            = assertCtr
+                  , rCheckedCache         = checkedCache
                   , rModelState           = modelState
                   , rQueryState           = qstate
                   , parentState           = Nothing
@@ -2232,6 +2256,13 @@ mkNewState cfg currentRunMode = liftIO $ do
 -- | Generalization of 'Data.SBV.runSymbolic'
 runSymbolic :: MonadIO m => SMTConfig -> SBVRunMode -> SymbolicT m a -> m (a, Result)
 runSymbolic cfg currentRunMode comp = do
+   -- Verbose diagnostics can start before the solver is launched. Keep
+   -- them separate from the replayable SMT-LIB stream from the outset.
+   case (verbose cfg, redirectVerbose cfg, transcript cfg) of
+     (True, Just logFile, Just traceFile) -> do
+       same <- liftIO $ equalFilePath <$> canonicalizePath logFile <*> canonicalizePath traceFile
+       when same $ error $ "Data.SBV: redirectVerbose and transcript must use different files. Both refer to " ++ show traceFile
+     _ -> pure ()
    st <- mkNewState cfg currentRunMode
    runSymbolicInState st comp
 
@@ -2326,7 +2357,7 @@ extractSymbolicSimulationState st@State{ runMode=rrm
    traceVals   <- reverse <$> readIORef cInfo
    observables <- fmap (\(n,f,sv) -> (T.unpack n, f, sv)) . F.toList <$> readIORef observes
    extraCstrs  <- readIORef cstrs
-   assertions  <- reverse <$> readIORef asserts
+   assertions  <- F.toList <$> readIORef asserts
 
    pinfo <- readIORef progInfo
 
@@ -2453,7 +2484,10 @@ variableContext _  (SVal _ (Left _))           = pure globalSBVContext
 -- | Probe the root only. A miss must not evaluate the computation: getValue
 -- needs to take its snapshot before any new nodes can be allocated.
 lookupCachedSV :: State -> SVal -> IO (Maybe SV)
-lookupCachedSV st (SVal _ (Right (Cached f))) = lookupCache st f (pure . Just) (const (pure Nothing))
+lookupCachedSV st (SVal _ (Right (Cached f))) =
+    case rCheckedCache st of
+      Nothing -> lookupCache (rSVCache st) f (pure . Just)       (const (pure Nothing))
+      Just rc -> lookupCache rc            f (pure . Just . fst) (const (pure Nothing))
 lookupCachedSV st (SVal k (Left c)) = do
         hit <- Map.lookup c <$> readIORef (rconstMap st)
         case hit of
@@ -2465,16 +2499,72 @@ lookupCachedSV st (SVal k (Left c)) = do
 -- the solver without building an expression or waiting for the final context
 -- check in @runSymbolicInState@. Cache hits have already passed this check.
 uncache :: Cached SV -> State -> IO SV
-uncache (Cached f) st = lookupCache st f pure $ \insert -> do
-        r <- f st
-        checkContext (sbvContext st) r
-        insert r
-        pure r
+uncache (Cached f) st = case rCheckedCache st of
+    Nothing -> lookupCache (rSVCache st) f pure $ \insert -> do
+                 v <- evaluateIn st
+                 insert v
+                 pure v
+    Just rc -> do
+      -- For safe and C generation, cache the checks made by the entire
+      -- subexpression relative to its entry. A hit on a shared parent
+      -- bypasses even the cache lookup for an sAssert inside it.
+      (v, checks) <- lookupCache rc f pure $ \insert -> do
+          entry <- collectAssertions st evaluateIn
+          insert entry
+          pure entry
+      unless (IMap.null checks) $ includeAssertions st checks
+      pure v
+  where evaluateIn env = do v <- f env
+                            checkContext (sbvContext env) v
+                            pure v
+
+-- Collect checks relative to the point where the computation is entered.
+collectAssertions :: State -> (State -> IO SV) -> IO (SV, Assertions)
+collectAssertions st action = do
+    collected <- newIORef IMap.empty
+    sv <- action st{pathCond = SVal KBool (Left trueCV), rAsserts = collected}
+    (,) sv <$> readIORef collected
+
+-- | Join checks before adding the branch condition. A shared computation
+-- needed on both sides keeps its original checks, even in a chain of ites.
+-- A missing check means that branch cannot violate the assertion.
+checkedBranches :: State -> SV -> SVal -> SVal -> IO (SV, SV)
+checkedBranches st test a b = do
+    (swa, left)  <- collectAssertions st (`svToSV` a)
+    (swb, right) <- collectAssertions st (`svToSV` b)
+    unless (IMap.null left && IMap.null right) $ do
+      checks <- Merge.mergeA (Merge.traverseMissing (\_ l -> selectCheck l (bad l) falseSV))
+                             (Merge.traverseMissing (\_ r -> selectCheck r falseSV (bad r)))
+                             (Merge.zipWithAMatched (\_ l r -> selectCheck l (bad l) (bad r))) left right
+      includeAssertions st checks
+    pure (swa, swb)
+  where bad (_, _, v) = v
+        selectCheck check@(msg, cs, _) l r
+          | l == r    = pure check
+          | otherwise = do v <- newExpr st KBool (SBVApp Ite [test, l, r])
+                           pure (msg, cs, v)
+
+-- Each use contributes its path AND the local violation condition. Combine
+-- the uses with OR so safe still reports each assertion exactly once.
+includeAssertions :: State -> Assertions -> IO ()
+includeAssertions st checks = do
+    pc <- svToSV st (pathCond st)
+    let guardCheck (msg, cs, bad) = do
+          here <- newExpr st KBool (SBVApp And [pc, bad])
+          pure (msg, cs, here)
+        combine _ old@(msg, cs, prev) (_, _, here)
+          | prev == here = pure old
+          | True         = do bad <- newExpr st KBool (SBVApp Or [prev, here])
+                              pure (msg, cs, bad)
+
+    -- Reuse whole subtrees for unguarded, disjoint sets of checks.
+    here <- if pc == trueSV then pure checks else traverse guardCheck checks
+    prev <- readIORef (rAsserts st)
+    writeIORef (rAsserts st) =<< Merge.mergeA Merge.preserveMissing Merge.preserveMissing (Merge.zipWithAMatched combine) prev here
 
 -- Share the stable-name lookup with the read-only probe.
-lookupCache :: State -> (State -> IO SV) -> (SV -> IO a) -> ((SV -> IO ()) -> IO a) -> IO a
-lookupCache st f hit miss = do
-        let rCache = rSVCache st
+lookupCache :: IORef (Cache a) -> (State -> IO SV) -> (a -> IO b) -> ((a -> IO ()) -> IO b) -> IO b
+lookupCache rCache f hit miss = do
         stored <- readIORef rCache
         sn <- f `seq` makeStableName f
         let h = hashStableName sn

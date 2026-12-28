@@ -371,18 +371,43 @@ svQuotRem x y = (x `svQuot` y, x `svRem` y)
 -- | Implication. Only for booleans.
 svImplies :: SVal -> SVal -> SVal
 svImplies a b
+  | kindOf a == KBool, isConcreteZero a  = svTrue
   | any (\x -> kindOf x /= KBool) [a, b] = error $ "Data.SBV.svImplies: Unexpected arguments: " ++ show (a, kindOf a, b, kindOf b)
-  | isConcreteZero a                     = svTrue  -- F -> _ = T
-  |                     isConcreteOne  b = svTrue  -- _ -> T = T
-  | isConcreteOne  a && isConcreteZero b = svFalse -- T -> F = F
-  | isConcreteOne  a && isConcreteOne  b = svTrue  -- T -> T = T
-  | True                                 = SVal KBool $ Right $ cache c
-  where c st = do sva <- svToSV st a
-                  svb <- svToSV st b
-                  -- One final optimization, equal args is just True!
-                  if sva == svb
-                     then pure trueSV
-                     else newExpr st KBool (SBVApp Implies [sva, svb])
+  | isConcreteOne a                      = b
+  | True                                 = shortCircuit Implies a b
+
+-- A Boolean operator demands the left operand even if the right one
+-- determines the result. The left may simplify to a constant only after
+-- translation, so check it again before recording any calls on the right.
+shortCircuit :: Op -> SVal -> SVal -> SVal
+shortCircuit op a b = SVal KBool $ Right $ cache $ \st -> do
+    x <- svToSV st a
+    case op of
+      And     | x == falseSV -> pure falseSV
+      Or      | x == trueSV  -> pure trueSV
+      Implies | x == falseSV -> pure trueSV
+      _ | x == trueSV || x == falseSV -> svToSV st b
+        | True -> do
+            y <- svToSV (underGuard st x (op /= Or)) b
+            -- Termination checking and C scheduling use the expression
+            -- graph. Dropping x here could leave only a guarded use of
+            -- a shared call, hiding the fact that this use is strict.
+            let canDropLeft = isNothing (parentState st) && not (stForCodeGen st)
+            case op of
+              And     | y == trueSV  || x == y -> pure x
+                      | canDropLeft, y == falseSV -> pure falseSV
+              Or      | y == falseSV || x == y -> pure x
+                      | canDropLeft, y == trueSV -> pure trueSV
+              Implies | canDropLeft, y == trueSV || x == y -> pure trueSV
+              _ -> newExpr st KBool (SBVApp op [x, y])
+
+-- The guard has already been evaluated. Extending the path with its SV
+-- avoids replaying assertions in the guard itself under the new path.
+underGuard :: State -> SV -> Bool -> State
+underGuard st test positive = st `extendSValPathCondition` svAnd condition
+  where value = SVal KBool (Right (cache (const (pure test))))
+        condition | positive = value
+                  | True     = svNot value
 
 -- | Strong equality. Only matters on floats, where it says @NaN@ equals @NaN@ and @+0@ and @-0@ are different.
 -- Otherwise equivalent to `svEqual`.
@@ -769,33 +794,27 @@ svGreaterEq = compareSV GreaterEq
 -- | Bitwise and.
 svAnd :: SVal -> SVal -> SVal
 svAnd x y
-  | isConcreteZero x = x
-  | isConcreteOnes x = y
-  | isConcreteZero y = y
-  | isConcreteOnes y = x
-  | True             = liftSym2 (mkSymOpSC opt And) [] (noReal ".&.") (.&.) (noFloat ".&.") (noDouble ".&.") (noFP ".&.") (noRat ".&") x y
-  where opt a b
-          | a == falseSV || b == falseSV = Just falseSV
-          | a == trueSV                  = Just b
-          | b == trueSV                  = Just a
-          | a == b                       = Just a
-          | True                         = Nothing
+  | isConcreteZero x  = x
+  | isConcreteOnes x  = y
+  | kindOf x == KBool = if isConcreteOne y then x else shortCircuit And x y
+  | isConcreteZero y  = y
+  | isConcreteOnes y  = x
+  | True              = liftSym2 (mkSymOpSC opt And) [] (noReal ".&.") (.&.) (noFloat ".&.") (noDouble ".&.") (noFP ".&.") (noRat ".&") x y
+  where opt a b | a == b = Just a
+                | True   = Nothing
 
 -- | Bitwise or.
 svOr :: SVal -> SVal -> SVal
 svOr x y
-  | isConcreteZero x = y
-  | isConcreteOnes x = x
-  | isConcreteZero y = x
-  | isConcreteOnes y = y
-  | True             = liftSym2 (mkSymOpSC opt Or) []
+  | isConcreteZero x  = y
+  | isConcreteOnes x  = x
+  | kindOf x == KBool = if isConcreteZero y then x else shortCircuit Or x y
+  | isConcreteZero y  = x
+  | isConcreteOnes y  = y
+  | True              = liftSym2 (mkSymOpSC opt Or) []
                        (noReal ".|.") (.|.) (noFloat ".|.") (noDouble ".|.") (noFP ".|.") (noRat ".|.") x y
-  where opt a b
-          | a == trueSV || b == trueSV = Just trueSV
-          | a == falseSV               = Just b
-          | b == falseSV               = Just a
-          | a == b                     = Just a
-          | True                       = Nothing
+  where opt a b | a == b = Just a
+                | True   = Nothing
 
 -- | Bitwise xor.
 svXOr :: SVal -> SVal -> SVal
@@ -1051,10 +1070,10 @@ svSymbolicMerge k force t a b
                                 especially if this expression happens to be inside 'f's body itself (i.e., when f is recursive), since it reduces the number of
                                 recursive calls. Clearly, programming with symbolic simulation in mind is another kind of beast altogether.
                              -}
-                             let sta = st `extendSValPathCondition` svAnd t
-                             let stb = st `extendSValPathCondition` svAnd (svNot t)
-                             swa <- svToSV sta a -- evaluate 'then' branch
-                             swb <- svToSV stb b -- evaluate 'else' branch
+                             (swa, swb) <- case rCheckedCache st of
+                                             Just _  -> checkedBranches st swt a b
+                                             Nothing -> (,) <$> svToSV (underGuard st swt True)  a
+                                                            <*> svToSV (underGuard st swt False) b
 
                              -- merge, but simplify for certain boolean cases:
                              case () of

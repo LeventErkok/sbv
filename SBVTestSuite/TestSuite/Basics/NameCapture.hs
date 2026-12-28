@@ -65,9 +65,9 @@ tests = testGroup "Basics.NameCapture"
      -- Same, in a lambda
    , capture "nameCapture_lambda"         $ \(xs :: SList Integer) -> map (+ c "l1_s0") xs .== map (\(x :: SInteger) -> 2 * x) xs
 
-     -- Names of the other bound variables SBV generates
-   , capture "nameCapture_args"           $ \(x :: SInteger) -> x .== x .|| c "args0" .== 0
-   , capture "nameCapture_top"            $ \(x :: SInteger) -> x .== x .|| c "s0"    .== 0
+     -- Keep the right operand reachable so SBV must check the reserved names.
+   , capture "nameCapture_args"           $ \(x :: SInteger) -> x .== 0 .|| c "args0" .== 0
+   , capture "nameCapture_top"            $ \(x :: SInteger) -> x .== 0 .|| c "s0"    .== 0
 
      -- The constant picked by some is named after the name given and its type. An uninterpreted constant
      -- with that name is the very same constant; so we can claim a property of it, while it should be arbitrary.

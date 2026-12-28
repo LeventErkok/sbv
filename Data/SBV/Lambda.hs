@@ -120,6 +120,7 @@ inSubState scope inState comp = do
                    , rSMTOptions           = share rSMTOptions
                    , rOptGoals             = share rOptGoals
                    , rAsserts              = share rAsserts
+                   , rAssertCtr            = share rAssertCtr
                    , rModelState           = share rModelState
                    , rPartitionVars        = share rPartitionVars
 
@@ -139,6 +140,7 @@ inSubState scope inState comp = do
                    , rconstMap    = fresh rconstMap
                    , rexprMap     = fresh rexprMap
                    , rSVCache     = fresh rSVCache
+                   , rCheckedCache = fresh rCheckedCache
                    , rQueryState  = fresh rQueryState
 
                    -- keep track of our parent

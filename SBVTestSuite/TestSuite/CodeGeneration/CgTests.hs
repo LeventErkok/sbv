@@ -25,10 +25,12 @@ import Control.Exception (ErrorCall, displayException, evaluate, try)
 import Control.DeepSeq (force)
 import Control.Monad (forM, forM_, unless, void, when)
 import qualified Data.Bifunctor as B
-import Data.List (isInfixOf)
+import Data.List (isInfixOf, isPrefixOf)
+import qualified Data.List as List (foldl')
 import Data.Proxy (Proxy(..))
 import Data.SBV.Internals
 import Data.SBV.Tools.CodeGen (compileToC, compileToCLib)
+import Data.SBV.Tools.Overflow ((+!))
 import qualified Data.SBV.Char as SC
 import qualified Data.SBV.Dynamic as D
 import qualified Data.SBV.Either as SE
@@ -129,6 +131,8 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "floor long doubles inside functions and array lambdas" scopedMappedRealFloor
   , testCase "collect C runtime requirements" dependencyRequirements
   , testCase "escape assertion messages in generated C" escapedAssertionMessages
+  , testCase "check shared assertions on every reachable path" sharedAssertions
+  , testCase "keep shared overflow checks small across repeated ites" sharedOverflow
   , escapedValueLabels
   , testCase "execute IEEE native floating-point remainders" nativeFloatingRemainders
   , testCase "strong scalar equality" strongScalarEquality
@@ -430,6 +434,52 @@ tests = testGroup "CodeGeneration.CgTests"
                         cgOutputArr "zArr" (replicate 7 (x+1))
                         cgOutputArr "yArr" ys
                         cgReturn (x*2)
+
+-- | At 255 the implication skips its consequent. The shared value in the
+-- second output is required on both paths, including the one that fails.
+sharedAssertions :: Assertion
+sharedAssertions = withSystemTempDirectory "sbv-shared-assertions" $ \dir -> do
+  compileToC (Just dir) "sharedAssertions" $ do
+    cgOverwriteFiles True
+    cgSetDriverValues [255]
+    x <- cgInput "x" :: SBVCodeGen SWord8
+    let y = sAssert Nothing "required" (x .< 255) x
+    cgOutput "guarded" (x .< 255 .=> sAssert Nothing "skipped" (x .< 255) (x .== 1))
+    cgReturn (ite (x .< 255) y (y + 1))
+  makeOptions <- generatedMakeOptions dir
+  (makeExit, _, makeError) <- readProcessWithExitCode "make" (["-C", dir] ++ makeOptions) ""
+  assertEqual makeError ExitSuccess makeExit
+  (runExit, _, runError) <- readProcessWithExitCode (dir </> "sharedAssertions_driver") [] ""
+  assertBool "Expected a failed assertion" (runExit /= ExitSuccess)
+  assertBool runError ("ASSERTION FAILED: required" `isInfixOf` runError)
+
+-- | Both branches use the accumulator, so earlier checks keep their
+-- original guards. Rewrapping them at every step used to emit over
+-- 100,000 lines of C for just ten steps.
+sharedOverflow :: Assertion
+sharedOverflow = withSystemTempDirectory "sbv-shared-overflow" $ \dir -> do
+  let steps = 10
+      loop :: SWord32 -> SWord32
+      loop x = List.foldl' (\acc i -> ite (sTestBit x (i `mod` 32)) (acc +! 1) (acc +! 2)) x [1 .. steps]
+  compileToC (Just dir) "checkedLoop" $ do
+    cgOverwriteFiles True
+    cgGenerateDriver False
+    cgInput "x" >>= cgReturn . loop
+  source <- lines <$> readFile (dir </> "checkedLoop.c")
+  assertEqual "both checks per step" (2 * steps) (length (filter ("ASSERTION FAILED" `isInfixOf`) source))
+  assertBool ("generated " ++ show (length source) ++ " lines of C") (length source < 2000)
+  let logFile = dir </> "checkedLoop.smt2"
+  results <- safeWith z3{transcript = Just logFile} loop
+  assertEqual "one result per addition" (2 * steps) (length results)
+  -- Enumerating the top 20 Word32 inputs (the only ones close enough
+  -- to overflow) gives violations for +1 at every step except step 7.
+  assertEqual "reachable overflows" 9 (length [() | SafeResult (_, _, Satisfiable{}) <- results])
+  assertEqual "safe additions" 11 (length (filter isSafe results))
+  commands <- lines <$> readFile logFile
+  let definitions = length (filter ("(define-fun " `isInfixOf`) commands)
+  assertBool ("generated " ++ show definitions ++ " SMT definitions") (definitions < 200)
+  assertEqual "reuse Z3's context for all checks" (2 * steps)
+    (length (filter ("(check-sat-assuming " `isPrefixOf`) commands))
 
 -- | Preserve diagnostic text literally, both in C comments and as a printf
 -- argument, including characters that could otherwise alter the generated C.

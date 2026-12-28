@@ -61,7 +61,7 @@ import Data.IORef (newIORef, readIORef, writeIORef)
 import System.Directory   (findExecutable)
 import System.Environment (getEnv, lookupEnv)
 import System.Exit        (ExitCode(..))
-import System.IO          (hClose, hFlush, hGetContents', hGetLine, hReady, hGetChar)
+import System.IO          (IOMode(WriteMode), openFile, hClose, hFlush, hGetContents', hGetLine, hReady, hGetChar)
 import System.IO.Error    (ioeGetHandle, isResourceVanishedError)
 import System.Process     (runInteractiveProcess, waitForProcess, terminateProcess)
 
@@ -804,7 +804,15 @@ runSolver cfg ctx execPath opts pgm continuation
  = C.mask $ \restore -> do
       scaler <- commTimeOutScaler
 
-      let nm  = show (name (solver cfg))
+      -- The query can outlive runSolver. Transfer the open transcript to
+      -- queryTerminate along with the process when the query is registered.
+      tr <- traverse (`openFile` WriteMode) (transcript cfg)
+      let closeTranscript = mapM_ hClose tr
+
+          logQuery msgs = do debug cfg msgs
+                             recordTranscript tr $ DebugMsg (T.unlines msgs)
+
+          nm  = show (name (solver cfg))
           msg = debug cfg . map ("*** " <>)
 
           clean = preprocess (solver cfg)
@@ -839,6 +847,7 @@ runSolver cfg ctx execPath opts pgm continuation
 
       (send, writeBatch, ask, getResponseFromSolver, terminateSolver, cleanUp) <- do
                 (inh, outh, errh, pid) <- runInteractiveProcess execPath opts Nothing Nothing
+                  `C.onException` closeTranscript
                   `C.catch` \(e :: C.IOException) -> error $ unlines [ "Failed to start the external solver:\n" ++ show e
                                                                    , "Make sure you can start " ++ show execPath
                                                                    , "from the command line without issues."
@@ -850,7 +859,7 @@ runSolver cfg ctx execPath opts pgm continuation
                     send :: Maybe Int -> T.Text -> IO ()
                     send mbTimeOut command = do TIO.hPutStrLn inh (clean command)
                                                 hFlush inh
-                                                recordTranscript (transcript cfg) $ SentMsg command mbTimeOut
+                                                recordTranscript tr $ SentMsg command mbTimeOut
 
                     -- is this a set-command? Then we expect faster response; except for the heartbeat
                     isSetCommand = maybe False chk
@@ -881,7 +890,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                 -- A solver error can itself contain a multiline string.
                                 when ("(error" `isPrefixOf` collated) $
                                   readIORef (rModelState ctx) >>= reportError collated
-                                recordTranscript (transcript cfg) $ RecvMsg collated
+                                recordTranscript tr $ RecvMsg collated
                                 pure collated
 
                       where timeOutToUse isFirst
@@ -1036,13 +1045,22 @@ runSolver cfg ctx execPath opts pgm continuation
                                              }
                       | True = e
 
-                    cleanUp maybeForwardedException
+                    cleanUp exception = finish exception `C.finally` closeTranscript
+
+                    endSession ex exception = do mapM_ (recordException tr . show) exception
+                                                 finalizeTranscript tr ex
+                                                 recordEndTime cfg ctx
+
+                    finish maybeForwardedException
                       = do -- Cancel before waiting for EOF, including on timeout and killThread.
                            when (isJust maybeForwardedException) $ terminateProcess pid
-                           (out, err, ex) <- terminateSolver `C.onException` (do
+                           -- A losing WithAny worker can be cancelled after its
+                           -- last reply, while draining the pipes or waiting for exit.
+                           (out, err, ex) <- terminateSolver `C.catch` \(e :: C.SomeException) -> do
                              terminateProcess pid
-                             _ <- waitForProcess pid
-                             pure ())
+                             code <- waitForProcess pid
+                             endSession code (Just e)
+                             C.throwIO e
 
                            msg $   [ "Solver   : " <> T.pack nm
                                    , "Exit code: " <> showText ex
@@ -1051,9 +1069,7 @@ runSolver cfg ctx execPath opts pgm continuation
                                 <> [ "Std-err  : " <> T.pack (intercalate "\n           " (lines err)) | not (null err)]
 
                            let exception = (\e -> failure e out err ex) <$> maybeForwardedException
-                           mapM_ (recordException (transcript cfg) . show) exception
-                           finalizeTranscript (transcript cfg) ex
-                           recordEndTime cfg ctx
+                           endSession ex exception
 
                            case (ex, exception) of
                              (_,           Just forwardedException) -> C.throwIO forwardedException
@@ -1198,6 +1214,7 @@ runSolver cfg ctx execPath opts pgm continuation
                              let qs = QueryState { queryAsk                 = ask
                                                  , querySend                = send
                                                  , queryRetrieveResponse    = getResponseFromSolver Nothing
+                                                 , queryLog                 = logQuery
                                                  , queryConfig              = cfg
                                                  , queryTerminate           = cleanUp
                                                  , queryTimeOutValue        = Nothing
@@ -1223,7 +1240,7 @@ runSolver cfg ctx execPath opts pgm continuation
 
       -- Until the query is registered we own the process. From that point
       -- executeQuery calls queryTerminate on both success and failure.
-      restore (startTranscript (transcript cfg) cfg >> executeSolver) `C.catch` \e -> do
+      restore (startTranscript tr cfg >> executeSolver) `C.catch` \e -> do
         qs <- readIORef (rQueryState ctx)
         when (isNothing qs) $ cleanUp (Just e)
         C.throwIO e

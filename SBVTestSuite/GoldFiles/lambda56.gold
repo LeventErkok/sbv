@@ -57,10 +57,8 @@
 [GOOD] ; --- assignments ---
 [GOOD] (define-fun s3 () Int (+ s1 s2))
 [GOOD] (define-fun s4 () Int (abs s0))
-[GOOD] (define-fun s5 () Bool (=> true false))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s5))
 [SEND] (check-sat)
 [RECV] sat
 *** Solver   : Z3
@@ -126,10 +124,8 @@
 [GOOD] (define-fun s3 () Int (+ s1 s2))
 [GOOD] (define-fun s5 () Bool (<= s4 s0))
 [GOOD] (define-fun s6 () Int (ite s5 s0 s4))
-[GOOD] (define-fun s7 () Bool (=> true false))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s7))
 [SEND] (check-sat)
 [RECV] sat
 *** Solver   : Z3
@@ -199,10 +195,8 @@
 [GOOD] (define-fun s6 () Bool (<= s5 s0))
 [GOOD] (define-fun s7 () Int (ite s6 s0 s5))
 [GOOD] (define-fun s8 () Int (+ s4 s7))
-[GOOD] (define-fun s9 () Bool (=> true false))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s9))
 [SEND] (check-sat)
 [RECV] sat
 *** Solver   : Z3
@@ -290,10 +284,8 @@
 [GOOD] (define-fun s8 () (SBVTuple2 Int Int) ((as mkSBVTuple2 (SBVTuple2 Int Int)) s4 s7))
 [GOOD] (define-fun s9 () Int (proj_1_SBVTuple2 s8))
 [GOOD] (define-fun s10 () Int (proj_2_SBVTuple2 s8))
-[GOOD] (define-fun s11 () Bool (=> true false))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s11))
 [SEND] (check-sat)
 [RECV] sat
 *** Solver   : Z3
@@ -381,10 +373,8 @@
 [GOOD] (define-fun s8 () (SBVTuple2 Int Int) ((as mkSBVTuple2 (SBVTuple2 Int Int)) s6 s7))
 [GOOD] (define-fun s9 () Int (proj_1_SBVTuple2 s8))
 [GOOD] (define-fun s10 () Int (proj_2_SBVTuple2 s8))
-[GOOD] (define-fun s11 () Bool (=> true false))
 [GOOD] ; --- delayedEqualities ---
 [GOOD] ; --- formula ---
-[GOOD] (assert (not s11))
 [SEND] (check-sat)
 [RECV] sat
 *** Solver   : Z3
