@@ -10,6 +10,9 @@
 
       - Removed CVC4 support. Use `cvc5` instead of `cvc4`.
 
+      - Removed the `Forte` test vector format from `Data.SBV.Tools.GenTest`.
+        Use `getTestValues` for custom formats.
+
       - `getValue`, `getModel`, `getFunction`, `getObservables` and `getAssignment` require
         an explicit satisfiability check. Recheck after adding constraints or calling
         `push`, `pop` or `resetAssertions`. The implicit check in `getValue` could switch
