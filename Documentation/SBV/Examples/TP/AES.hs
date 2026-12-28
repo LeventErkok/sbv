@@ -243,6 +243,12 @@ roundLemmas = do
        xorWords (zipWith xor (wordsOf s) (wordsOf t)) .==
        (xorWords (wordsOf s) `xor` xorWords (wordsOf t))) []
 
+  -- Lift the four contribution equalities through xorWords explicitly.
+  -- Without this hint Z3 can spend minutes on the first step of columnLinear.
+  xorWordsCongruence <- lemma "AES.xorWordsCongruence"
+    (\(Forall @"s" s) (Forall @"t" t) ->
+       (wordsOf s .== wordsOf t) .=> (xorWords (wordsOf s) .== xorWords (wordsOf t))) []
+
   columnLinear <- calc "AES.inverseMixWordLinear"
     (\(Forall @"w" w) (Forall @"v" v) -> inverseMixColumn (w `xor` v) .== (inverseMixColumn w `xor` inverseMixColumn v)) $ \w v ->
     let ts :: SWord 32 -> [SWord 32]
@@ -251,6 +257,9 @@ roundLemmas = do
         [a, b, c, d] = ts w
         [e, f, g, h] = ts v
     in [] |- inverseMixColumn (w `xor` v)
+          ?? xorWordsCongruence `at` ( Inst @"s" (packWords (ts (w `xor` v)))
+                                     , Inst @"t" (packWords (zipWith xor (ts w) (ts v)))
+                                     )
           ?? [contributionLinear `at` (Inst @"x" x, Inst @"y" y) | (x, y) <- zip (toBytes w) (toBytes v)]
           =: xorWords [a `xor` e, b `xor` f, c `xor` g, d `xor` h]
           ?? xorShuffle `at` (Inst @"s" (packWords [a, b, c, d]), Inst @"t" (packWords [e, f, g, h]))
@@ -461,6 +470,7 @@ aesResult pt key = AES.aesDecrypt (AES.aesEncrypt (wordsOf pt) encKS) decKS
 --   Result:                                   Q.E.D.
 -- Lemma: AES.inverseMixTermLinear             Q.E.D.
 -- Lemma: AES.xorShuffle4                      Q.E.D.
+-- Lemma: AES.xorWordsCongruence               Q.E.D.
 -- Lemma: AES.inverseMixWordLinear
 --   Step: 1                                   Q.E.D.
 --   Step: 2                                   Q.E.D.
