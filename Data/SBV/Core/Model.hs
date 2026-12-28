@@ -111,6 +111,7 @@ import qualified Data.Graph as DG
 
 import Data.Proxy
 import Data.Dynamic (fromDynamic, toDyn, Typeable)
+import Data.Typeable (cast)
 
 import Test.QuickCheck                         (Testable(..), Arbitrary(..))
 import qualified Test.QuickCheck.Test    as QC (isSuccess)
@@ -1571,7 +1572,13 @@ verifyMeasure cfg funcNm info meval helpers = do
               <> if Set.null curVerifying then "" else ", already verifying: " <> showText (Set.toList curVerifying)]
    axioms <- mapM (`runMeasureHelper` cfg') helpers
    debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> showText (length axioms) <> " helper axiom(s) collected, checking measure"]
-   result <- explainingFailure cfg $ \c explain -> checkMeasure checkExplicit c explain funcNm (SelfMeasure False axioms Nothing) info meval
+   verifyExplicit cfg funcNm (SelfMeasure False axioms Nothing) info meval
+
+-- | A supplied measure must work. Report the first failed obligation, including
+-- the counterexample when available, for both self and mutual recursion.
+verifyExplicit :: SMTConfig -> String -> MeasureScope -> LambdaInfo -> MeasureEval -> IO ()
+verifyExplicit cfg funcNm scope info meval = do
+   result <- explainingFailure cfg $ \c explain -> checkMeasure checkExplicit c explain funcNm scope info meval
    let prettyNm = prettyFuncNm funcNm
    case result of
      MeasureOK              -> pure ()
@@ -1628,7 +1635,7 @@ data MeasureCheckResult a = MeasureOK                   -- ^ Measure is valid
 -- ADT size candidates are non-negative by construction. Mutually recursive
 -- functions must decrease on every edge within the group, including self calls.
 data MeasureScope = SelfMeasure { skipNonNegative :: Bool, measureAxioms :: [SBool], measureContract :: Maybe ContractEval }
-                  | MutualMeasure [String]
+                  | MutualMeasure (Map.Map String MeasureEval) [SBool]
 
 -- | Prove non-negativity and strict decrease at every reachable recursive
 -- call. Each obligation runs in a fresh session with the same replay rules.
@@ -1645,18 +1652,31 @@ checkMeasure check cfgIn explain funcNm scope info@LambdaInfo{liAssignments, liP
       case nonNegResult of
         Left r   -> pure $ MeasureNotNonNeg r
         Right () -> either MeasureNotDecreasing (const MeasureOK) <$> check (config "decrease") decrease
-  where (members, prefix, skipNonNeg, axioms, contract) = case scope of
+  where (measures, prefix, skipNonNeg, axioms, contract) = case scope of
           SelfMeasure{skipNonNegative, measureAxioms, measureContract}
-                          -> ([funcNm], "", skipNonNegative, measureAxioms, measureContract)
-          MutualMeasure ns -> (ns, "mutual_", False, [], Nothing)
+                              -> (Map.singleton funcNm applyM, "", skipNonNegative, measureAxioms, measureContract)
+          MutualMeasure ms hs -> (Map.mapWithKey compatible ms, "mutual_", False, hs, Nothing)
+
+        -- Each measure takes its own function's arguments. Only the result
+        -- types have to agree for the comparison across an edge.
+        compatible nm (MeasureEval f) = case cast f of
+          Just m  -> m
+          Nothing -> error $ unlines [ ""
+                                     , "*** Data.SBV: Mutually recursive measures must have the same result type."
+                                     , "***"
+                                     , "***   Function: " ++ prettyFuncNm funcNm
+                                     , "***   Function: " ++ prettyFuncNm nm
+                                     ]
 
         config part = (verifyingTermination members cfgIn){transcript = suffix <$> transcript cfgIn}
           where suffix fp = dropExtension fp ++ "_measure_" ++ map (\c -> if c == ' ' then '_' else c) funcNm
                                              ++ "_" ++ prefix ++ part ++ takeExtension fp
 
+        members    = Map.keys measures
         groupNames = Set.fromList (map barify members)
-        callees    = Set.map T.pack groupNames
-        recCalls   = [(sv, args) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments, nm `Set.member` callees]
+        callees    = Map.mapKeys (T.pack . barify) measures
+        recCalls   = [(sv, args, callee) | (sv, SBVApp (Uninterpreted nm) args) <- F.toList liAssignments
+                                        , Just callee <- [Map.lookup nm callees]]
         reachConds = computeReachingConditions info
         paramSVs   = map snd liParams
         argName i  = if length paramSVs == 1 then "arg" else "arg" ++ show (i :: Int)
@@ -1683,8 +1703,8 @@ checkMeasure check cfgIn explain funcNm scope info@LambdaInfo{liAssignments, liP
           let mapped sv  = Map.findWithDefault sv sv svMap
               actuals    = map (asVal . mapped)
               singleCall = length recCalls == 1
-              obligation (i, (rcSV, args)) = do
-                let mCall      = applyM (actuals args)
+              obligation (i, (rcSV, args, callee)) = do
+                let mCall      = callee (actuals args)
                     reached    = reachingCondition svMap reachConds rcSV
                     tag nm | singleCall = nm
                            | True       = nm ++ "[" ++ show (i :: Int) ++ "]"
@@ -1696,14 +1716,14 @@ checkMeasure check cfgIn explain funcNm scope info@LambdaInfo{liAssignments, liP
           F.for_ contract $ \(ContractEval applyC) -> do
             st <- symbolicEnv
             -- One unfolding supplies base-case behavior without assuming totality.
-            liftIO $ F.for_ recCalls $ \(rcSV, args) -> do
+            liftIO $ F.for_ recCalls $ \(rcSV, args, _) -> do
               unfolded <- replay (map mapped args)
               let outputSV = Map.findWithDefault liOutput liOutput unfolded
               internalConstraint st False [] (svEqual (asVal (mapped rcSV)) (asVal outputSV))
 
             -- The induction hypothesis applies only at a strictly smaller
             -- measure. An unconditional contract could make the check vacuous.
-            liftIO $ F.for_ recCalls $ \(rcSV, args) -> do
+            liftIO $ F.for_ recCalls $ \(rcSV, args, _) -> do
               let smaller       = mFormal .> applyM (actuals args)
                   contractHolds = applyC (actuals args) (asVal (mapped rcSV))
               internalConstraint st False [] (unSBV (smaller .=> contractHolds))
@@ -2208,37 +2228,45 @@ autoGuessOrFail cfg funcNm info = do
 -- of the function graph, finds the group containing the given function, and
 -- verifies the whole group if it's a multi-member cycle. Multiple members of the
 -- same group may register this check, but only the first execution does work;
--- after successful verification, verified members are removed from rFuncLambdaInfos,
--- so subsequent closures find insufficient infos and skip.
+-- after successful verification, verified members are removed from rFuncLambdaInfos.
+-- A group proof includes self calls. Run the separate self check only if the
+-- cross references turn out to be calls outside the cycle.
 --
--- The optional t'MeasureEval' is a user-provided measure (from 'smtFunctionWithMeasure').
--- If given, it is tried first before falling back to auto-guessing.
-checkMutualFromState :: SMTConfig -> String -> State -> Maybe MeasureEval -> IO ()
-checkMutualFromState cfg funcNm st mbMeasure = do
+-- Read every member's measure from the group, regardless of which check ran first.
+checkMutualFromState :: SMTConfig -> String -> State -> IO () -> IO ()
+checkMutualFromState cfg funcNm st checkSelf = do
    defns     <- readIORef (rDefns st)
    funcInfos <- readIORef (rFuncLambdaInfos st)
+   unchecked <- readIORef (rNoTermCheckFunctions st)
 
-   let barFuncNm = barify funcNm
-       nodes = [(nm, nm, deps) | (nm, (SMTDef _ deps _ _, _)) <- Map.toList defns]
-       sccs  = DG.stronglyConnComp nodes
+   let barFuncNm  = barify funcNm
+       productive = Set.fromList [nm | UncheckedProductive nm _ <- Map.elems unchecked]
+       tag        = if barFuncNm `Set.member` productive then "mutual productive" else "mutual"
+       nodes      = [(nm, nm, deps) | (nm, (SMTDef _ deps _ _, _)) <- Map.toList defns]
+       sccs       = DG.stronglyConnComp nodes
 
        -- Find the SCC containing our function (using barified name since rDefns keys are barified)
        mySCC = [members | DG.CyclicSCC members <- sccs, barFuncNm `elem` members]
 
    case mySCC of
      [members] | length members >= 2 -> do
-       -- rFuncLambdaInfos uses plain names, so unbar the SCC member names for lookup.
-       -- Build the infos map with plain names as keys (matching rFuncLambdaInfos convention).
-       let plainMembers = map unBar members
-           infos = Map.fromList [(pnm, v) | pnm <- plainMembers, Just v <- [Map.lookup pnm funcInfos]]
-       if Map.size infos >= 2
-         then do checkMutualGroup cfg infos mbMeasure
-                 -- Remove verified members from rFuncLambdaInfos so that subsequent closures
-                 -- for the same group (registered by other members) find insufficient infos and skip.
-                 modifyIORef' (rFuncLambdaInfos st) (\m -> foldl' (flip Map.delete) m plainMembers)
-         else do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": mutual group already verified, skipping"]
-                 modifyIORef' (rFuncLambdaInfos st) (Map.delete funcNm)
-     _ -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": not in a multi-member cycle, skipping mutual check"]
+       let plainMembers = Set.fromList (map unBar members)
+           infos        = Map.restrictKeys funcInfos plainMembers
+           unpack d     = fromMaybe (error "Data.SBV: Invalid stored termination measure") (fromDynamic d)
+       if Map.null infos
+          then debug cfg ["[MEASURE] " <> T.pack funcNm <> ": " <> tag <> " group already verified, skipping"]
+          else do
+            unless (Map.keysSet infos == plainMembers) $
+              error "*** Data.SBV: Missing definition in mutual termination check."
+            let bodies   = Map.map fst infos
+                supplied = Map.mapMaybe (fmap unpack . snd) infos
+            -- A mixed group needs both checks. Productivity alone cannot
+            -- discharge a termination obligation, whichever member ran first.
+            when (any (`Set.notMember` productive) members) $ checkMutualGroup cfg bodies supplied
+            when (any (`Set.member` productive) members)    $ checkMutualProductiveGroup cfg members bodies
+            modifyIORef' (rFuncLambdaInfos st) (`Map.withoutKeys` plainMembers)
+     _ -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": not in a multi-member cycle, skipping " <> tag <> " check"]
+             checkSelf
              modifyIORef' (rFuncLambdaInfos st) (Map.delete funcNm)
 
 -- | Reject mutual recursion for contract-based functions. Deferred to SCC computation time
@@ -2266,79 +2294,64 @@ rejectMutualContractFromState cfg funcNm st = do
 
 -- | Check that all members of a mutual recursion group marked as productive are guarded-recursive,
 -- considering cross-calls as well as self-calls.
-checkMutualProductiveFromState :: SMTConfig -> String -> State -> IO ()
-checkMutualProductiveFromState cfg funcNm st = do
-   defns     <- readIORef (rDefns st)
-   funcInfos <- readIORef (rFuncLambdaInfos st)
+checkMutualProductiveGroup :: SMTConfig -> [String] -> Map.Map String LambdaInfo -> IO ()
+checkMutualProductiveGroup cfg members infos = do
+   let barNames       = Set.fromList members
+       memberNamesStr = intercalate ", " (map (prettyFuncNm . unBar) members)
+       failed         = [nm | (nm, info) <- Map.toList infos, not (isGuardedRecursive barNames info)]
+   debug cfg ["[MEASURE] Checking mutual productive group: {" <> T.pack memberNamesStr <> "}"]
+   case failed of
+     []  -> debug cfg ["[MEASURE] Mutual productive group: all members are guarded"]
+     _:_ -> error $ unlines $
+             [ ""
+             , "*** Data.SBV: Mutual productive group has unguarded recursive calls."
+             , "***"
+             ]
+             ++ groupLines (Map.toList infos)
+             ++
+             [ "***   Unguarded: " ++ intercalate ", " (map prettyFuncNm failed)
+             , "***"
+             , "*** Every recursive call (self or cross) must sit under a data constructor of the result,"
+             , "*** and must not be used in any other way. Note that append is not a constructor."
+             , ""
+             ]
 
-   let barFuncNm = barify funcNm
-       nodes = [(nm, nm, deps) | (nm, (SMTDef _ deps _ _, _)) <- Map.toList defns]
-       sccs  = DG.stronglyConnComp nodes
-       mySCC = [members | DG.CyclicSCC members <- sccs, barFuncNm `elem` members]
-
-   case mySCC of
-     [members] | length members >= 2 -> do
-       let plainMembers = map unBar members
-           infos = Map.fromList [(pnm, v) | pnm <- plainMembers, Just v <- [Map.lookup pnm funcInfos]]
-       if Map.size infos >= 2
-         then do let barNames = Set.fromList members
-                     memberNamesStr = intercalate ", " (map prettyFuncNm plainMembers)
-                 debug cfg ["[MEASURE] Checking mutual productive group: {" <> T.pack memberNamesStr <> "}"]
-                 let failed = [(pnm, info) | (pnm, info) <- Map.toList infos, not (isGuardedRecursive barNames info)]
-                 case failed of
-                   [] -> do debug cfg ["[MEASURE] Mutual productive group: all members are guarded"]
-
-                            modifyIORef' (rFuncLambdaInfos st) (\m -> foldl' (flip Map.delete) m plainMembers)
-                   _  -> error $ unlines $
-                            [ ""
-                            , "*** Data.SBV: Mutual productive group has unguarded recursive calls."
-                            , "***"
-                            ]
-                            ++ groupLines (Map.toList infos)
-                            ++
-                            [ "***   Unguarded: " ++ intercalate ", " (map (prettyFuncNm . fst) failed)
-                            , "***"
-                            , "*** Every recursive call (self or cross) must sit under a data constructor of the result,"
-                            , "*** and must not be used in any other way. Note that append is not a constructor."
-                            , ""
-                            ]
-         else do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": mutual productive group already verified, skipping"]
-                 modifyIORef' (rFuncLambdaInfos st) (Map.delete funcNm)
-     _ -> do debug cfg ["[MEASURE] " <> T.pack funcNm <> ": not in a multi-member cycle, skipping mutual productive check"]
-             modifyIORef' (rFuncLambdaInfos st) (Map.delete funcNm)
-
--- | Check termination for a mutual recursion group. Each function in the group
--- gets an auto-guessed measure, and we verify that at every call edge (self or cross),
--- the caller's measure at formal parameters strictly exceeds the callee's measure at actual arguments.
---
--- If a user-provided measure is given ('Just'), it is tried first before auto-guessing.
-checkMutualGroup :: SMTConfig -> Map.Map String LambdaInfo -> Maybe MeasureEval -> IO ()
-checkMutualGroup cfg members mbMeasure = do
-   let memberNames = Map.keys members
-       memberNamesStr = intercalate ", " (map prettyFuncNm memberNames)
+-- | Guess a common measure only when none was supplied. Otherwise check each
+-- edge using the caller's measure on its formals and the callee's on its actuals.
+checkMutualGroup :: SMTConfig -> Map.Map String LambdaInfo -> Map.Map String (MeasureEval, [MeasureHelper]) -> IO ()
+checkMutualGroup cfg members supplied = do
    debug cfg ["[MEASURE] Checking mutual recursion group: {" <> T.pack memberNamesStr <> "}"]
-
-   -- If a user-provided measure is given, try it first
-   let memberList = Map.toList members
-   userOK <- case mbMeasure of
-     Nothing -> pure False
-     Just m  -> do
-       debug cfg ["[MEASURE] Mutual group: trying user-provided measure for all members"]
-       ok <- checkMutualMeasure checkExplicit cfg memberList m
-       if ok
-         then do debug cfg ["[MEASURE] Mutual group: user-provided measure works for all members"]
-                 pure True
-         else do debug cfg ["[MEASURE] Mutual group: user-provided measure failed, falling back to auto-guess"]
-                 pure False
-
-   unless userOK $ do
-     let candidates = case infos of
-                        []     -> []
-                        (v:vs) -> guessMeasures (Mutual vs) (liParams v)
-     go candidates
+   if Map.null supplied
+      then case infos of
+             []     -> go []
+             (v:vs) -> go (guessMeasures (Mutual vs) (liParams v))
+      else do
+        measures <- Map.traverseWithKey measureFor members
+        debug cfg ["[MEASURE] Mutual group: checking user-provided measures"]
+        let cfg' = verifyingTermination memberNames cfg
+        axioms <- mapM (`runMeasureHelper` cfg') (concatMap snd (Map.elems supplied))
+        let scope = MutualMeasure measures axioms
+        F.for_ (Map.toList members) $ \(nm, info) -> do
+          verifyExplicit cfg nm scope info (measures Map.! nm)
+          debug cfg ["[MEASURE] Mutual group: decrease verified for " <> T.pack nm]
  where
-   infos = Map.elems members
-   names = Set.fromList (map (T.pack . barify) (Map.keys members))
+   memberNames    = Map.keys members
+   memberNamesStr = intercalate ", " (map prettyFuncNm memberNames)
+   infos          = Map.elems members
+   names          = Set.fromList (map (T.pack . barify) memberNames)
+
+   -- A member without its own measure can share one supplied for the same
+   -- argument types. Never apply a measure to a different signature or pick
+   -- arbitrarily between two possible measures.
+   signature = map (kindOf . snd) . liParams
+   matching info = [m | (n, (m, _)) <- Map.toList supplied, signature (members Map.! n) == signature info]
+   measureFor nm info
+     | Just (m, _) <- Map.lookup nm supplied = pure m
+     | [m] <- matching info                  = pure m
+     | True = error $ unlines [ ""
+                              , "*** Data.SBV: No unique termination measure for " ++ prettyFuncNm nm ++ "."
+                              , "*** Please use 'smtFunctionWithMeasure' to supply a measure for this member."
+                              ]
 
    go [] = error $ unlines $
            [ ""
@@ -2348,9 +2361,7 @@ checkMutualGroup cfg members mbMeasure = do
            ++ groupLines (Map.toList members)
            ++
            [ "***"
-           , if isJust mbMeasure
-             then "*** The user-provided measure did not work, and auto-guessing also failed."
-             else "*** Please use 'smtFunctionWithMeasure' to provide explicit measures."
+           , "*** Please use 'smtFunctionWithMeasure' to provide explicit measures."
            ]
 
    go ((desc, m, mbIdx):rest) = do
@@ -2360,22 +2371,20 @@ checkMutualGroup cfg members mbMeasure = do
      -- guarded fields. Never ask the solver to unfold a recursive size function.
      ok <- case mbIdx of
              Just i  -> pure $ all (\info -> structuralDecrease names info i == GuardedSubterms) infos
-             Nothing -> checkMutualMeasure checkCandidate cfg (Map.toList members) m
+             Nothing -> checkMutualCandidate cfg members m
      if ok
         then report " works for all members"
         else do report " failed, trying next"
                 go rest
 
--- | Verify that a given measure works for all functions in a mutual recursion group.
--- Uses the same measure for all members. For each function f, check that at every call
--- site to any function g in the group, measure(f's formals) > measure(g's actuals).
-checkMutualMeasure :: Show a => CheckObligation a -> SMTConfig -> [(String, LambdaInfo)] -> MeasureEval -> IO Bool
-checkMutualMeasure check cfg members meval = go members
-  where scope = MutualMeasure (map fst members)
+-- | Check a guessed candidate using only solver status, stopping at the first failure.
+checkMutualCandidate :: SMTConfig -> Map.Map String LambdaInfo -> MeasureEval -> IO Bool
+checkMutualCandidate cfg members meval = go (Map.toList members)
+  where scope = MutualMeasure (meval <$ members) []
 
         go []                    = pure True
         go ((funcNm, info):rest) = do
-          result <- checkMeasure check cfg False funcNm scope info meval
+          result <- checkMeasure checkCandidate cfg False funcNm scope info meval
           case result of
             MeasureOK -> do
               debug cfg ["[MEASURE] Mutual group: decrease verified for " <> T.pack funcNm]
@@ -4133,8 +4142,14 @@ class SMTDefinable a where
                        $ UIFun (v, \st fk -> do
                           let funcNm = atProxy (Proxy @a) nm
                           (def, info) <- lambdaWithInfo st TopLevel fk v
-                          -- Record LambdaInfo for SCC-aware mutual recursion checking
-                          modifyIORef' (rFuncLambdaInfos st) (Map.insert funcNm info)
+                          -- A deferred check can discover the cycle through any of its members.
+                          let supplied = case msr of
+                                           HasMeasure eval hs -> Just (toDyn (eval, hs))
+                                           AutoMeasure        -> Nothing
+                                           HasContract{}      -> Nothing
+                                           Productive         -> Nothing
+                                           Unverified         -> Nothing
+                          modifyIORef' (rFuncLambdaInfos st) (Map.insert funcNm (info, supplied))
                           let rootState    = getRootState st
                               barFuncNm    = barify funcNm
                               tBarFuncNm   = T.pack barFuncNm
@@ -4148,20 +4163,16 @@ class SMTDefinable a where
                                                     Uninterpreted n -> n /= tBarFuncNm
                                                     _               -> False)
                                                  (liAssignments info)
+                              terminationCheck checkSelf = do
+                                when (isSelfRec || hasCrossRefs) $
+                                  addMeasureCheck (funcNm, False, \cfg ->
+                                    let self = when isSelfRec (checkSelf cfg)
+                                    in if hasCrossRefs then checkMutualFromState cfg funcNm st self else self)
+                                pure def
                           case msr of
-                            AutoMeasure -> do
-                              when isSelfRec $
-                                addMeasureCheck (funcNm, False, \cfg -> autoGuessOrFail cfg funcNm info)
-                              when hasCrossRefs $
-                                addMeasureCheck (funcNm, False, \cfg -> checkMutualFromState cfg funcNm st Nothing)
-                              pure def
+                            AutoMeasure -> terminationCheck $ \cfg -> autoGuessOrFail cfg funcNm info
 
-                            HasMeasure eval helpers -> do
-                              when isSelfRec $
-                                addMeasureCheck (funcNm, False, \cfg -> verifyMeasure cfg funcNm info eval helpers)
-                              when hasCrossRefs $
-                                addMeasureCheck (funcNm, False, \cfg -> checkMutualFromState cfg funcNm st (Just eval))
-                              pure def
+                            HasMeasure eval helpers -> terminationCheck $ \cfg -> verifyMeasure cfg funcNm info eval helpers
 
                             HasContract eval ceval helpers -> do
                               when hasCrossRefs $
@@ -4182,7 +4193,7 @@ class SMTDefinable a where
                               when isSelfRec $
                                 addMeasureCheck (funcNm, True, \cfg -> verifyGuardedness cfg funcNm info)
                               when hasCrossRefs $
-                                addMeasureCheck (funcNm, True, \cfg -> checkMutualProductiveFromState cfg funcNm st)
+                                addMeasureCheck (funcNm, True, \cfg -> checkMutualFromState cfg funcNm st (pure ()))
                               pure def
 
                             Unverified -> do modifyIORef' (rNoTermCheckFunctions st) (Map.insert nm UncheckedTermination)
@@ -4207,15 +4218,22 @@ smtFunction nm = smtFunctionDef UIGiven nm AutoMeasure
 -- | Define an SMT function with an explicit termination measure. Use this when 'smtFunction'
 -- cannot automatically determine a suitable measure. The measure function takes the same
 -- arguments as the original function but returns a value that must be non-negative and
--- strictly decrease at each recursive call.
+-- strictly decrease at each recursive call. If the check fails, SBV rejects the
+-- definition without trying other measures.
+--
+-- Mutually recursive functions can have different measures with the same result type.
+-- For a call from @f x@ to @g y@, SBV checks @measureF x .> measureG y@. A member
+-- defined with 'smtFunction' shares a supplied measure if exactly one matches its
+-- argument types. Otherwise, give that member its own measure. SBV guesses a measure
+-- for the group only when none of its members supplies one.
 --
 -- The pair @(measure, helpers)@ provides the measure function and a list of auxiliary
 -- t'MeasureHelper' properties needed to verify the measure. Each helper is first proven
 -- (by running its TP proof), then asserted as an axiom in the measure verification session.
 -- Use 'Data.SBV.TP.measureLemma' to create helpers from TP proofs. Pass @[]@ when no helpers are needed.
 --
--- Neither the measure nor the helpers can refer to the function being defined: The termination of a
--- function cannot be established by assuming it. If the termination argument needs a property of the
+-- Neither the measure nor the helpers can refer to the function being defined or any
+-- member of its mutual recursion group. If the termination argument needs a property of the
 -- results of the recursive calls, use 'smtFunctionWithContract' instead. Other recursive functions
 -- used in the measure are checked for termination themselves, and functions defined via
 -- 'smtFunctionNoTermination' cannot be used there at all.

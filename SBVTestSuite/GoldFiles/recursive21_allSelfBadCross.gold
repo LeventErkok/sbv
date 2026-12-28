@@ -1,4 +1,4 @@
-[MEASURE] Verifying termination measures for: bf21 @(SBV Integer -> SBV Integer), bf21 @(SBV Integer -> SBV Integer), bg21 @(SBV Integer -> SBV Integer), bg21 @(SBV Integer -> SBV Integer)
+[MEASURE] Verifying termination measures for: bf21 @(SBV Integer -> SBV Integer), bg21 @(SBV Integer -> SBV Integer)
 [MEASURE] Checking: bf21 @(SBV Integer -> SBV Integer)
 [MEASURE] Checking mutual recursion group: {bf21 :: SBV Integer -> SBV Integer, bg21 :: SBV Integer -> SBV Integer}
 [MEASURE] Mutual group: trying measure abs arg1 for all members

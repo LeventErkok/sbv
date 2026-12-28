@@ -328,6 +328,35 @@ measureTrust = testGroup "tpSound_measureTrust"
    , testCase "measureLemmaWith" $
         expectSBVError ["measureLemmaWith: Measure helper is not fully proven", "Relies on: Axiom bad"] $
           runTPWith cfg $ falseFrom cvc5 (evil (measureLemmaWith z3 bad)) >>= horses
+   , testCase "mutual measure helper" $ do
+        let f, g :: SInteger -> SInteger
+            f = smtFunction "mutualF" $ \n -> ite (n .<= 0) 0 (g (n - 1))
+            g = smtFunctionWithMeasure "mutualG" (abs, [measureLemma cheat]) $ \n -> ite (n .<= 0) 0 (f (n - 1))
+        expectSBVError ["measureLemma: Measure helper is not fully proven", "Relies on: Axiom bad"] $
+          runTPWith cfg $ lemma "mutual" (\(Forall @"n" n) -> n .== 0 .=> f n .== 0) []
+   , testCase "proven helper available across the group" $ do
+        -- f supplies the helper, but g needs it to justify the call back to f.
+        let prev, f, g :: SInteger -> SInteger
+            prev = smtFunction "prev" $ \n -> n - 1
+            good = lemma "previous" (\(Forall @"n" n) -> prev n .== n - 1) []
+            f    = smtFunctionWithMeasure "withHelp" (abs, [measureLemma good]) $ \n -> ite (n .<= 0) 0 (1 + g (n - 1))
+            g    = smtFunction "needsHelp" $ \n -> ite (n .<= 0) 0 (1 + f (prev n))
+        assertIsThm $ \n -> n .== 3 .=> f n .== 3
+   , testCase "helper refers to another member" $ do
+        let f, g :: SInteger -> SInteger
+            f = smtFunctionWithMeasure "helperF" (abs, [measureLemma circular]) $ \n -> ite (n .<= 0) 0 (g (n - 1))
+            g = smtFunction "helperG" $ \n -> ite (n .<= 0) 0 (f (n - 1))
+            circular = lemma "baseCase" (\(Forall @"n" n) -> n .== 0 .=> g n .== 0) []
+        expectSBVError ["Circular termination argument", "helperG"] $ satWith cfg $ \n -> f n .== 0
+   , testCase "productivity cannot discharge an explicit measure" $ do
+        let f, g :: SInteger -> SList Integer
+            f = smtFunctionWithMeasure "mixF" (const (1 :: SInteger), []) $ \n -> ite (n .<= 0) (L.singleton 0) (n .: g (n-1))
+            g = smtProductiveFunction "mixG" $ \n -> ite (n .<= 0) (L.singleton 0) (n .: f (n-1))
+            check :: (SInteger -> SList Integer) -> Assertion
+            check h = expectSBVError ["Termination measure does not strictly decrease", "mixF"] $
+                        runTPWith cfg $ lemma "mixed" (\(Forall @"n" n) -> n .> 0 .=> length (h n) .> 0) []
+        check g
+        check f
    , testCase "proven helper" $ do
         let good = lemma "nonNegative" (\(Forall @"n" (n :: SInteger)) -> abs n .>= 0) []
             count :: SInteger -> SInteger

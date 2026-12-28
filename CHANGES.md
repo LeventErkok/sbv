@@ -77,6 +77,9 @@
         constructor guards. Mutual recursion on ADTs checks structural descent
         directly, avoiding a hang in Z3.
 
+      - Mutual recursion now checks each supplied termination measure. A failed
+        measure rejects the definition even if an automatic measure would work.
+
       - Use TP for infinite lists, productive functions and floating-point enumerations.
         Outside TP, use `constrain $ n ./= m` to exclude zero steps in `[n, m .. k]`.
 

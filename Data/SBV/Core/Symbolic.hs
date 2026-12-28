@@ -72,6 +72,7 @@ import Control.Monad.State.Lazy    (MonadState)
 import Control.Monad.Trans         (MonadIO(liftIO), MonadTrans(lift))
 import Control.Monad.Trans.Maybe   (MaybeT)
 import Control.Monad.Writer.Strict (MonadWriter)
+import Data.Dynamic                (Dynamic)
 import Data.IORef                  (IORef, newIORef, readIORef, writeIORef)
 import Data.List                   (intercalate)
 import Data.Maybe                  (fromMaybe, isJust)
@@ -1376,7 +1377,8 @@ data State  = State { sbvContext            :: SBVContext
                     , rCgMap                :: IORef CgMap
                     , rDefns                :: IORef (Map.Map String (SMTDef, SBVType))
                     , rMeasureChecks        :: IORef [(String, Bool, SMTConfig -> IO ())]  -- Measure checks for recursive functions. Bool is True for productive (guarded), False for terminating.
-                    , rFuncLambdaInfos      :: IORef (Map.Map String LambdaInfo)            -- LambdaInfo for all smtFunction definitions, used for mutual recursion checking
+                    , rFuncLambdaInfos      :: IORef (Map.Map String (LambdaInfo, Maybe Dynamic))
+                      -- Body and optional (MeasureEval, [MeasureHelper]) for mutual recursion. Both types depend on this module.
                     , rSkipMeasureChecks    :: IORef Bool                                   -- If True, skip measure checking (used by TP and checker itself)
                     , rNoTermCheckFunctions :: IORef (Map.Map String Unchecked)            -- Functions that we take on faith: Those defined with smtFunctionNoTermination, and productive ones
                     , rSMTOptions           :: IORef [SMTOption]

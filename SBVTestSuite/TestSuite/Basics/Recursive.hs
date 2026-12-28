@@ -118,6 +118,78 @@ nonRecursiveNoMeasure = assertIsSat $ \(x :: SInteger) -> g x .== 4
   where g :: SInteger -> SInteger
         g = smtFunction "nonRecG" $ \x -> 2 * x
 
+-- The order in which we discover the group must not decide which measures we check.
+mutualMeasures :: TestTree
+mutualMeasures = testGroup "mutual measures"
+   [ testCase "bad measure, enter through explicit member" $ rejects bad
+   , testCase "bad measure, enter through automatic member" $ rejects auto
+   , testCase "bad measure, enter through valid member" $ rejects valid
+   , testCase "bad measure, enter through invalid member" $ rejects invalid
+   , testCase "negative measure" $
+       expectSBVError ["Termination measure is not non-negative", "negativeStep", "Falsifiable"] $
+         sat $ \n -> negative n .== n
+   , testCase "distinct measures" $ assertIsThm $ \n -> n .== 3 .=> first n .== 6
+   , testCase "distinct measures, reverse order" $ assertIsThm $ \n -> n .== 3 .=> second n .== 5
+   , testCase "shared measure also covers self calls" $ do
+       -- There is no automatic candidate for Bool. Both calls from g decrease.
+       let f, g :: SBool -> SInteger
+           f = smtFunctionWithMeasure "boolF" (\b -> ite b 1 0 :: SInteger, []) $ \b -> ite b (g (sNot b)) 0
+           g = smtFunction "boolG" $ \b -> ite b (g (sNot b) + f (sNot b)) 0
+       assertIsThm $ \b -> g b .== 0
+   , testCase "cross calls decrease but a self call does not" $ do
+       let f, g :: SInteger -> SInteger
+           f = smtFunctionWithMeasure "badSelf" (abs, []) $ \n -> ite (n .<= 0) 0 (f n + g (n - 1))
+           g = smtFunction "goodCross" (step f)
+       expectSBVError ["Termination measure does not strictly decrease", "badSelf", "Falsifiable"] $
+         runSMT $ do n <- sInteger "n"
+                     constrain $ g n .== 0
+                     query (pure ())
+   , testCase "different argument lists" $ do
+       let f :: SInteger -> SInteger
+           f = smtFunctionWithMeasure "unary" (\n -> 2 * abs n + 1, []) $ \n -> ite (n .<= 0) 0 (g n 1)
+           g :: SInteger -> SInteger -> SInteger
+           g = smtFunctionWithMeasure "binary" (\n _ -> 2 * abs n, []) $ \n k -> ite (n .<= 0) 0 (k + f (n - 1))
+       assertIsThm $ \n -> n .== 3 .=> f n .== 3
+   , testCase "incompatible result types" $ do
+       let f, g :: SInteger -> SInteger
+           f = smtFunctionWithMeasure "intMeasure"  (abs, []) (step g)
+           g = smtFunctionWithMeasure "wordMeasure" (\n -> sFromIntegral n :: SWord8, []) (step f)
+       expectSBVError ["same result type"] $ sat $ \n -> f n .== n
+   , testCase "no matching argument list" $ do
+       let f :: SInteger -> SInteger
+           f = smtFunctionWithMeasure "oneArg" (abs, []) $ \n -> ite (n .<= 0) 0 (g n 1)
+           g :: SInteger -> SInteger -> SInteger
+           g = smtFunction "twoArgs" $ \n k -> ite (n .<= 0) 0 (k + f (n - 1))
+       expectSBVError ["No unique termination measure", "twoArgs"] $ sat $ \n -> f n .== n
+   , testCase "ambiguous shared measure" $ do
+       let f, g, h :: SInteger -> SInteger
+           f = smtFunctionWithMeasure "stepF" (abs, []) (step g)
+           g = smtFunctionWithMeasure "stepG" (\n -> abs n + 1, []) (step h)
+           h = smtFunction "stepH" (step f)
+       expectSBVError ["No unique termination measure", "stepH"] $ sat $ \n -> h n .== n
+   , testCase "bad measure introduced in query" $
+       expectSBVError ["Termination measure does not strictly decrease", "Falsifiable"] $ runSMT $ do
+         n <- sInteger "n"
+         query $ constrain $ auto n .== n
+   ]
+ where
+   step f n  = ite (n .<= 0) 0 (1 + f (n - 1))
+   rejects f = expectSBVError ["Termination measure does not strictly decrease", "Falsifiable", "before", "then"] $
+                 sat $ \n -> f n .== n
+
+   bad, auto, valid, invalid, negative, partner :: SInteger -> SInteger
+   bad      = smtFunctionWithMeasure "badStep"      (const (1 :: SInteger),  []) (step auto)
+   auto     = smtFunction            "autoStep"                                  (step bad)
+   valid    = smtFunctionWithMeasure "validStep"    (abs,                    []) (step invalid)
+   invalid  = smtFunctionWithMeasure "invalidStep"  (const (1 :: SInteger),  []) (step valid)
+   negative = smtFunctionWithMeasure "negativeStep" (const (-1 :: SInteger), []) (step partner)
+   partner  = smtFunction            "partnerStep"                               (step negative)
+
+   -- first calls second at the same argument. Only the change of measure gives a decrease.
+   first, second :: SInteger -> SInteger
+   first  = smtFunctionWithMeasure "firstStep"  (\n -> 2 * abs n + 1, []) $ \n -> ite (n .<= 0) 0 (1 + second n)
+   second = smtFunctionWithMeasure "secondStep" (\n -> 2 * abs n,     []) (step first)
+
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.Recursive"
@@ -133,6 +205,7 @@ tests = testGroup "Basics.Recursive"
            evenStep = smtFunction "evenStep" (step oddStep)
            oddStep  = smtFunction "oddStep" (step evenStep)
        assertIsThm $ \n -> n .== 3 .=> sAnd [f n .== 3 | f <- [single, contract, evenStep]]
+   , mutualMeasures
    , testGroup "measure tables"
        [ testCase "all on an arbitrary list" $ runSMT $ do
            -- Entering query mode checks termination and submits the definition.
@@ -405,7 +478,7 @@ tests = testGroup "Basics.Recursive"
         inTP rf $ \(Forall @"n" n) -> n .> 0 .=> L.head (countdown n) .== n
 
    -- Test mutual recursion (2-way): mf calls mg, mg calls mf, neither is self-recursive.
-   -- No measure check should fire. The SMTLib emission should use define-funs-rec.
+   -- Guess a common measure and emit define-funs-rec.
    , goldenCapturedIO "recursive10_mutual" $ \rf -> do
         let mf :: SInteger -> SInteger
             mf = smtFunction "mf" $ \n -> ite (n .<= 0) 0 (1 + mg (n - 1))
@@ -416,7 +489,7 @@ tests = testGroup "Basics.Recursive"
         appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
 
    -- Test chain recursion (3-way): ca calls cb, cb calls cc, cc calls ca.
-   -- No measure check should fire. The SMTLib emission should use define-funs-rec.
+   -- Guess a common measure and emit define-funs-rec.
    , goldenCapturedIO "recursive11_chain" $ \rf -> do
         let ca :: SInteger -> SInteger
             ca = smtFunction "ca" $ \n -> ite (n .<= 0) 0 (1 + cb (n - 1))
@@ -460,14 +533,9 @@ tests = testGroup "Basics.Recursive"
             hg :: SInteger -> SInteger
             hg = smtFunctionWithMeasure "hg" (\_ -> 1 :: SInteger, [])
                $ \n -> ite (n .<= 0) 0 (1 + hf (n - 1))
-        r <- C.try $ satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \x -> hf x .== (x :: SInteger)
-        case r of
-          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
-          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        expectMeasureFailure rf hf
 
-   -- Test mixed mutual recursion: xf has explicit measure, xg uses auto-guess.
-   -- xf's user-provided measure (abs n) is tried first and works for the whole group.
+   -- Only xf supplies a measure. Both members use it.
    , goldenCapturedIO "recursive15_mixedMutualMeasure" $ \rf -> do
         let xf :: SInteger -> SInteger
             xf = smtFunctionWithMeasure "xf" (abs, [])
@@ -480,7 +548,7 @@ tests = testGroup "Basics.Recursive"
         appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
 
    -- Test bad mixed mutual recursion: yf has explicit measure but yg calls yf with (n+1).
-   -- The user-provided measure fails, and auto-guess also fails.
+   -- Report the counterexample at yg without trying automatic measures.
    , goldenCapturedIO "recursive16_badMixedMutualMeasure" $ \rf -> do
         let yf :: SInteger -> SInteger
             yf = smtFunctionWithMeasure "yf" (abs, [])
@@ -488,11 +556,7 @@ tests = testGroup "Basics.Recursive"
             yg :: SInteger -> SInteger
             yg = smtFunction "yg"
                $ \n -> ite (n .<= 0) 0 (1 + yf (n + 1))
-        r <- C.try $ satWith z3{verbose=True, redirectVerbose=Just rf} $
-                \x -> yf x .== (x :: SInteger)
-        case r of
-          Left (e :: C.SomeException) -> appendFile rf ("\nEXCEPTION:\n" ++ show e ++ "\n")
-          Right m                     -> appendFile rf ("\nRESULT:\n" ++ show m ++ "\n")
+        expectMeasureFailure rf yf
 
    -- Test 3-way chain with explicit measures: da calls db, db calls dc, dc calls da, all with abs measure.
    , goldenCapturedIO "recursive17_chainMeasure" $ \rf -> do
@@ -535,7 +599,7 @@ tests = testGroup "Basics.Recursive"
 
    -- Test all-self-recursive mutual group with bad cross-calls:
    -- bf and bg both self-recurse (n-1), but cross-call with (n+1).
-   -- Self-recursion checks pass, but mutual group check must catch the bad cross-calls.
+   -- Self calls decrease, but the group check must catch the bad cross-calls.
    , goldenCapturedIO "recursive21_allSelfBadCross" $ \rf -> do
         let bf :: SInteger -> SInteger
             bf = smtFunction "bf21" $ \n -> ite (n .<= 0) 0 (bf (n - 1) + bg (n + 1))
@@ -651,6 +715,14 @@ tests = testGroup "Basics.Recursive"
                       []
         appendFile rf (show p ++ "\n")
    ]
+
+-- | Record the counterexample and fail even on a gold refresh if SBV accepts the measure.
+expectMeasureFailure :: FilePath -> (SInteger -> SInteger) -> IO ()
+expectMeasureFailure rf f = do
+   r <- C.try $ satWith z3{verbose=True, redirectVerbose=Just rf} $ \x -> f x .== x
+   case r of
+     Left (C.ErrorCall msg) -> appendFile rf ("\nEXCEPTION:\n" ++ msg)
+     Right m                -> assertFailure $ "Accepted a bad termination measure: " ++ show m
 
 -- | Run the action, and record the result or the exception in the gold file
 captured :: Show a => FilePath -> IO a -> IO ()
