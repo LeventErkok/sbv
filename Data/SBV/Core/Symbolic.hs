@@ -102,6 +102,8 @@ import qualified Data.Sequence               as S    (Seq, empty, (|>), lookup, 
 import qualified Data.Text                   as T
 import           Data.Text                   (Text)
 
+import System.Directory (canonicalizePath)
+import System.FilePath (equalFilePath)
 import System.Mem.StableName
 import System.Random
 
@@ -846,6 +848,7 @@ data ModelState = NeedsCheck | NewDeclarations | AwaitingCheck | Checked CheckSa
 data QueryState = QueryState { queryAsk                 :: Maybe Int -> Text -> IO String
                              , querySend                :: Maybe Int -> Text -> IO ()
                              , queryRetrieveResponse    :: Maybe Int -> IO String
+                             , queryLog                 :: [Text] -> IO ()
                              , queryConfig              :: SMTConfig
                              , queryTerminate           :: Maybe C.SomeException -> IO ()
                              , queryTimeOutValue        :: Maybe Int
@@ -2232,6 +2235,13 @@ mkNewState cfg currentRunMode = liftIO $ do
 -- | Generalization of 'Data.SBV.runSymbolic'
 runSymbolic :: MonadIO m => SMTConfig -> SBVRunMode -> SymbolicT m a -> m (a, Result)
 runSymbolic cfg currentRunMode comp = do
+   -- Verbose diagnostics can start before the solver is launched. Keep
+   -- them separate from the replayable SMT-LIB stream from the outset.
+   case (verbose cfg, redirectVerbose cfg, transcript cfg) of
+     (True, Just logFile, Just traceFile) -> do
+       same <- liftIO $ equalFilePath <$> canonicalizePath logFile <*> canonicalizePath traceFile
+       when same $ error $ "Data.SBV: redirectVerbose and transcript must use different files. Both refer to " ++ show traceFile
+     _ -> pure ()
    st <- mkNewState cfg currentRunMode
    runSymbolicInState st comp
 

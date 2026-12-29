@@ -97,7 +97,7 @@ import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
 import Data.SBV.SMT.SMTLib2 (IncCommand(..), renderInc, setSMTOption, declAssertions, smtAssert, tableInitializer, definitionAssertions)
 import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, alignPlain, debug
-                            , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
+                            , mergeSExpr, SBVException(..)
                             )
 
 import Data.SBV.Utils.ExtractIO
@@ -437,9 +437,8 @@ freshVar nm = inNewContext $ \st -> do
 
 -- | Generalization of 'Data.SBV.Control.queryDebug'
 queryDebug :: (MonadIO m, MonadQuery m) => [T.Text] -> m ()
-queryDebug msgs = do QueryState{queryConfig} <- getQueryState
-                     io $ do debug queryConfig msgs
-                             recordTranscript (transcript queryConfig) (DebugMsg (T.unlines msgs))
+queryDebug msgs = do QueryState{queryLog} <- getQueryState
+                     io $ queryLog msgs
 
 -- | A check or abduct request supersedes the old result before we have
 -- parsed the reply. Changing the assertion stack invalidates either result.

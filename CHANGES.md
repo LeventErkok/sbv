@@ -5,6 +5,22 @@
 
   * [BACKWARDS COMPATIBILITY]
 
+      - SBV keeps the transcript file open for the solver session and flushes
+        each entry. GHC can reject attempts to reopen the file from the same
+        process during a query. Use `queryDebug` to add comments and read the
+        file after the session ends. When `verbose` is enabled, `redirectVerbose`
+        and `transcript` must name different files.
+
+      - Concurrent `sat` and `prove` calls using SBV's `WithAll` and `WithAny`
+        variants now write one transcript per session. When a path is repeated,
+        the first session in input order keeps it. Later sessions get numbered
+        names such as `run_2.smt2` and `run_3.smt2`, skipping paths requested
+        by other sessions in the same call. `WithAny` waits for cancelled
+        sessions with transcripts to finish so you can read their files
+        immediately on return. A slow solver shutdown can delay the result.
+        For nested or independently launched calls, choose distinct transcript
+        paths yourself.
+
       - Removed `Data.SBV.Tools.CodeGen.Legacy`. Use `Data.SBV.Tools.CodeGen` for C
         generation and `Data.SBV.Internals` for `compileToC'` and `compileToCLib'`.
 

@@ -36,20 +36,21 @@ module Data.SBV.Provers.Prover (
        ) where
 
 
-import Control.Monad          (unless, void)
+import Control.Monad          (unless, void, zipWithM_)
 import Control.Monad.IO.Class (MonadIO, liftIO)
 import Control.DeepSeq        (rnf, NFData(..))
 
-import Control.Concurrent.Async (async, waitAny, asyncThreadId, Async, mapConcurrently)
+import Control.Concurrent.Async (async, waitAny, waitCatch, asyncThreadId, Async, mapConcurrently)
 import Control.Exception (finally, throwTo)
 import System.Exit (ExitCode(ExitSuccess))
 
 import System.IO.Unsafe (unsafeInterleaveIO)             -- only used safely!
 
 import System.Directory  (getCurrentDirectory)
+import System.FilePath   (equalFilePath, splitExtension)
 import Data.IORef (readIORef)
 import Data.Time (getZonedTime, NominalDiffTime, UTCTime, getCurrentTime, diffUTCTime)
-import Data.List (intercalate, isPrefixOf, stripPrefix, genericIndex, genericLength)
+import Data.List (intercalate, isPrefixOf, stripPrefix, genericIndex, genericLength, mapAccumL)
 
 import Data.Maybe (mapMaybe, listToMaybe, fromMaybe)
 
@@ -274,11 +275,9 @@ class ExtractIO m => SatisfiableM m a where
 satWithAll :: Satisfiable a => [SMTConfig] -> a -> IO [(Solver, NominalDiffTime, SatResult)]
 satWithAll = (`sbvWithAll` satWith)
 
--- | Find a satisfying assignment to a property with multiple solvers, running them in separate threads. Only
--- the result of the first one to finish will be returned, remaining threads will be killed.
--- Note that we send an exception to the losing processes, but we do *not* actually wait for them
--- to finish. In rare cases this can lead to zombie processes. In previous experiments, we found
--- that some processes take their time to terminate. So, this solution favors quick turnaround.
+-- | Find a satisfying assignment with multiple solvers. Return the first result
+-- and cancel the other sessions. SBV waits for sessions with a 'transcript'
+-- to finish so their files are ready to read on return.
 satWithAny :: Satisfiable a => [SMTConfig] -> a -> IO (Solver, NominalDiffTime, SatResult)
 satWithAny = (`sbvWithAny` satWith)
 
@@ -288,7 +287,8 @@ satWithAny = (`sbvWithAny` satWith)
 -- use symbolic mode to drive to a location in the search space of the solver
 -- and then refine the problem in query mode. If the computation is very hard to
 -- solve for the solver than running in concurrent mode may provide a large
--- performance benefit.
+-- performance benefit. With a 'transcript', SBV waits for cancelled sessions
+-- to close their files before returning.
 satConcurrentWithAny :: Satisfiable a => SMTConfig -> [Query b] -> a -> IO (Solver, NominalDiffTime, SatResult)
 satConcurrentWithAny solver qs a = do (slvr,time,result) <- sbvConcurrentWithAny solver go qs a
                                       pure (slvr, time, SatResult result)
@@ -363,11 +363,9 @@ class ExtractIO m => ProvableM m a where
 checkProof :: SMTConfig -> Predicate -> IO Control.CheckSatResult
 checkProof = runWithQuery QuerySingleCheck id False (checkNoOptimizations >> Control.checkSat)
 
--- | Prove a property with multiple solvers, running them in separate threads. Only
--- the result of the first one to finish will be returned, remaining threads will be killed.
--- Note that we send an exception to the losing processes, but we do *not* actually wait for them
--- to finish. In rare cases this can lead to zombie processes. In previous experiments, we found
--- that some processes take their time to terminate. So, this solution favors quick turnaround.
+-- | Prove a property with multiple solvers. Return the first result and cancel
+-- the other sessions. SBV waits for sessions with a 'transcript' to finish
+-- so their files are ready to read on return.
 proveWithAny :: Provable a => [SMTConfig] -> a -> IO (Solver, NominalDiffTime, ThmResult)
 proveWithAny  = (`sbvWithAny` proveWith)
 
@@ -376,8 +374,9 @@ proveWithAny  = (`sbvWithAny` proveWith)
 proveWithAll :: Provable a => [SMTConfig] -> a -> IO [(Solver, NominalDiffTime, ThmResult)]
 proveWithAll  = (`sbvWithAll` proveWith)
 
--- | Prove a property by running many queries each isolated to their own thread
--- concurrently and return the first that finishes, killing the others
+-- | Prove a property by running queries concurrently. Return the first result
+-- and cancel the other queries. With a 'transcript', SBV waits for cancelled
+-- sessions to close their files before returning.
 proveConcurrentWithAny :: Provable a => SMTConfig -> [Query b] -> a -> IO (Solver, NominalDiffTime, ThmResult)
 proveConcurrentWithAny solver qs a = do (slvr,time,result) <- sbvConcurrentWithAny solver go qs a
                                         pure (slvr, time, ThmResult result)
@@ -960,6 +959,23 @@ isSafe (SafeResult (_, _, result)) = case result of
                                        Unknown{}       -> False   -- conservative
                                        ProofError{}    -> False   -- conservative
 
+-- Assign transcript names in input order, independent of which solver
+-- starts first. Reserve explicit paths even if they occur later in the list.
+separateTranscripts :: [SMTConfig] -> [SMTConfig]
+separateTranscripts configs = snd $ mapAccumL assign [] configs
+  where reserved = mapMaybe transcript configs ++ [f | cfg <- configs, verbose cfg, Just f <- [redirectVerbose cfg]]
+        assign used cfg
+          | Just path <- transcript cfg
+          = let (base, ext) = splitExtension path
+                available n = let candidate = base ++ "_" ++ show n ++ ext
+                              in if any (equalFilePath candidate) (reserved ++ used)
+                                 then available (n + 1)
+                                 else candidate
+                chosen | any (equalFilePath path) used = available (2 :: Int)
+                       | otherwise                    = path
+            in (chosen : used, cfg{transcript = Just chosen})
+          | otherwise = (used, cfg)
+
 -- | Perform an action asynchronously, returning results together with diff-time.
 runInThread :: NFData b => UTCTime -> (SMTConfig -> IO b) -> SMTConfig -> IO (Async (Solver, NominalDiffTime, b))
 runInThread beginTime action config = async $ do
@@ -967,32 +983,35 @@ runInThread beginTime action config = async $ do
                 endTime <- rnf result `seq` getCurrentTime
                 pure (name (solver config), endTime `diffUTCTime` beginTime, result)
 
--- | Perform action for all given configs, return the first one that wins. Note that we do
--- not wait for the other asyncs to terminate; hopefully they'll do so quickly.
+-- Cancel all workers before waiting for any transcript to close. Solvers can
+-- take time to shut down, so leave unlogged sessions to finish in the background.
+waitForFirst :: [SMTConfig] -> [Async a] -> IO a
+waitForFirst configs workers = snd <$> waitAny workers `finally` cleanup
+  where cleanup = do mapM_ (\worker -> throwTo (asyncThreadId worker) ExitSuccess) workers
+                     zipWithM_ finish configs workers
+        finish cfg worker | Just _ <- transcript cfg = void $ waitCatch worker
+                          | otherwise                = pure ()
+
 sbvWithAny :: NFData b => [SMTConfig] -> (SMTConfig -> a -> IO b) -> a -> IO (Solver, NominalDiffTime, b)
 sbvWithAny []      _    _ = error "SBV.withAny: No solvers given!"
 sbvWithAny solvers what a = do beginTime <- getCurrentTime
-                               snd <$> (mapM (runInThread beginTime (`what` a)) solvers >>= waitAnyFastCancel)
-   where -- Async's `waitAnyCancel` nicely blocks; so we use this variant to ignore the
-         -- wait part for killed threads.
-         waitAnyFastCancel asyncs = waitAny asyncs `finally` mapM_ cancelFast asyncs
-         cancelFast other = throwTo (asyncThreadId other) ExitSuccess
+                               let configs = separateTranscripts solvers
+                               mapM (runInThread beginTime (`what` a)) configs >>= waitForFirst configs
 
 
 sbvConcurrentWithAny :: NFData c => SMTConfig -> (SMTConfig -> a -> QueryT m b -> IO c) -> [QueryT m b] -> a -> IO (Solver, NominalDiffTime, c)
-sbvConcurrentWithAny solver what queries a = snd <$> (mapM runQueryInThread queries >>= waitAnyFastCancel)
-  where  -- Async's `waitAnyCancel` nicely blocks; so we use this variant to ignore the
-         -- wait part for killed threads.
-         waitAnyFastCancel asyncs = waitAny asyncs `finally` mapM_ cancelFast asyncs
-         cancelFast other = throwTo (asyncThreadId other) ExitSuccess
-         runQueryInThread q = do beginTime <- getCurrentTime
-                                 runInThread beginTime (\cfg -> what cfg a q) solver
+sbvConcurrentWithAny solver what queries a = mapM runQueryInThread sessions >>= waitForFirst configs
+  where  configs = separateTranscripts (solver <$ queries)
+         sessions = zip configs queries
+         runQueryInThread (config, q) = do beginTime <- getCurrentTime
+                                           runInThread beginTime (\cfg -> what cfg a q) config
 
 
 sbvConcurrentWithAll :: NFData c => SMTConfig -> (SMTConfig -> a -> QueryT m b -> IO c) -> [QueryT m b] -> a -> IO [(Solver, NominalDiffTime, c)]
-sbvConcurrentWithAll solver what queries a = mapConcurrently runQueryInThread queries  >>= unsafeInterleaveIO . go
-  where  runQueryInThread q = do beginTime <- getCurrentTime
-                                 runInThread beginTime (\cfg -> what cfg a q) solver
+sbvConcurrentWithAll solver what queries a = mapConcurrently runQueryInThread sessions >>= unsafeInterleaveIO . go
+  where  sessions = zip (separateTranscripts (solver <$ queries)) queries
+         runQueryInThread (config, q) = do beginTime <- getCurrentTime
+                                           runInThread beginTime (\cfg -> what cfg a q) config
 
          go []  = pure []
          go as  = do (d, r) <- waitAny as
@@ -1007,7 +1026,7 @@ sbvConcurrentWithAll solver what queries a = mapConcurrently runQueryInThread qu
 -- | Perform action for all given configs, return all the results.
 sbvWithAll :: NFData b => [SMTConfig] -> (SMTConfig -> a -> IO b) -> a -> IO [(Solver, NominalDiffTime, b)]
 sbvWithAll solvers what a = do beginTime <- getCurrentTime
-                               mapM (runInThread beginTime (`what` a)) solvers >>= (unsafeInterleaveIO . go)
+                               mapM (runInThread beginTime (`what` a)) (separateTranscripts solvers) >>= (unsafeInterleaveIO . go)
    where go []  = pure []
          go as  = do (d, r) <- waitAny as
                      -- The following filter works because the Eq instance on Async
