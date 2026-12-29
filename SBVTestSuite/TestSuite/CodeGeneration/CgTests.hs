@@ -26,9 +26,11 @@ import Control.DeepSeq (force)
 import Control.Monad (forM, forM_, unless, void, when)
 import qualified Data.Bifunctor as B
 import Data.List (isInfixOf)
+import qualified Data.List as List
 import Data.Proxy (Proxy(..))
 import Data.SBV.Internals
 import Data.SBV.Tools.CodeGen (compileToC, compileToCLib)
+import Data.SBV.Tools.Overflow ((+!))
 import qualified Data.SBV.Char as SC
 import qualified Data.SBV.Dynamic as D
 import qualified Data.SBV.Either as SE
@@ -129,6 +131,8 @@ tests = testGroup "CodeGeneration.CgTests"
   , testCase "floor long doubles inside functions and array lambdas" scopedMappedRealFloor
   , testCase "collect C runtime requirements" dependencyRequirements
   , testCase "escape assertion messages in generated C" escapedAssertionMessages
+  , sharedAssertions
+  , testCase "shared overflow checks" sharedOverflow
   , escapedValueLabels
   , testCase "execute IEEE native floating-point remainders" nativeFloatingRemainders
   , testCase "strong scalar equality" strongScalarEquality
@@ -430,6 +434,163 @@ tests = testGroup "CodeGeneration.CgTests"
                         cgOutputArr "zArr" (replicate 7 (x+1))
                         cgOutputArr "yArr" ys
                         cgReturn (x*2)
+
+-- The guard of the last use can depend on the result of an earlier use.
+-- Compare the generated entry point with concrete SBV on every safe input
+-- and run the failing input separately, since a failed assertion exits.
+sharedAssertions :: TestTree
+sharedAssertions = testGroup "shared assertions"
+  [ testCase "first use guarded" $ check True $ \x -> let y = w x in ite (x .< 255) y (y + 1)
+  , testCase "branches reversed" $ check True $ \x -> let y = w x in ite (x .== 255) (y + 1) y
+  , testCase "only the checked use is guarded" $ check False $ \x -> ite (x .< 255) (w x) x
+  , testCase "a comparison that folds still checks its operand" $
+      checkOrder 1 1 [("0", "ASSERTION FAILED: nonzero")] $ \x ->
+        let y = sAssert Nothing "nonzero" (x ./= 0) x
+        in cgReturn (y .== y)
+  , testCase "ignore assertions on all paths" $
+      checkOrder 255 0 [] $ \x -> do
+        cgIgnoreSAssert True
+        let y = w x
+        cgReturn (ite (x .< 255) y (y + 1))
+  , testCase "later guard depends on earlier use" $ check True $ \x ->
+      let y = w x
+          a = ite (x .< 255) y 0
+          t = a .> 3
+      in ite t a (y + 1)
+  , testCase "guard inside shared parent" $ check False $ \x ->
+      let y = ite (x .< 255) (w x) 0 in ite (x .< 100) y (y + 1)
+  , testCase "checking the accumulator before each branch preserves order" $
+      checkOrder 0 70 [("255", "ASSERTION FAILED: step 1!")] $ \x -> do
+        let step :: SWord8 -> Int -> SWord8
+            step acc i = ite (acc .< 128) (checked (acc + 1)) (checked (acc + 2))
+              where checked = sAssert Nothing ("step " ++ show i ++ "!") (x .< 255)
+        cgReturn (List.foldl' step x [1..70])
+  , testCase "a shared assertion protects its value in later checks" $
+      checkOrder 253 254 [ ("254", "CONSTRAINT FAILED: before")
+                         , ("255", "ASSERTION FAILED: valid argument")
+                         , ("251", "CONSTRAINT FAILED: after")
+                         , ("252", "ASSERTION FAILED: valid test")
+                         ] $ \x -> do
+        namedConstraint "before" (x ./= 254)
+        let y = sAssert Nothing "valid argument" (x .< 254) (partial x)
+            a = ite (x .>= 254) y 0
+        namedConstraint "after" (a .== 0 .&& x .> 251)
+        -- This later guard has its own prerequisites. Computing it at
+        -- the first use of y would call partial(255) at both 251 and 252.
+        let z = sAssert Nothing "valid test" (x ./= 252) (partial (ite (x .<= 252) 255 3))
+        cgReturn (sAssert Nothing "zero" (a .== 0) (ite (a .> z) a (y + 1)))
+  , testCase "later uses respect constraints and each other's checks" $
+      checkOrder 1 5 [ ("254", "CONSTRAINT FAILED: not 254")
+                     , ("255", "ASSERTION FAILED: valid argument")
+                     ] $ \x -> do
+        let u = sAssert Nothing "checked" (partial (ite (x .== 254) 255 0) .== 0) x
+        -- Only the second use needs u at 254. It comes after the constraint.
+        namedConstraint "not 254" (ite (x .< 254) u 0 ./= 254 .&& x ./= 254)
+        -- Both y and z are reused. The later guard for y needs z first.
+        let y = sAssert Nothing "not two" (x ./= 2) x
+            z = sAssert Nothing "valid argument" (x .< 254) (partial x)
+            a = ite (x .< 254) (y + z) 0
+            other = sAssert Nothing "positive" (x .> 0) x
+            b = ite (x .> 0) z 0
+        cgReturn (u + a + other + ite (b .> 3) y 1)
+  ]
+  where w :: SWord8 -> SWord8
+        w x = sAssert Nothing "below 255" (x .< 255) x
+
+        partial = uninterpret "partial" :: SWord8 -> SWord8
+
+        checkOrder :: Word8 -> Word8 -> [(String, String)] -> (SWord8 -> SBVCodeGen ()) -> Assertion
+        checkOrder sample expected failures body = withSystemTempDirectory "sbv-check-order" $ \dir -> do
+          compileToC (Just dir) "ordered" $ do
+            cgOverwriteFiles True
+            cgGenerateDriver False
+            cgAddPrototype ["SWord8 partial(SWord8);"]
+            cgAddDecl [ "SWord8 partial(SWord8 x) { if (x >= 254) exit(2); return x; }"
+                      , "int main(int argc, char **argv) {"
+                      , "  if (argc > 1) { (void)ordered(atoi(argv[1])); return 0; }"
+                      , "  return ordered(" ++ show sample ++ ") != " ++ show expected ++ ";"
+                      , "}"
+                      ]
+            cgInput "x" >>= body
+          runEmbeddedCaller dir "ordered"
+          mapM_ (uncurry (expectFailure dir "ordered")) failures
+
+        check failsAt255 f = withSystemTempDirectory "sbv-shared-assertions" $ \dir -> do
+          let inputs = [0 .. if failsAt255 then 254 else 255] :: [Word8]
+          expected <- case traverse (unliteral . f . literal) inputs of
+                        Just ys -> pure (List.intercalate ", " (map show ys))
+                        Nothing -> assertFailure "Expected a concrete result"
+          compileToC (Just dir) "shared" $ do
+            cgOverwriteFiles True
+            cgGenerateDriver False
+            cgAddDecl [ "int main(int argc, char **argv) {"
+                      , "  static const SWord8 expected[] = {" ++ expected ++ "};"
+                      , "  if (argc > 1) { (void)shared(atoi(argv[1])); return 0; }"
+                      , "  for (unsigned i = 0; i < sizeof(expected) / sizeof(expected[0]); ++i)"
+                      , "    if (shared(i) != expected[i]) { fprintf(stderr, \"Mismatch at %u\\n\", i); return 1; }"
+                      , "  return 0;"
+                      , "}"
+                      ]
+            cgReturn . f =<< cgInput "x"
+          source <- lines <$> readFile (dir </> "shared.c")
+          assertEqual "one diagnostic for the shared assertion" 1 (length (filter ("/* ASSERTION:" `isInfixOf`) source))
+          runEmbeddedCaller dir "shared"
+          when failsAt255 $ expectFailure dir "shared" "255" "ASSERTION FAILED: below 255"
+
+expectFailure :: FilePath -> String -> String -> String -> Assertion
+expectFailure dir fn arg msg = do
+  (rc, _, err) <- readProcessWithExitCode (dir </> fn) [arg] ""
+  assertBool (fn ++ "(" ++ arg ++ ") expected " ++ msg ++ ", got " ++ show (rc, err)) (rc /= ExitSuccess && msg `isInfixOf` err)
+
+-- Each step adds two checks. Rewrapping checks shared by both branches
+-- used to generate over 100,000 lines of C after only ten steps.
+sharedOverflow :: Assertion
+sharedOverflow = withSystemTempDirectory "sbv-shared-overflow" $ \dir ->
+  forM_ [10, 40] $ \steps -> do
+    let loop :: SWord32 -> SWord32
+        loop x = List.foldl' step x [1..steps]
+          where step :: SWord32 -> Int -> SWord32
+                step acc i = ite (sTestBit x (i `mod` 32)) (acc +! 1) (acc +! 2)
+        logFile = dir </> "checkedLoop.smt2"
+        -- Only the last 2*steps inputs can overflow. Enumerate them to
+        -- identify exactly which additions can fail, in registration order.
+        start = maxBound - fromIntegral (2*steps) + 1 :: Word32
+        firstOverflow x = go 1 x
+          where go i acc | i > steps        = []
+                         | acc > maxBound-d = [if bitSet then 2*i-1 else 2*i]
+                         | True             = go (i+1) (acc+d)
+                  where bitSet = testBit x (i `mod` 32)
+                        d = if bitSet then 1 else 2
+        expected = List.sort (List.nub (concatMap firstOverflow [start..maxBound]))
+    compileToC (Just dir) "checkedLoop" $ do
+      cgOverwriteFiles True
+      cgGenerateDriver False
+      cgAddDecl [ "int main(int argc, char **argv) {"
+                , "  if (argc > 1) { (void)checkedLoop(strtoul(argv[1], NULL, 10)); return 0; }"
+                , "  return checkedLoop(0) != " ++ show (2*steps) ++ ";"
+                , "}"
+                ]
+      cgInput "x" >>= cgReturn . loop
+    source <- lines <$> readFile (dir </> "checkedLoop.c")
+    let sites = [i | (i, line) <- zip [1 :: Int ..] source, "__LINE__" `isInfixOf` line]
+    assertEqual "C checks" (2*steps) (length sites)
+    assertBool ("generated " ++ show (length source) ++ " lines of C") (length source < 65*steps)
+    when (steps == 40) $ do
+      runEmbeddedCaller dir "checkedLoop"
+      -- The +2 at step 34 overflows on a path missed by the first use.
+      -- All messages are identical, so also check the reported line.
+      let site = sites !! (2*34 - 1)
+      expectFailure dir "checkedLoop" "4294967256" (":" ++ show site ++ ":ASSERTION FAILED: SWord32 addition overflows")
+    results <- safeWith z3{transcript = Just logFile} $ do
+      x <- sWord32 "x"
+      constrain $ x .>= literal start
+      pure (loop x)
+    commands <- lines <$> readFile logFile
+    let definitions = length (filter ("(define-fun " `isInfixOf`) commands)
+    assertBool ("generated " ++ show definitions ++ " definitions") (definitions < 20*steps)
+    assertEqual "safe checks" (2*steps) (length results)
+    assertEqual "reachable overflows" expected [i | (i, SafeResult (_, _, Satisfiable{})) <- zip [1..] results]
+    assertEqual "safe additions" (2*steps - length expected) (length (filter isSafe results))
 
 -- | Preserve diagnostic text literally, both in C comments and as a printf
 -- argument, including characters that could otherwise alter the generated C.

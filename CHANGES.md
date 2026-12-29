@@ -130,6 +130,16 @@
 
   * Bounded model checking stops on an impossible start and checks for dead ends.
 
+  * Fixed missed `sAssert` failures when a shared value is used on
+    multiple paths. `safe` and `safeWith` report one result per shared
+    assertion. Generated C reports the first failure in dependency order
+    and keeps partial operations behind their guards. Code that previously
+    skipped checks can take longer to run.
+
+  * Multiple safety checks can now share solver work through Z3's
+    `check-sat-assuming`. Other solvers, custom `satCmd` settings and
+    requests for unsat cores continue to use `push` and `pop`.
+
   * Fixed `select` table names colliding with user symbols. `sEnum` now accepts
     commas and nested ranges inside expressions.
 

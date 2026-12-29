@@ -1051,10 +1051,12 @@ svSymbolicMerge k force t a b
                                 especially if this expression happens to be inside 'f's body itself (i.e., when f is recursive), since it reduces the number of
                                 recursive calls. Clearly, programming with symbolic simulation in mind is another kind of beast altogether.
                              -}
-                             let sta = st `extendSValPathCondition` svAnd t
-                             let stb = st `extendSValPathCondition` svAnd (svNot t)
-                             swa <- svToSV sta a -- evaluate 'then' branch
-                             swb <- svToSV stb b -- evaluate 'else' branch
+                             (swa, swb) <- case rSVCache st of
+                                             CheckedCache _ cs -> checkedBranches cs st swt a b
+                                             ValueCache{} -> do
+                                               let sta = st `extendSValPathCondition` svAnd t
+                                                   stb = st `extendSValPathCondition` svAnd (svNot t)
+                                               (,) <$> svToSV sta a <*> svToSV stb b
 
                              -- merge, but simplify for certain boolean cases:
                              case () of

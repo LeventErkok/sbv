@@ -1238,6 +1238,7 @@ genCProg cfg adts lists sets fn proto
              $$ vcat arrayLambdaPrototypes
              $$ vcat functionDocs
              $$ vcat arrayLambdaDocs
+             $$ assertionHandler
              $$ proto
              $$ text "{"
              $$ text ""
@@ -1285,9 +1286,30 @@ genCProg cfg adts lists sets fn proto
                                               , attribute /= ":named"
                                               ]
 
-       runtimeChecks = sortOn (cLocation allConsts . fst)
-                    $ [(sv, snd (genAssert assertion)) | assertion@(_, _, sv) <- asserts]
-                   ++ [(sv, snd (genConstraint constraint)) | constraint@(_, _, sv) <- constraints]
+       -- A constraint can protect a call in the next check. The stable
+       -- sort puts constraint n before the group with n preceding constraints.
+       runtimeChecks
+         | null asserts = sortOn (cLocation allConsts . fst) constraintChecks
+         | True = map snd $ sortOn fst $ zip [1..] constraintChecks
+                                      ++ [(n, (sv, checkStatus sv)) | (n, sv) <- progAssertGroups pinfo]
+         where constraintChecks = [(sv, genConstraint c) | c@(_, _, sv) <- constraints]
+
+       checkStatus sv = text "if" P.<> parens (showSV env sv) <+> text "sbv_assert_failed" P.<> parens (showSV env sv) P.<> semi
+
+       -- Statuses number resAssertions from one. Capture __LINE__ at
+       -- each entry so even identical messages identify distinct sites.
+       assertionHandler
+         | null asserts = empty
+         | True = text "static void sbv_assert_failed(SWord64 sbv_status)"
+               $$ text "{"
+               $$ nest 2 (text "static const struct { int line; const char *message; } sbv_checks[] = {"
+                       $$ nest 2 (vcat (map genAssert asserts))
+                       $$ text "};"
+                       $$ text "fprintf(stderr," <+> cStringLiteral "%s:%d:ASSERTION FAILED: %s\n" P.<> text ", __FILE__,"
+                       $$ nest 8 (text "sbv_checks[sbv_status - 1].line, sbv_checks[sbv_status - 1].message);")
+                       $$ text "exit(-1);")
+               $$ text "}"
+               $$ text ""
 
        functionNames = [(T.pack functionName, CTypes.definedFunctionCName functionName) | (functionName, _) <- definitions]
 
@@ -1626,36 +1648,23 @@ genCProg cfg adts lists sets fn proto
 
        mkRet sv = text "return" <+> showSV env sv P.<> semi
 
-       genAssert (msg, cs, sv) = (cLocation consts sv, doc)
-         where doc =     text "/* ASSERTION:" <+> cCommentText msg
-                     $$  maybe empty (vcat . map cCommentText) (locInfo (getCallStack <$> cs))
-                     $$  text " */"
-                     $$  text "if" P.<> parens (showSV env sv)
-                     $$  text "{"
-                     $+$ nest 2 (vcat [errOut, text "exit(-1);"])
-                     $$  text "}"
-                     $$  text ""
-               errOut = text "fprintf" P.<> parens (fsep (punctuate comma [ text "stderr"
-                                                                          , cStringLiteral "%s:%d:ASSERTION FAILED: %s\n"
-                                                                          , text "__FILE__"
-                                                                          , text "__LINE__"
-                                                                          , cStringLiteral msg
-                                                                          ])) P.<> semi
-               locInfo (Just ps) = let loc (f, sl) = concat [srcLocFile sl, ":", show (srcLocStartLine sl), ":", show (srcLocStartCol sl), ":", f ]
+       genAssert (msg, cs, _) = text "/* ASSERTION:" <+> cCommentText msg
+                             $$ maybe empty (vcat . map cCommentText) (locInfo (getCallStack <$> cs))
+                             $$ text " */"
+                             $$ text "{ __LINE__," <+> cStringLiteral msg <+> text "},"
+         where locInfo (Just ps) = let loc (f, sl) = concat [srcLocFile sl, ":", show (srcLocStartLine sl), ":", show (srcLocStartCol sl), ":", f ]
                                    in case map loc ps of
                                          []     -> Nothing
                                          (f:rs) -> Just $ (" * SOURCE   : " ++ f) : map (" *            " ++)  rs
                locInfo _         = Nothing
 
-       genConstraint (_, attributes, sv) = (cLocation consts sv, doc)
-         where doc =  text "/* CONSTRAINT */"
-                   $$ text "if" P.<> parens (text "!" P.<> parens (showSV env sv))
-                   $$ text "{"
-                   $+$ nest 2 (vcat [errOut, text "exit(-1);"])
-                   $$ text "}"
-                   $$ text ""
-
-               description = fromMaybe "unnamed" (lookup ":named" attributes)
+       genConstraint (_, attributes, sv) = text "/* CONSTRAINT */"
+                                        $$ text "if" P.<> parens (text "!" P.<> parens (showSV env sv))
+                                        $$ text "{"
+                                        $+$ nest 2 (vcat [errOut, text "exit(-1);"])
+                                        $$ text "}"
+                                        $$ text ""
+         where description = fromMaybe "unnamed" (lookup ":named" attributes)
 
                errOut = text "fprintf" P.<> parens (fsep (punctuate comma [ text "stderr"
                                                                           , cStringLiteral "%s:%d:CONSTRAINT FAILED: %s\n"
@@ -2181,7 +2190,11 @@ scheduleC env functionNames lambdaNames initialValues assignments tables allowSt
            = case (op, arguments) of
                (LkUp tableInfo index defaultValue, [])
                  -> tableLookup available sv expression tableInfo index defaultValue
+               -- With both bit-vector results available (in particular,
+               -- an assertion number and zero), only the test needs work.
+               -- Let ppExpr use ?: instead of scheduling two empty branches.
                (Ite, [condition, trueValue, falseValue])
+                 | not (cSpeculatable sv expression && all (`Set.member` definitelyAvailable available) [trueValue, falseValue])
                  -> conditional available sv condition trueValue falseValue
                (And, [left, right])
                  | kindOf sv == KBool
@@ -2640,8 +2653,8 @@ ppExpr env functionNames structuredLambdaNames (SBVApp op opArgs) resultSV lhs (
         -- storage operations precede scalar operations touching their fields;
         -- exact/mapped casts precede native fallbacks. In particular FP owns
         -- BV/FP reinterpretation, including interchange vectors wider than 64.
-        -- Ite and short-circuit booleans are scheduled separately; only total
-        -- bit-vector Ite can reach this dispatch through eager speculation.
+        -- Only bit-vector Ite with both results available reaches this
+        -- dispatch. Other branches are scheduled under their guards.
         regular = fromMaybe scalar $ chooseLowering
           [ arrayExpr            cfg (`lookup` functionNames) (`lookup` structuredLambdaNames)
                                                   op opArgs resultSV          renderedArgs

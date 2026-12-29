@@ -30,13 +30,13 @@ import Data.SBV.Tools.Overflow
 --
 -- >>> checkArithOverflow midPointBroken
 -- ./Documentation/SBV/Examples/BitPrecise/BrokenSearch.hs:43:32:+!: SInt32 addition overflows: Violated. Model:
---   low  = 1073741832 :: Int32
---   high = 1107296257 :: Int32
+--   low  = 1073807364 :: Int32
+--   high = 1074266117 :: Int32
 --
 -- Indeed:
 --
--- >>> (1073741832 + 1107296257) `div` (2::Int32)
--- -1056964604
+-- >>> (1073807364 + 1074266117) `div` (2::Int32)
+-- -1073446908
 --
 -- giving us quite a large negative mid-point value!
 midPointBroken :: SInt32 -> SInt32 -> SInt32

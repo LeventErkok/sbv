@@ -1055,21 +1055,34 @@ class ExtractIO m => SExecutable m a where
                               | True                  = path
                        fst <$> runSymbolic cfg (SMTMode QueryInternal ISafe True cfg) (sName a >> check mkRelative)
      where check :: (FilePath -> FilePath) -> SymbolicT m [SafeResult]
-           check mkRelative = Control.executeQuery QueryInternal $ Control.getSBVAssertions >>= mapM (verify mkRelative)
+           check mkRelative = Control.executeQuery QueryInternal $ do
+             checks <- Control.getSBVAssertions
+             opts   <- Control.getConfig
+             -- Z3 accepts defined Booleans as assumptions and can reuse work
+             -- across checks that share a large expression. Popping a frame
+             -- after each check loses that work. Keep explicit assertions
+             -- for custom commands and to keep assumptions out of unsat cores.
+             let useAssumptions | _:_:_ <- checks
+                                , Z3 <- name (solver opts)
+                                , satCmd opts == "(check-sat)"
+                                , not (or [b | Control.ProduceUnsatCores b <- solverSetOptions opts])
+                                = True
+                                | otherwise = False
+             mapM (verify useAssumptions mkRelative) checks
 
            -- check that the cond is unsatisfiable. If satisfiable, that would
            -- indicate the assignment under which the 'Data.SBV.sAssert' would fail
-           verify :: (FilePath -> FilePath) -> (String, Maybe CallStack, SV) -> QueryT m SafeResult
-           verify mkRelative (msg, cs, cond) = do
+           verify :: Bool -> (FilePath -> FilePath) -> (String, Maybe CallStack, SV) -> QueryT m SafeResult
+           verify useAssumptions mkRelative (msg, cs, cond) = do
                    let locInfo ps = let loc (f, sl) = concat [mkRelative (srcLocFile sl), ":", show (srcLocStartLine sl), ":", show (srcLocStartCol sl), ":", f]
                                     in intercalate ",\n " (map loc ps)
                        location   = locInfo . getCallStack <$> cs
 
-                   result <- do Control.push 1
-                                Control.send True $ "(assert " <> showText cond <> ")"
-                                r <- Control.getSMTResult
-                                Control.pop 1
-                                pure r
+                   result <- if useAssumptions
+                             then Control.getSMTResultWith $ Control.checkSatUsing $ "(check-sat-assuming (" ++ show cond ++ "))"
+                             else Control.inNewAssertionStack $ do
+                                    Control.send True $ "(assert " <> showText cond <> ")"
+                                    Control.getSMTResult
 
                    pure $ SafeResult (location, msg, result)
 
