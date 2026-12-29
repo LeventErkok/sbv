@@ -5,32 +5,6 @@
 
   * [BACKWARDS COMPATIBILITY]
 
-      - SBV keeps the transcript file open for the solver session and flushes
-        each entry. GHC can reject attempts to reopen the file from the same
-        process during a query. Use `queryDebug` to add comments and read the
-        file after the session ends. When `verbose` is enabled, `redirectVerbose`
-        and `transcript` must name different files.
-
-      - Concurrent `sat` and `prove` calls using SBV's `WithAll` and `WithAny`
-        variants now write one transcript per session. When a path is repeated,
-        the first session in input order keeps it. Later sessions get numbered
-        names such as `run_2.smt2` and `run_3.smt2`, skipping paths requested
-        by other sessions in the same call. `WithAny` waits for cancelled
-        sessions with transcripts to finish so you can read their files
-        immediately on return. A slow solver shutdown can delay the result.
-        For nested or independently launched calls, choose distinct transcript
-        paths yourself.
-
-      - Safety and termination checks now follow the left-to-right evaluation
-        order of `.&&`, `.||` and `.=>`. A false antecedent skips the consequent.
-        For symbolic `p`, `unliteral (p .&& sFalse)` now returns `Nothing` where
-        it previously returned `Just False`. SBV must evaluate `p` to discover
-        any assertions or recursive calls it contains. If `p` returns, the
-        conjunction is always false.
-
-      - `safe` and generated C now check a shared `sAssert` on every path that
-        uses it. Previously the first use could hide a violation on another path.
-
       - Removed `Data.SBV.Tools.CodeGen.Legacy`. Use `Data.SBV.Tools.CodeGen` for C
         generation and `Data.SBV.Internals` for `compileToC'` and `compileToCLib'`.
 

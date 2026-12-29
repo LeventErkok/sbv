@@ -97,7 +97,7 @@ import Data.SBV.SMT.SMTLib  (toIncSMTLib, toSMTLib)
 import Data.SBV.SMT.SMTLib2 (IncCommand(..), renderInc, setSMTOption, declAssertions, smtAssert, tableInitializer, definitionAssertions)
 import Data.SBV.SMT.SMTLibNames (sbvHiddenName, sbvName)
 import Data.SBV.SMT.Utils   ( showTimeoutValue, alignPlain, debug
-                            , mergeSExpr, SBVException(..)
+                            , mergeSExpr, SBVException(..), recordTranscript, TranscriptMsg(..)
                             )
 
 import Data.SBV.Utils.ExtractIO
@@ -158,7 +158,7 @@ getObjectives = do State{rOptGoals} <- queryState
 -- | Get the assertions put in via 'Data.SBV.sAssert'
 getSBVAssertions :: (MonadIO m, MonadQuery m) => m [(String, Maybe CallStack, SV)]
 getSBVAssertions = do State{rAsserts} <- queryState
-                      io $ F.toList <$> readIORef rAsserts
+                      io $ reverse <$> readIORef rAsserts
 
 -- | Generalization of 'Data.SBV.Control.io'
 io :: MonadIO m => IO a -> m a
@@ -437,8 +437,9 @@ freshVar nm = inNewContext $ \st -> do
 
 -- | Generalization of 'Data.SBV.Control.queryDebug'
 queryDebug :: (MonadIO m, MonadQuery m) => [T.Text] -> m ()
-queryDebug msgs = do QueryState{queryLog} <- getQueryState
-                     io $ queryLog msgs
+queryDebug msgs = do QueryState{queryConfig} <- getQueryState
+                     io $ do debug queryConfig msgs
+                             recordTranscript (transcript queryConfig) (DebugMsg (T.unlines msgs))
 
 -- | A check or abduct request supersedes the old result before we have
 -- parsed the reply. Changing the assertion stack invalidates either result.

@@ -58,7 +58,6 @@ import           Data.Text (Text)
 
 import System.Directory (findExecutable)
 import System.Exit      (ExitCode(..))
-import System.IO        (Handle, hFlush, hPutStr)
 
 -- | An instance of SMT-Lib converter; instantiated for SMT-Lib v1 and v2. (And potentially for newer versions in the future.)
 type SMTLibConverter a =  QueryContext                                   -- ^ Single check, other internal query, or user query
@@ -210,12 +209,11 @@ recordEndTime SMTConfig{timing} state = case timing of
   where elapsed = getCurrentTime >>= \end -> pure $ diffUTCTime end (startTime state)
 
 -- | Start a transcript file, if requested.
-startTranscript :: Maybe Handle -> SMTConfig -> IO ()
+startTranscript :: Maybe FilePath -> SMTConfig -> IO ()
 startTranscript Nothing  _   = pure ()
 startTranscript (Just f) cfg = do ts <- show <$> getZonedTime
                                   mbExecPath <- findExecutable (executable (solver cfg))
-                                  hPutStr f $ start ts mbExecPath
-                                  hFlush f
+                                  writeFile f $ start ts mbExecPath
   where SMTSolver{name, options} = solver cfg
         start ts mbPath = unlines [ ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;"
                                   , ";;; SBV: Starting at " ++ ts
@@ -230,10 +228,10 @@ startTranscript (Just f) cfg = do ts <- show <$> getZonedTime
                                   ]
 
 -- | Finish up the transcript file.
-finalizeTranscript :: Maybe Handle -> ExitCode -> IO ()
+finalizeTranscript :: Maybe FilePath -> ExitCode -> IO ()
 finalizeTranscript Nothing  _  = pure ()
 finalizeTranscript (Just f) ec = do ts <- show <$> getZonedTime
-                                    hPutStr f $ end ts
+                                    appendFile f $ end ts
   where end ts = unlines [ ""
                          , ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;"
                          , ";;;"
@@ -249,31 +247,29 @@ data TranscriptMsg = SentMsg  Text   (Maybe Int) -- ^ Message sent, and time-out
                    | RecvMsg  String             -- ^ Message received
                    | DebugMsg Text               -- ^ A debug message; neither sent nor received
 
--- Flush each entry so a live transcript includes the command even if the
--- solver never answers it. The session owns the handle until cleanup.
-recordTranscript :: Maybe Handle -> TranscriptMsg -> IO ()
+-- If requested, record in the transcript file
+recordTranscript :: Maybe FilePath -> TranscriptMsg -> IO ()
 recordTranscript Nothing  _ = pure ()
 recordTranscript (Just f) m = do tsPre <- formatTime defaultTimeLocale "; [%T%Q" <$> getZonedTime
                                  let ts = take 15 $ tsPre ++ repeat '0'
                                  case m of
-                                   SentMsg sent mbTimeOut  -> TIO.hPutStr f $ T.unlines $ (T.pack ts <> "] " <> to mbTimeOut <> "Sending:") : T.lines sent
-                                   RecvMsg recv            -> hPutStr f $ unlines $ case lines (dropWhile isSpace recv) of
+                                   SentMsg sent mbTimeOut  -> TIO.appendFile f $ T.unlines $ (T.pack ts <> "] " <> to mbTimeOut <> "Sending:") : T.lines sent
+                                   RecvMsg recv            -> appendFile f $ unlines $ case lines (dropWhile isSpace recv) of
                                                                                         []  -> [ts ++ "] Received: <NO RESPONSE>"]  -- can't really happen.
                                                                                         [x] -> [ts ++ "] Received: " ++ x]
                                                                                         xs  -> (ts ++ "] Received: ") : map (";   " ++) xs
                                    DebugMsg msg            -> let tag = T.pack ts <> "] "
                                                                   emp = T.cons ';' (T.replicate (T.length tag - 1) " ")
-                                                              in TIO.hPutStr f $ T.unlines $ zipWith (<>) (tag : repeat emp) (T.lines msg)
-                                 hFlush f
+                                                              in TIO.appendFile f $ T.unlines $ zipWith (<>) (tag : repeat emp) (T.lines msg)
         where to Nothing  = ""
               to (Just i) = "[Timeout: " <> showTimeoutValue i <> "] "
 {-# INLINE recordTranscript #-}
 
 -- Record the exception
-recordException :: Maybe Handle -> String -> IO ()
+recordException :: Maybe FilePath -> String -> IO ()
 recordException Nothing  _ = pure ()
 recordException (Just f) m = do ts <- show <$> getZonedTime
-                                hPutStr f $ exc ts
+                                appendFile f $ exc ts
   where exc ts = unlines $ [ ""
                            , ";;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;"
                            , ";;;"

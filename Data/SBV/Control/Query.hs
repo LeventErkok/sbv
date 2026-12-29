@@ -21,7 +21,7 @@ module Data.SBV.Control.Query (
      , CheckSatResult(..), checkSat, checkSatUsing, checkSatAssuming, checkSatAssumingWithUnsatisfiableSet
      , getUnsatCore, getProof, getInterpolantMathSAT, getInterpolantZ3, getAbduct, getAbductNext, getAssignment, getOption
      , push, pop, getAssertionStackDepth
-     , inNewAssertionStack, echo, caseSplit, resetAssertions, exit, getAssertions, getModel, getSMTResult, getSMTResultWith
+     , inNewAssertionStack, echo, caseSplit, resetAssertions, exit, getAssertions, getModel, getSMTResult
      , getOptimizeResult, collectOptimizeResult, getAllSatResult, getUnknownReason, getObservables, ensureSat
      , SMTOption(..), SMTInfoFlag(..), SMTErrorBehavior(..), SMTReasonUnknown(..), SMTInfoResponse(..), getInfo
      , Logic(..), Assignment(..)
@@ -208,18 +208,13 @@ ensureSat = do cfg <- getConfig
 
 -- | Generalization of 'Data.SBV.Control.getSMTResult'
 getSMTResult :: (MonadIO m, MonadQuery m) => m SMTResult
-getSMTResult = getSMTResultWith checkSat
-
--- | Collect the model or diagnostic for the given satisfiability check.
-getSMTResultWith :: (MonadIO m, MonadQuery m) => m CheckSatResult -> m SMTResult
-getSMTResultWith check = do
-  cfg <- getConfig
-  cs  <- check
-  case cs of
-    Unsat  -> Unsatisfiable cfg   <$> getUnsatCoreIfRequested
-    Sat    -> getSatResult cfg
-    DSat p -> DeltaSat      cfg p <$> getModel
-    Unk    -> Unknown       cfg   <$> getUnknownReason
+getSMTResult = do cfg <- getConfig
+                  cs  <- checkSat
+                  case cs of
+                    Unsat  -> Unsatisfiable cfg   <$> getUnsatCoreIfRequested
+                    Sat    -> getSatResult cfg
+                    DSat p -> DeltaSat      cfg p <$> getModel
+                    Unk    -> Unknown       cfg   <$> getUnknownReason
 
 -- A concrete witness need not attain the optimum. Check the objectives
 -- before exposing it as an ordinary model, also under caseSplit assumptions.

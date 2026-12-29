@@ -32,7 +32,6 @@ import Data.SBV.Control (query, checkSatAssuming)
 import qualified Data.SBV.Dynamic as D
 import Data.SBV.TP (runTPWith, lemma, Proposition, calc, (|-), (=:), qed)
 import Data.Typeable (Typeable)
-import System.Timeout (timeout)
 
 import qualified Control.Exception as C
 
@@ -191,65 +190,10 @@ mutualMeasures = testGroup "mutual measures"
    first  = smtFunctionWithMeasure "firstStep"  (\n -> 2 * abs n + 1, []) $ \n -> ite (n .<= 0) 0 (1 + second n)
    second = smtFunctionWithMeasure "secondStep" (\n -> 2 * abs n,     []) (step first)
 
--- Test admission at a symbolic argument constrained to 3. Unfolding a
--- concrete application alone would bypass the termination checker.
-recursiveGuards :: TestTree
-recursiveGuards = testGroup "recursive guards"
-  [ testCase "and demands the left operand" $ reject leftAnd
-  , testCase "or demands the left operand" $ reject leftOr
-  , testCase "an earlier node on the right cannot guard the left" $ reject reusedTest
-  , testCase "a strict use survives a constant result" $ reject sharedLeft
-  , testCase "guarded recursion with a constant result" $ accept guardedLeft False
-  , testCase "and skips the right operand" $ accept rightAnd False
-  , testCase "or skips the right operand" $ accept rightOr True
-  , testCase "and after simplification" $ accept foldedAnd False
-  , testCase "or after simplification" $ accept foldedOr True
-  , testCase "implication" $ accept implication True
-  , testCase "bitwise and" $ accept maskAnd 0
-  , testCase "bitwise or" $ accept maskOr 3
-  ]
-  where leftAnd, leftOr, rightAnd, rightOr :: SWord8 -> SBool
-        leftAnd  = smtFunction "leftAnd"  $ \x -> leftAnd x .&& (x .< 1 .&& x .> 2)
-        leftOr   = smtFunction "leftOr"   $ \x -> leftOr x  .|| (x .< 2 .|| x .> 0)
-        rightAnd = smtFunction "rightAnd" $ \x -> (x .< 1 .&& x .> 2) .&& rightAnd x
-        rightOr  = smtFunction "rightOr"  $ \x -> (x .< 2 .|| x .> 0) .|| rightOr x
-
-        -- The test has a smaller node number than the call. Sorting the
-        -- operands would make the call appear unreachable in the else branch.
-        reusedTest :: SWord8 -> SBool
-        reusedTest = smtFunction "reusedTest" $ \x -> let p = x .== 0 in ite p sTrue (reusedTest x .&& p)
-
-        sharedLeft, guardedLeft :: SWord8 -> SBool
-        sharedLeft = smtFunction "sharedLeft" $ \x ->
-          let p = sharedLeft x in (p .&& sFalse) .|| (x .< 1 .&& x .> 2 .&& p)
-        guardedLeft = smtFunction "guardedLeft" $ \x -> x .> 0 .&& (guardedLeft (x - 1) .&& sFalse)
-
-        foldedAnd, foldedOr, implication :: SInteger -> SBool
-        foldedAnd   = smtFunction "foldedAnd"   $ \x -> x ./= x .&& foldedAnd x
-        foldedOr    = smtFunction "foldedOr"    $ \x -> x .== x .|| foldedOr x
-        implication = smtFunction "implication" $ \x -> x .> 0 .=> implication (x - 1)
-
-        maskAnd, maskOr :: SWord8 -> SWord8
-        maskAnd = smtFunction "maskAnd" $ \x -> ite (x .== 0) 0 (maskAnd (x - 1) .&. 3)
-        maskOr  = smtFunction "maskOr"  $ \x -> ite (x .== 0) 3 (maskOr  (x - 1) .|. 3)
-
-        accept f expected = do
-          assertIsSat $ \x -> x .== 3 .&& f x .== literal expected
-          result <- timeout 1000000 (C.evaluate (unliteral (f 3) == Just expected))
-          assert $ result == Just True
-
-        reject :: (SWord8 -> SBool) -> Assertion
-        reject f = do
-          r <- C.try $ sat $ \x -> x .== 3 .&& f x
-          case r of
-            Left (e :: C.SomeException) | "Cannot determine a termination measure" `isInfixOf` show e -> pure ()
-            _ -> assertFailure (show r)
-
 -- Test suite
 tests :: TestTree
 tests = testGroup "Basics.Recursive"
-   [ recursiveGuards
-   , testCase "recursive1"                $ assertIsThm $ \x -> mgcd    0 x .== x
+   [ testCase "recursive1"                $ assertIsThm $ \x -> mgcd    0 x .== x
    , testCase "recursive2"                $ assertIsThm $ \x -> mgcd    x 0 .== x
    , testCase "recursiveDyn1"             $ checkThm =<< mgcdDyn 0
    , testCase "recursiveDyn2"             $ checkThm =<< mgcdDyn 1

@@ -2478,8 +2478,8 @@ replayDAG cfg st recFuncNames definedFuncs startMap LambdaInfo{liAssignments, li
 
 -- | Compute the reaching conditions for each SV: under what boolean conditions
 -- does the SV's value contribute to the output? Propagates conditions top-down
--- through ITE and short-circuiting Boolean operators. An SV can be used in
--- several places, so it has a list of reaching conditions. It contributes to the
+-- through ITE, AND, and OR nodes. An SV can be used in several places, so it has
+-- a list of reaching conditions, one for each way of getting to it: It contributes to the
 -- output if any one of them holds. Each reaching condition is in turn a list of
 -- @(condSV, polarity)@ pairs; the actual condition is the conjunction: for each
 -- pair, @condSV@ if polarity is 'True', @not condSV@ if polarity is 'False'.
@@ -2513,11 +2513,12 @@ computeReachingConditions LambdaInfo{liAssignments, liOutput, liTables} = go ini
                 (Ite, [c, t, e]) -> addReach e (under (c, False))
                                   $ addReach t (under (c, True))
                                   $ addReach c rcs condMap
-                -- Boolean operators always demand the left operand. Word
-                -- And/Or are strict in both operands and supply no guards.
-                (And, [a, b]) | kindOf sv == KBool -> addReach b (under (a, True))  $ addReach a rcs condMap
-                (Or,  [a, b]) | kindOf sv == KBool -> addReach b (under (a, False)) $ addReach a rcs condMap
-                (Implies, [a, b])                  -> addReach b (under (a, True))  $ addReach a rcs condMap
+                -- For AND: each arg is only relevant when the other is True
+                (And, [a, b])    -> addReach b (under (a, True))
+                                  $ addReach a (under (b, True)) condMap
+                -- For OR: each arg is only relevant when the other is False
+                (Or, [a, b])     -> addReach b (under (a, False))
+                                  $ addReach a (under (b, False)) condMap
                 _                -> foldl' (\m a -> addReach a rcs m) condMap (operands op args)
           in go condMap' rest
 
@@ -4003,12 +4004,8 @@ someGen mkName inpName cond = mk f
                   claimName st ChosenName nm
                   op <- newUninterpreted st (mkName nm) Nothing (SBVType [k]) (UINone False)
                   chosen <- newExpr st k $ SBVApp op []
-                  -- An unconstrained choice (in particular sbvUndefined) needs
-                  -- no existential or defining constraint inside a lambda.
-                  let satisfies = cond (mk (pure (pure chosen)))
-                      ifExists  = quantifiedBool $ \(Exists ex) -> cond ex
-                  unless (unliteral satisfies == Just True) $
-                    definingConstraint st (unSBV (ifExists .=> satisfies))
+                  let ifExists  = quantifiedBool $ \(Exists ex) -> cond ex
+                  definingConstraint st (unSBV (ifExists .=> cond (mk (pure (pure chosen)))))
                   pure chosen
 
 -- | Find the final part of a kind that looks like an array

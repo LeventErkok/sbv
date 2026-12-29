@@ -606,7 +606,7 @@ tests = testGroup "Basics.Regressions"
                                                                 c <- mk
                                                                 constrain c
                                                                 pop 1
-                                                                queryDebug ["after the pop"]
+                                                                io $ appendFile f "; after the pop\n"
                                                                 resetAssertions
           ls <- lines <$> readFile f
           let asserts = filter ("(assert" `isPrefixOf`)

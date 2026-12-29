@@ -150,7 +150,7 @@
                                  (let ((l1_s16 (|sbv.listEq @(SBV [Float] -> SBV [Float] -> SBV Bool)| l1_s12 l1_s15)))
                                  (let ((l1_s17 (and l1_s8 l1_s16)))
                                  (let ((l1_s18 (not l1_s4)))
-                                 (let ((l1_s19 (and l1_s18 l1_s17)))
+                                 (let ((l1_s19 (and l1_s17 l1_s18)))
                                  (let ((l1_s20 (ite l1_s3 l1_s4 l1_s19)))
                                  l1_s20))))))))))))))))))))
 [GOOD] ; --- assignments ---
